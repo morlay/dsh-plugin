@@ -137,7 +137,15 @@ export function ruleSourceOf(
 ): RuleSource {
   const parsed = parseAccess(access);
   const expand = (values: readonly string[]): string[] =>
-    values.map((value) => expandEnvTemplates(value, env));
+    values.flatMap((value) => {
+      try {
+        return [expandEnvTemplates(value, env)];
+      } catch {
+        // 未设置/为空的环境变量让整条规则成为 no-op：默认配置可以引用可选变量，
+        // 不会因为宿主环境缺变量而让整个沙箱行激活失败。
+        return [];
+      }
+    });
   return {
     allowWrite: expand(parsed.allowWrite),
     readOnly: expand(parsed.readOnly),

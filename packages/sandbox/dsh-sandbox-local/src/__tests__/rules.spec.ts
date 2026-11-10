@@ -88,6 +88,27 @@ describe("expandEnvTemplates", () => {
     );
     expect(() => expandEnvTemplates("{{ env.EMPTY }}", { EMPTY: "" })).toThrow(/unset/);
   });
+
+  it("ruleSourceOf 把引用未设置/为空变量的条目当作 no-op", () => {
+    expect(
+      ruleSourceOf(
+        [
+          "rw /cache",
+          "rw {{ env.MISSING }}",
+          "rw {{ env.EMPTY }}",
+          "r- {{ env.CONFIG }}",
+          "r- {{ env.MISSING }}",
+          "-- {{ env.DENY }}",
+          "-- {{ env.MISSING }}",
+        ],
+        { EMPTY: "", CONFIG: "/config", DENY: "**/*.pem" },
+      ),
+    ).toEqual({
+      allowWrite: ["/cache"],
+      readOnly: ["/config"],
+      deny: ["**/*.pem"],
+    });
+  });
 });
 
 describe("globToRegexSource", () => {
