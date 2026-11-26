@@ -4,7 +4,7 @@ import { bootstrapApplication } from "@morlay/zephyr";
 import { SessionController } from "@morlay/dsh-conversation/contract";
 import { WorkspaceController } from "@morlay/dsh-workspace/endpoint";
 import { UiWorkspace } from "@morlay/dsh-conversation/contract";
-import { Remote } from "@morlay/zephyr-app/client";
+import { Remote, RemoteTransport } from "@morlay/zephyr-app/client";
 import { describe, expect, test } from "@morlay/session-rdb/testing";
 import { vi } from "vitest";
 import {
@@ -41,6 +41,16 @@ async function controllerWith(
   const app = await bootstrapApplication({
     providers: [
       { provide: Remote, useValue: remote },
+      {
+        provide: RemoteTransport,
+        useValue: {
+          invoke: async (endpoint: string, payload: object) =>
+            await remote.invoke(
+              endpoint,
+              (payload as { readonly args: Readonly<Record<string, unknown>> }).args,
+            ),
+        },
+      },
       {
         provide: UiWorkspace,
         useValue: options.workspace ?? {

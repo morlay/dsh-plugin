@@ -180,6 +180,10 @@ export interface SessionRdbStore {
   // 批量导入：逐条把 zip 落成新会话，逐条结算（坏包不影响其它包）。
   importMany(zips: readonly Uint8Array[]): Promise<SessionImportBatchResult>;
 
+  // 把一条会话的 cwd 挪到目标目录（跨工作区复制用；上游 `session/fork` 固定继承源会话的 cwd，没有改 cwd 的面）。
+  // 实现要同步存储行、活 Session header 与写句柄 header 三处，否则下一次 append 会把旧值写回。
+  rehomeSession(id: string, cwd: string): Promise<void>;
+
   // 撤掉一条**派生出来**的会话（fork / 复制的补偿）：不走「已归档才能删」那条用户删除守卫，
   // 派生账目（复用的事件行登记与派生统计）一起清。跨域编排在自己的失败路径上调它。
   discardDerivedSession(id: string): Promise<void>;

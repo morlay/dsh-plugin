@@ -14,7 +14,6 @@ export interface MaintenanceDeps {
   backend(): Backend;
   readonly tracker: RdbBackendTracker;
   sessions(): SessionStore;
-  readonly reuseEventIds: Map<SessionId, Map<number, string>>;
   /** live 路由的记账回收（会话删除 / 孤儿回收时）。 */
   forgetLive(id: SessionId): void;
   drainLiveWrites(): Promise<unknown[]>;
@@ -68,7 +67,6 @@ export function createMaintenance(deps: MaintenanceDeps) {
       }
       const referenced = await deps.backend().transaction((tx) => tx.deleteSession(sessionId));
       deps.forgetLive(sessionId);
-      deps.reuseEventIds.delete(sessionId);
       const repair = await this.repairDeletedSession(sessionId, referenced);
       return { sessionId: String(sessionId), repair };
     },
@@ -159,7 +157,6 @@ export function createMaintenance(deps: MaintenanceDeps) {
         .transaction((tx) => tx.deleteSessions(deletable));
       for (const id of deletable) {
         deps.forgetLive(id);
-        deps.reuseEventIds.delete(id);
       }
       const repair = await repairDerivations([
         ...deletable.map((id) => ({

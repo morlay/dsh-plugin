@@ -35,7 +35,6 @@ export interface WritePathDeps {
   backend(): Backend;
   readonly tracker: RdbBackendTracker;
   readonly writeGuard: WriteGuard;
-  readonly reuseEventIds: Map<SessionId, Map<number, string>>;
   readonly logger: { warn(message: string): void };
   readLog(
     id: SessionId,
@@ -79,7 +78,6 @@ export function createWritePath(deps: WritePathDeps) {
       // 所以这里不换类型、也不往别人的错误对象上挂 code（那会让同一个错误有两种身份）。
       validateStoredEvents(meta, [...events]);
 
-      const reuse = deps.reuseEventIds.get(meta.id);
       let confirmedHead = -1;
       // 本批用量行由 `appendEventTail` 折好；事务成功后旁路据此累加 token 汇总表。
       let usageRows: EventUsageRow[] = [];
@@ -97,13 +95,10 @@ export function createWritePath(deps: WritePathDeps) {
         const head = await tx.getHead(meta.id);
 
         deps.writeGuard.assertNoConcurrentWriter(meta.id, head.fHeadSequence);
-        const appended = await appendEventTail(
-          tx,
-          meta,
-          events,
-          { parentId: head.fHeadEventId, nextSeq: head.fHeadSequence + 1 },
-          reuse,
-        );
+        const appended = await appendEventTail(tx, meta, events, {
+          parentId: head.fHeadEventId,
+          nextSeq: head.fHeadSequence + 1,
+        });
         usageRows = appended.usageRows;
         await tx.updateHeadAndRevision(
           meta.id,
@@ -113,9 +108,6 @@ export function createWritePath(deps: WritePathDeps) {
         );
         confirmedHead = appended.headSequence;
       });
-      // 事务**成功之后**才丢掉复用映射：失败（并发写者校验、唯一键冲突等）时这份映射还没被消费，
-      // 重试同一个 append 还要靠它复用父会话的事件行——提前删掉会让前缀事件行被重新插入一遍。
-      if (reuse !== undefined) deps.reuseEventIds.delete(meta.id);
 
       deps.writeGuard.confirmHead(meta.id, confirmedHead);
       deps.tracker.materialized(meta.id);
@@ -242,7 +234,6 @@ async function appendEventTail(
   meta: SessionHeader,
   events: readonly SessionEvent[],
   anchor: { parentId: string; nextSeq: number },
-  reuse?: ReadonlyMap<number, string>,
 ): Promise<{ headEventId: string; headSequence: number; usageRows: EventUsageRow[] }> {
   let parentId = anchor.parentId;
   let nextSeq = anchor.nextSeq;
@@ -256,34 +247,31 @@ async function appendEventTail(
     fSurfaceOp: string | null;
   }> = [];
   for (const event of events) {
-    const reusedId = reuse?.get(event.seq);
-    const eventId = reusedId ?? randomUUID();
-    if (reusedId === undefined) {
-      const { kind, role, name, actionId } = eventDimensions(event);
+    const eventId = randomUUID();
+    const { kind, role, name, actionId } = eventDimensions(event);
 
-      const raw = event as SessionEvent & {
-        ignorable?: unknown;
-        surfaceOp?: unknown;
-        sourceEventSeqs?: unknown;
-      };
-      const { data, surfaceOp: _surfaceOp, sourceEventSeqs: _sourceEventSeqs, ...envelope } = raw;
-      const row: EventInsert = {
-        fEventId: eventId,
-        fParentId: parentId,
-        fType: event.type,
-        fKind: kind,
-        fRole: role,
-        fName: name,
-        fActionId: actionId,
-        fEncoding: EVENT_ENCODING,
-        fData: JSON.stringify({ ...envelope, data }),
-        fCreatedAt: event.time,
-      };
-      eventRows.push(row);
-      // 用量行在这里一次折好（读侧维度一起物化），后端只负责插入，事务后旁路再据此累加汇总表。
-      const usageRow = usageRowOf(row, meta.origin === "subagent");
-      if (usageRow !== undefined) usageRows.push(usageRow);
-    }
+    const raw = event as SessionEvent & {
+      ignorable?: unknown;
+      surfaceOp?: unknown;
+      sourceEventSeqs?: unknown;
+    };
+    const { data, surfaceOp: _surfaceOp, sourceEventSeqs: _sourceEventSeqs, ...envelope } = raw;
+    const row: EventInsert = {
+      fEventId: eventId,
+      fParentId: parentId,
+      fType: event.type,
+      fKind: kind,
+      fRole: role,
+      fName: name,
+      fActionId: actionId,
+      fEncoding: EVENT_ENCODING,
+      fData: JSON.stringify({ ...envelope, data }),
+      fCreatedAt: event.time,
+    };
+    eventRows.push(row);
+    // 用量行在这里一次折好（读侧维度一起物化），后端只负责插入，事务后旁路再据此累加汇总表。
+    const usageRow = usageRowOf(row, meta.origin === "subagent");
+    if (usageRow !== undefined) usageRows.push(usageRow);
     const surfaceOp =
       (event as SessionEvent<SurfaceEventType>).surfaceOp === undefined
         ? null

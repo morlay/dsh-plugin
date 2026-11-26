@@ -150,16 +150,22 @@ async function boot(root: string): Promise<App> {
 }
 
 /**
- * 契约的客户端形态：只挂 `remote`，不进装配。
+ * 契约的客户端形态：只挂 `transport`（转发走它），不进装配。
  *
  * 宿主实现（`CommandEndpointDefault`）与它在同一个令牌上，同一装配里两份会撞
- * （`service "command-endpoint" has been registered`），所以客户端实例在这里现造。
+ * （`service "command-endpoint" has been registered`），所以客户端实例在这里现造；
+ * 传输就是那条 `LocalRemote` 持有的进程内执行面。
  * @param app - 装配结果（`remote` 走它的 `LocalRemote`）。
  * @returns 可以直接 `execute(…)` 的客户端。
  */
 function commandClientOf(app: App): CommandEndpointClient {
   const { remote } = app as App & { readonly remote: Remote };
-  return Object.assign(new CommandEndpointClient(), { remote });
+  // 传输面：`LocalRemote` 的 `invoke(endpoint, args)` 与 `RemoteTransport.invoke(endpoint, { args })` 差一层包裹。
+  const transport = {
+    invoke: async (endpoint: string, payload: object) =>
+      await remote.invoke(endpoint, (payload as { readonly args: Readonly<Record<string, unknown>> }).args),
+  };
+  return Object.assign(new CommandEndpointClient(), { transport });
 }
 
 /** 会话的某个投影当前值。 */

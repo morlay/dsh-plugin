@@ -220,52 +220,55 @@ describe("查询不下推就等于把整段日志读进内存", () => {
     // 机器上撑不住（实测冷跑 3.5s+ 直接红）。所以显式给上限，不给「把等待调小」这条捷径。
     { timeout: 15_000 },
     async () => {
-    const harness = await start();
-    const total = 10_002;
-    const handle = await harness.app.get(SessionPersistence).create(meta("query-big", "/work"));
-    await handle.append(bigLog(total));
-    await handle.close();
+      const harness = await start();
+      const total = 10_002;
+      const handle = await harness.app.get(SessionPersistence).create(meta("query-big", "/work"));
+      await handle.append(bigLog(total));
+      await handle.close();
 
-    const persistence = harness.app.get(SessionPersistence) as SessionPersistenceRdb;
-    const backend = persistence.backend;
-    const materialized: number[] = [];
-    const originalSelect = backend.reads.selectEventRows.bind(backend.reads);
-    backend.reads.selectEventRows = async (id, condition) => {
-      const rows = await originalSelect(id, condition);
-      materialized.push(rows.length);
-      return rows;
-    };
+      const persistence = harness.app.get(SessionPersistence) as SessionPersistenceRdb;
+      const backend = persistence.backend;
+      const materialized: number[] = [];
+      const originalSelect = backend.reads.selectEventRows.bind(backend.reads);
+      backend.reads.selectEventRows = async (id, condition) => {
+        const rows = await originalSelect(id, condition);
+        materialized.push(rows.length);
+        return rows;
+      };
 
-    const query = harness.app.get(SessionQuery);
-    const documents = await query.filterEvents(SessionId("query-big"), [
-      { kind: "seq", from: 9000, to: 9010 },
-    ]);
+      const query = harness.app.get(SessionQuery);
+      const documents = await query.filterEvents(SessionId("query-big"), [
+        { kind: "seq", from: 9000, to: 9010 },
+      ]);
 
-    // 只物化命中那 11 行（不是 1 万行）。
-    expect(materialized).toEqual([11]);
-    expect(documents.length).toBeGreaterThan(0);
-    expect(documents.every((document) => document.seq >= 9000 && document.seq <= 9010)).toBe(true);
+      // 只物化命中那 11 行（不是 1 万行）。
+      expect(materialized).toEqual([11]);
+      expect(documents.length).toBeGreaterThan(0);
+      expect(documents.every((document) => document.seq >= 9000 && document.seq <= 9010)).toBe(
+        true,
+      );
 
-    // 两态分类必须与全量折叠一致：同一份日志，`listEvents`（四列坐标）与 `readSurface`（真折叠）
-    // 算出同一批 current 节点。
-    const surface = await query.readSurface(SessionId("query-big"));
-    const folded = new Set(surface.events.map((event) => event.seq));
-    const records = await query.listEvents(SessionId("query-big"));
-    expect(records).toHaveLength(total);
-    expect(records[0]?.seq).toBe(0);
-    expect(records.at(-1)?.seq).toBe(total - 1);
-    expect(
-      new Set(records.filter((record) => record.surface === "current").map((r) => r.seq)),
-    ).toEqual(folded);
-    expect(records.find((record) => record.type === "turn/end")?.surface).toBe("log-only");
+      // 两态分类必须与全量折叠一致：同一份日志，`listEvents`（四列坐标）与 `readSurface`（真折叠）
+      // 算出同一批 current 节点。
+      const surface = await query.readSurface(SessionId("query-big"));
+      const folded = new Set(surface.events.map((event) => event.seq));
+      const records = await query.listEvents(SessionId("query-big"));
+      expect(records).toHaveLength(total);
+      expect(records[0]?.seq).toBe(0);
+      expect(records.at(-1)?.seq).toBe(total - 1);
+      expect(
+        new Set(records.filter((record) => record.surface === "current").map((r) => r.seq)),
+      ).toEqual(folded);
+      expect(records.find((record) => record.type === "turn/end")?.surface).toBe("log-only");
 
-    // 探针：把没命中的那些行的 f_data 换成不可解析文本——事件列表若读它，就会在 JSON.parse 处炸。
-    const db = new DatabaseSync(join(harness.root, "sessions", "sessions.sqlite"));
-    try {
-      db.exec("UPDATE t_events SET f_data = 'BROKEN' WHERE f_type = 'turn/end'");
-    } finally {
-      db.close();
-    }
-    expect(await query.listEvents(SessionId("query-big"))).toHaveLength(total);
-  });
+      // 探针：把没命中的那些行的 f_data 换成不可解析文本——事件列表若读它，就会在 JSON.parse 处炸。
+      const db = new DatabaseSync(join(harness.root, "sessions", "sessions.sqlite"));
+      try {
+        db.exec("UPDATE t_events SET f_data = 'BROKEN' WHERE f_type = 'turn/end'");
+      } finally {
+        db.close();
+      }
+      expect(await query.listEvents(SessionId("query-big"))).toHaveLength(total);
+    },
+  );
 });

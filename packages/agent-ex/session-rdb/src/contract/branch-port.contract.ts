@@ -70,11 +70,6 @@ export interface BranchPort {
 
   readStoredRevision(id: SessionId): Promise<SessionPersistenceRevision | undefined>;
 
-  /** fork 复用父会话的事件行：子会话落写时按 seq 取回父行 id。 */
-  registerReuseEventIds(childId: SessionId, map: ReadonlyMap<number, string>): void;
-
-  dropReuseEventIds(childId: SessionId): void;
-
   /** rewind 截断后把活跃写句柄的游标与 seed 长度挪到新水位。 */
   resetWriterAfterRewind(id: SessionId, cursor: number, inheritedEventCount?: number): void;
 }

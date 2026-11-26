@@ -14,9 +14,12 @@ export const DELEGATION_CONTEXT_TEXT =
   "你是被派发的子代理：权限范围在创建时就固定，本会话内不能放宽——需要审批的操作一律被自动拒绝。\n" +
   "任务需要超出这个范围时不要重试被拒的操作，在回复里说明这个限制，让派发你的智能体处理。";
 
-// 这次装配是不是子代理的：`parentSession` 是委派出来的判据。
+// 这次装配是不是子代理的：判据是 `origin`。
+//
+// 不用 `parentSession`：它记的是「谁创建了这个会话」，普通 fork 也可能带着它（历史 fork 就带着），
+// 拿它分类会把 fork 出来的会话当成派发的子代理。上游的判据是 `origin === 'subagent'`。
 export function isDelegatedAgent(agent: Agent | undefined): boolean {
-  return agent?.session.header.parentSession !== undefined;
+  return agent?.session.header.origin === "subagent";
 }
 
 // 一条上下文条目要不要换成中文：名字对上才换，其余原样。

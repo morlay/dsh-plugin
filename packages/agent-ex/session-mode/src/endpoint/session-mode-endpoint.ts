@@ -109,8 +109,8 @@ export class SessionModeEndpoint {
 
   // 删除一个"另存为"出来的模式；返回会话回到的那个模式。
   @RemoteMethod()
-  async remove(_request: SessionModeOfRequest): Promise<SessionModeSelectValue> {
-    throw new Error("sessionMode/remove：契约类未实现（宿主侧要在子类里实现它）");
+  async removeMode(_request: SessionModeOfRequest): Promise<SessionModeSelectValue> {
+    throw new Error("sessionMode/removeMode：契约类未实现（宿主侧要在子类里实现它）");
   }
 
   // 全局候选：部署里当前可见的工具名与技能名。

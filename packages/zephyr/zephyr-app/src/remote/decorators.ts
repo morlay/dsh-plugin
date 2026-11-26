@@ -8,6 +8,12 @@
 //   }
 //
 // 契约写 `name`（组名 / 方法名），实现不写；组与方法的**名字都只在契约上**出现。
+//
+// descriptor 的字段名与类型借上游的声明：改字段我们跟着红，运行期零依赖（`import type`）。
+import type {
+  InvocationDescriptor,
+  InvocationParameterDescriptor,
+} from "@deepseek-ai/dsh-typert-protocol";
 import { Injectable } from "@morlay/zephyr";
 
 const kRemoteGroup = Symbol.for("zephyr.remote-group");
@@ -31,7 +37,7 @@ export interface RemoteMethodOptions {
    * `"stream"` 表示这个方法逐帧产出（`workspace/follow`、`job/list` 这类）。
    *
    * 注册时走 `handlers.registerStream`（宿主逐帧写 `item`），unary 走 `handlers.register`。
-   * 客户端形态的转发对两者同形：`remote.upstream.<group>.<method>(…args)`。
+   * 客户端形态的转发对两者同形：有 `face()` 走 `remote.<group>.<method>(…args)`，否则走 `remote.invoke('<组>/<方法>', …)`。
    */
   readonly mode?: "stream";
 
@@ -145,23 +151,55 @@ export function remoteStreamMethodsOf(cls: unknown): readonly string[] {
   return [...new Set(collected)];
 }
 
-/** `$mount` 吃的一份绑定：`{ descriptors }`（与上游 `TYPERT_REMOTE` 同形）。 */
-export interface RemoteDescriptor {
-  /** 组名（`remote.<namespace>`）。 */
-  readonly namespace: string;
-
-  /** 组内方法名。 */
-  readonly method: string;
-
-  /** `"stream"` 表示逐帧产出。 */
-  readonly mode?: "stream";
-
-  /** wire 的命名参数声明：`faceOf` 按它把位置实参映射成命名参数。 */
-  readonly parameters: readonly { readonly name: string }[];
+/**
+ * `$mount` 吃的一份 descriptor：**上游形状**（`InvocationDescriptor` 的子集 + 我们的两个约定字段）。
+ *
+ * 形状对齐 `@deepseek-ai/dsh-typert-protocol` 的 `InvocationDescriptor`
+ * （`vendor/deepseek-harness/packages/typert/protocol/src/types.ts:389`）：`id` / `service` / `namespace` /
+ * `method` / `invocation` / `parameters[].wire+source+codec` / `result`。这样同一份 descriptor
+ * **两边都能挂**（我们的 `RemoteDefault.$mount` 与上游 `ClientRemoteService.$mount`）。
+ *
+ * `codec` 是**直通占位**（`{ mode: 'strict' }`）：上游挂载期只读 `mode`，调用期不碰参数 codec——
+ * `prepareInvocation` 只把位置参数映射成 `args[wire]` 发 JSON，`result.decode` 是可选。
+ * 我们 wire 上本来就是 JSON 命名参数，没有 encode/decode 要做。证据见
+ * `src/__tests__/remote-descriptor-portability.spec.ts`。
+ */
+/**
+ * 直通 codec：上游**挂载期只读 `mode`**，调用期完全不碰它（证据见 portability 判据）。
+ *
+ * 类型上不等于上游的 `TypertCodec`（strict 分支还要 `typeSymbol` 与 `create()`——那是 typert 生成器
+ * 产出的真解析器）。我们不生成解析器：wire 上本来就是 JSON 命名参数，没有 encode/decode 要做。
+ * 所以这里**显式命名**这一格的不一致，而不是编一个假 `create()` 去凑上游类型。
+ */
+export interface PassThroughCodec {
+  readonly mode: "strict";
 }
 
 /**
- * 把一份 `@RemoteGroup` 契约编译成 `$mount` 要的 descriptors。
+ * `$mount` 吃的一份 descriptor：上游 `InvocationDescriptor` 的**字段子集**（`Pick`）+ 我们的直通 codec。
+ *
+ * 类型链接的意义：上游改了 `id` / `service` / `namespace` / `method` / `mode` 的字段名或类型，我们这里跟着红，
+ * 不用靠人记得去看。codec 那一格故意用 {@link PassThroughCodec}（见上）。
+ */
+export type RemoteDescriptor = Pick<
+  InvocationDescriptor,
+  "id" | "service" | "namespace" | "method" | "mode"
+> & {
+  /** 接收者选择方式：我们的组都是直调（没有 Context 投影）。 */
+  readonly invocation: { readonly kind: "direct" };
+
+  /** wire 的命名参数声明：`faceOf` 按 `wire` 把位置实参映射成命名参数。 */
+  readonly parameters: readonly (Pick<InvocationParameterDescriptor, "name" | "wire" | "source"> & {
+    /** 直通占位（见 {@link PassThroughCodec}）。 */
+    readonly codec: PassThroughCodec;
+  })[];
+
+  /** 结果的边界 codec：同样是直通占位。 */
+  readonly result: PassThroughCodec;
+};
+
+/**
+ * 把一份 `@RemoteGroup` 契约编译成 `$mount` 要的 descriptors（**上游形状**，两边都能挂）。
  *
  * 我们自己声明的组（`commands` 这类）不在上游 `TYPERT_REMOTE` 里，客户端因此没有
  * `remote.<namespace>` 那一面；这份产出就是补上它的那一环，与宿主侧的 `registerRemoteGroup`
@@ -191,10 +229,19 @@ export function remoteDescriptorsOf(cls: unknown): { descriptors: readonly Remot
       typeof handler === "function" ? Math.max(handler.length - (streamed ? 1 : 0), 1) : 1;
     const names = explicit ?? Array.from({ length: arity }, () => "request");
     return {
+      id: `${namespace}/${method}`,
+      service: namespace,
       namespace,
       method,
       ...(streamed ? { mode: "stream" as const } : {}),
-      parameters: names.map((name) => ({ name })),
+      invocation: { kind: "direct" as const },
+      parameters: names.map((name) => ({
+        name,
+        wire: name,
+        source: "json" as const,
+        codec: { mode: "strict" as const },
+      })),
+      result: { mode: "strict" as const },
     };
   });
   return { descriptors };
@@ -282,8 +329,9 @@ function defineForwarder(ctor: Function, method: string): void {
       this: {
         /** 子类可覆盖：`$mount` 之后的调用面（按 descriptor 拼命名参数、包 `RemoteResult`、给流句柄）。 */
         face?: () => Record<PropertyKey, unknown> | undefined;
-        remote?: {
-          invoke?: (endpoint: string, args: Readonly<Record<string, unknown>>) => Promise<unknown>;
+        /** 传输：我们的组一律走它（`Remote` 只服务上游组的注册表与流式面）。 */
+        transport?: {
+          invoke(endpoint: string, payload: object): Promise<unknown>;
         };
       },
       ...args: never[]
@@ -302,11 +350,12 @@ function defineForwarder(ctor: Function, method: string): void {
         return (impl as (...params: never[]) => unknown).apply(face, args);
       }
       const group = remoteGroupNameOf(this.constructor);
-      const invoke = this.remote?.invoke;
-      // 宿主没接这一层（离线 / 精简装配）时返回 `undefined`：调用方按空态处理。
-      if (group === undefined || invoke === undefined) return undefined;
+      const transport = this.transport;
+      // 没有传输（离线 / 精简装配）时返回 `undefined`：调用方按空态处理。
+      if (group === undefined || transport === undefined) return undefined;
       const wireArgs = args.length === 0 ? {} : { request: args[0] };
-      return invoke.call(this.remote, `${group}/${method}`, wireArgs);
+      // wire 载荷与上游同形（`{ args }`）：传输两套装配里都由我们提供，语义一致。
+      return transport.invoke(`${group}/${method}`, { args: wireArgs });
     },
     configurable: true,
     writable: true,
@@ -321,9 +370,8 @@ function defineForwarder(ctor: Function, method: string): void {
  * export class CommandEndpointClient extends CommandEndpoint {}
  * ```
  *
- * 它做两件事：给类挂上 `@RemoteGroup()`（组名继承契约、方法生成转发），再把 `Remote` 登记成
- * 构造期依赖——转发函数（运行期执行）要读 `this.remote.upstream[group][method]`，而 `inject()` 是
- * 「构造期登记」的，所以这个字段必须在实例构造时存在，不能等到方法调用时再取。
+ * 消费端类自己声明两个字段：`transport`（转发走它）与 `remote`（只有自定义 `face()`/上游组才需要）。
+ * `inject()` 是「构造期登记」，所以字段必须在实例构造时存在，不能等到方法调用时再取。
  *
  * 实现上返回一个包了一层的子类（legacy 装饰器允许替换构造函数）：外层只多一个 `remote` 字段，
  * 原型链仍指向契约，`remoteGroupNameOf` / `remoteMethodsOf` 照常沿链找到组名与方法名。
@@ -340,7 +388,7 @@ function defineForwarder(ctor: Function, method: string): void {
  *
  * 与 `@RemoteGroup()` 的分工：那个标在**服务端**（契约与宿主实现），负责组名与 wire 注册；
  * 这个标在**消费端**，只做两件事——把类注册成 provider（`Injectable`）、给契约里声明的每个方法生成
- * 转发（读 `this.remote.upstream[group][method]`，`remote` 来自契约继承的 `RemoteClientBase`）。
+ * 转发（`this.remote` 来自契约继承的 `RemoteClientBase`；有 `face()` 用它，否则回落 unary `invoke`）。
  * 组名从契约上继承，这里不写。
  * @returns 类装饰器。
  */

@@ -7,7 +7,7 @@
 import type { ClientConnection } from "@morlay/zephyr-app/contract";
 
 /** 一次 remote 调用。 */
-export interface RemoteTransport {
+export interface RemoteTransportFace {
   /**
    * 调用一个 remote 方法。
    * @param endpoint - `<namespace>/<method>`。
@@ -35,7 +35,7 @@ export interface RemoteTransport {
   /**
    * 注册**要答复**的转发事件（上游 `waterfall` 帧：审批、用户提问）。
    *
-   * 与 {@link RemoteTransport.subscribe} 的区别是返回值：这里每个请求都要给一个结果，
+   * 与 {@link RemoteTransportFace.subscribe} 的区别是返回值：这里每个请求都要给一个结果，
    * 传输层负责把它送回宿主（上游 wire 是 unary 端点 `$events/result`）。
    * @param handle - 收到一条请求时调用它，返回本次的结论。
    * @returns 退订函数。
@@ -120,7 +120,7 @@ export type RemoteFetch = (input: string | URL, init: RequestInit) => Promise<Re
 export function muxTransport(
   connectionOf?: () => ClientConnection,
   fetchOf?: RemoteFetch,
-): RemoteTransport {
+): RemoteTransportFace {
   let socket: WebSocket | undefined;
   /** 逻辑流的下行队列（`openStream` 开的那几条）。 */
   const streams = new Map<string, StreamSink>();
@@ -606,7 +606,7 @@ export function mockTransport(
       (payload: { readonly args?: unknown }, signal: AbortSignal) => AsyncIterable<unknown>
     >
   > = {},
-): RemoteTransport & { emit(channel: string, ...args: unknown[]): void } {
+): RemoteTransportFace & { emit(channel: string, ...args: unknown[]): void } {
   const listeners = new Set<(channel: string, ...args: unknown[]) => void>();
   return {
     subscribe(deliver) {

@@ -4,7 +4,7 @@
 import { bootstrapApplication } from "@morlay/zephyr";
 import { SessionController } from "@morlay/dsh-conversation/contract";
 import { Locale } from "@morlay/zephyr-app/client";
-import { Remote } from "@morlay/zephyr-app/client";
+import { Remote, RemoteTransport } from "@morlay/zephyr-app/client";
 import { describe, expect, test } from "@morlay/session-rdb/testing";
 import { vi } from "vitest";
 import { SessionEditorStore } from "../session-editor.store.ts";
@@ -14,7 +14,10 @@ interface Invocation {
   args: Readonly<Record<string, unknown>>;
 }
 // 假 remote：只实现转发要用的 `invoke`，记录每一次端点调用。
-function fakeRemote(outcome: () => Promise<unknown>): { remote: unknown; calls: Invocation[] } {
+function fakeRemote(outcome: () => Promise<unknown>): {
+  remote: { invoke(endpoint: string, args: Readonly<Record<string, unknown>>): Promise<unknown> };
+  calls: Invocation[];
+} {
   const calls: Invocation[] = [];
   return {
     calls,
@@ -68,6 +71,16 @@ async function storeWith(
   const app = await bootstrapApplication({
     providers: [
       { provide: Remote, useValue: remote },
+      {
+        provide: RemoteTransport,
+        useValue: {
+          invoke: async (endpoint: string, payload: object) =>
+            await remote.invoke(
+              endpoint,
+              (payload as { readonly args: Readonly<Record<string, unknown>> }).args,
+            ),
+        },
+      },
       { provide: SessionController, useValue: sessions },
       { provide: Locale, useValue: localeStub },
       SessionEditorEndpointClient,

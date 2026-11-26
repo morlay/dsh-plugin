@@ -101,11 +101,12 @@ describe("用户故事：后台任务在界面上可见、可 kill", () => {
   test("模型起了后台任务之后：面板里有任务一节，且它的数据面已挂上", async () => {
     const app = await boot();
     const remote = app.get(Remote);
-    // 客户端形态的 `onInit` 挂上了 `job` 那组 descriptor：真 `Remote` 上那一面必须读得到。
+    // `$mount` 的职责是**发布名字**：`remote.job` 这一面必须存在——上游 `jobs-client` 的 `inject` 里就写着它，
+    // 删掉立刻报「既没交 deps、也不在 store 里的依赖：remote.job」（实测）。
     await remote.whenNamespace("job");
     expect(
       remoteNamespaceOf(remote, "job"),
-      "客户端形态必须自己 `$mount` job 那组 descriptor（否则列表永远空）",
+      "客户端形态必须自己 `$mount` job 那组 descriptor：那一面是发布给按名字读的消费方的",
     ).toBeDefined();
     const slots = app.get(Slots);
     declarePositions(slots);

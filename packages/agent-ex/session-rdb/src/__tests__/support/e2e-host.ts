@@ -5,10 +5,18 @@
 // 最小子集 `get` / `list`，编辑编排的「先停 agent、再把用户输入排进重放队列」要一个目录面），与工作区
 // 记录（`FakeWorkspaceRegistry`：成员归属是 workspace 域的事，跨工作区复制只组合它的 `attach`）。
 // 本包自己的数据面与装配全是真的。
+//
+// 装 `apiSession: true`（上游会话端点那一整块）时有两个坑，都是踩过的：
+// ① **撤掉 `AgentDirectoryStub`**：真 `AgentRegistry` 与它同名，替身顶上去之后上游 agent 工厂挂不上，
+//    装配期直接 `ctx.agents.setFactory is not a function`；
+// ② **子会话是活会话**，判库之前要 `ctx.sessions.flush(childLive)`：上游 fork 的 seed 落库走 live 写路径
+//    （异步批量），不 flush 会读到「库里有行、事件为 0」——看起来像间歇性失败，实际是漏了 flush。
+//    （自写的派生实现是同步落库，所以这条以前不需要。）
 import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { provideAgent, provideWorkingDirectory } from "@morlay/dsh-agent";
 import {
   AgentDirectory,
   type AssistantMessage,
@@ -28,8 +36,22 @@ import {
   SessionWorkspaceHost,
   WorkspaceBroadcaster,
 } from "@morlay/dsh-workspace/server";
-import { RemoteHandlers } from "@morlay/zephyr-app";
-import { RemoteHandlersDefault } from "@morlay/zephyr-app";
+import { provideAttachment } from "@morlay/dsh-attachment";
+import { provideCommand } from "@morlay/dsh-command/server";
+import { provideApiSession } from "@morlay/dsh-conversation/server";
+import { provideSandbox } from "@morlay/dsh-sandbox";
+import { SubprocessDefault } from "@morlay/dsh-shell";
+import { provideStorage, provideStorageJson } from "@morlay/dsh-storage";
+import { provideUpload } from "@morlay/dsh-upload";
+import {
+  Connection,
+  RemoteAccess,
+  RemoteHandlers,
+  RemoteHandlersDefault,
+  provideApiGateway,
+  provideTypert,
+} from "@morlay/zephyr-app";
+import { FakeConnectionHost } from "@morlay/zephyr-app/testing";
 import { SessionPersistenceRdb } from "@morlay/session-rdb";
 import {
   SessionAdminEndpointDefault,
@@ -38,7 +60,8 @@ import {
 } from "@morlay/session-rdb/server";
 import { SessionAgentControl, SessionEditor, SessionEditorDefault } from "@morlay/session-rdb";
 import type { App } from "@morlay/zephyr";
-import { createCtx, mountRows, type MountedContext, type RowEntry } from "./base.ts";
+import { AgentLoopDefault, ToolExecutorNative } from "@morlay/dsh-agent-loop";
+import { createCtx, mountRows, type MountedContext, type RowEntry, type RowList } from "./base.ts";
 import { mountOnto } from "./base.ts";
 
 /** 替身目录里那个「活着的 agent」：真会话 + 记录 followup / cancel。 */
@@ -133,6 +156,54 @@ function lastTurnOf(events: readonly SessionEvent[]): number {
   return last;
 }
 
+/**
+ * 上游会话端点那整块（`provideApiSession()` 与它依赖的宿主面）。
+ *
+ * 只在判「`sessionEditor/fork` 走上游 `session/fork`」时装：那条链要 `sessionQuery` / `agents` /
+ * `agentDefaultModel` / 工作区解析，而 `ctx.agents.create` 还要 agent 工厂（`AgentLoopDefault`）。
+ * @param enabled - 是否装这一段。
+ * @returns 行清单（不装时为空）。
+ */
+export function apiSessionRowsOf(enabled: boolean): RowList {
+  if (!enabled) return [];
+  return [
+    ...provideAgent(),
+    ...provideWorkingDirectory(),
+    // 存储枢纽与它的后端：附件 / 上传行要落自己的域（与会话持久化不是一个域）。
+    ...provideStorage(),
+    ...provideStorageJson(),
+    // 命令注册表必须先于上传行：上游 `FileUploads` 在构造期就登记文件回执解析器。
+    ...provideCommand(),
+    ...provideAttachment(),
+    ...provideUpload(),
+    ...provideSandbox(),
+    ...provideTypert(),
+    ...provideApiGateway(),
+    { provide: RemoteAccess, useFactory: () => allowAllAccess() },
+    { provide: Connection, useFactory: () => new FakeConnectionHost() },
+    SubprocessDefault,
+    // 循环期：`session/fork` 走到 `ctx.agents.create` 时要工厂，缺了就是 `no agent factory registered`。
+    ToolExecutorNative as RowEntry,
+    { provide: AgentLoopDefault, config: { agents: [] } },
+    ...provideApiSession(),
+  ];
+}
+
+/** 准入替身：全放行（本包的用例不判准入，只判 fork 的日志语义）。 */
+function allowAllAccess() {
+  return {
+    allows: () => true,
+    decide: () => ({ allowed: true }),
+    source: () => undefined,
+    whenAccess: () => () => {},
+    whenResourceAccess: () => () => {},
+    registerPolicy: () => () => {},
+    snapshotFor: () => ({}),
+    follow: () => () => {},
+    invalidate: () => {},
+  };
+}
+
 /** 一份宿主装配。 */
 export interface Host {
   readonly ctx: MountedContext;
@@ -163,6 +234,11 @@ export interface HostOptions {
   readonly root?: string;
   /** 装配里不给 `agents` 目录（退化路径：只重写日志、不重放）。 */
   readonly withoutAgents?: boolean;
+  /**
+   * 装上游会话端点那整块（`provideApiSession()` 与它依赖的宿主面）。
+   * `sessionEditor/fork` 走的是上游 `session/fork`，判它就得让那一行真在场。
+   */
+  readonly apiSession?: boolean;
 }
 
 // 端点与编辑编排的那几行：清单在这里，装配在 base（`mountRows`）。
@@ -207,12 +283,19 @@ export async function startHost(options: HostOptions = {}): Promise<Host> {
   const agentDirectory = new AgentDirectoryStub();
   // 顺序 = 依赖：目录面 → agent 目录适配行 → 编辑编排（装配期注入适配行）→ wire 端点。
   // 目录面按**契约令牌**作为值条目发布：消费它的行在装配期注入的就是这一份（`inject.optional`）。
-  const wired = await mountRows(endpointRows, {
-    dataDir: root,
-    ctx,
-    services:
-      options.withoutAgents === true ? [] : [{ provide: AgentDirectory, useValue: agentDirectory }],
-  });
+  const wired = await mountRows(
+    [...endpointRows, ...apiSessionRowsOf(options.apiSession === true)],
+    {
+      dataDir: root,
+      ctx,
+      // 装上上游那整块时目录面由它自己给（它带真 `AgentRegistry`）：再顶替身，`setFactory` 就不在，
+      // 上游 agent 工厂挂不上。
+      services:
+        options.withoutAgents === true || options.apiSession === true
+          ? []
+          : [{ provide: AgentDirectory, useValue: agentDirectory }],
+    },
+  );
   // 面的取法与消费方一致：按契约令牌拿，不按行的构造面拿。
   const handlers = wired.get(RemoteHandlers);
   const editor = wired.get(SessionEditor) as SessionEditorDefault;

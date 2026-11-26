@@ -11,11 +11,11 @@ import { failureOf } from "@morlay/zephyr-app/contract";
 import { RemoteStream, type RemoteStreamOptions } from "@deepseek-ai/dsh-api-gateway/client";
 import { Typert } from "@morlay/zephyr-app/contract";
 import {
-  muxTransport,
   type RemoteInvocation,
   type RemoteOutcome,
-  type RemoteTransport,
+  type RemoteTransportFace,
 } from "./remote-transport.ts";
+import { RemoteTransport } from "./remote-transport.contract.ts";
 
 /**
  * 一份绑定到底是什么（`$mount` 失败时报给人看）。
@@ -88,10 +88,13 @@ export class RemoteDefault extends Remote {
 
   private readonly faces = new Map<string, NamespaceFace>();
 
-  /** 传输实现：默认 mux（生产）；测试可以直接替换。 */
-  // **惰性**取 `connection`：字段初始化时它还是占位符，`resolvePending` 之后才换成真实例。
-  // **惰性**取：字段初始化时 `connection` 还是占位符。
-  private transport: RemoteTransport = muxTransport(() => this.connection);
+  /**
+   * 传输（`RemoteTransport` 契约那一行）：本行不再自己建 mux，只消费它。
+   *
+   * 分工：本行是**上游组的注册表适配层**（`$mount` / `remote.<ns>`）；传输归契约行，
+   * 我们自己的组转发也注入同一行（下一批换过去）。
+   */
+  private readonly transport = inject(RemoteTransport);
 
   /**
    * 记住根 ctx 与行 ctx。**不预发布任何 namespace**：那是各域自己的事实。
@@ -144,9 +147,15 @@ export class RemoteDefault extends Remote {
   /** 已经发布过嵌套服务名的 namespace（`provide` 重复会抛）。 */
   private readonly published = new Set<string>();
 
-  /** 替换传输实现（测试用：传 `mockTransport(...)`）。 */
-  useTransport(transport: RemoteTransport): void {
-    this.transport = transport;
+  /**
+   * 替换传输实现（测试 / 桌面壳用：传 `mockTransport(...)`）。
+   *
+   * 换装落在那一行上（`RemoteTransport.use`）；本行负责随后清缓存、重接推送——只有本行知道
+   * 自己缓存了哪些面、推送有没有接过。
+   * @param face - 新的传输实现。
+   */
+  useTransport(face: RemoteTransportFace): void {
+    this.transport.use(face);
     this.faces.clear();
     // 换了传输实现，events 也要重新接（旧实现的 `subscribe` 已经无效）。
     this.eventsWired = false;
@@ -272,8 +281,8 @@ export class RemoteDefault extends Remote {
   private wireEvents(): void {
     if (this.eventsWired) return;
     this.eventsWired = true;
-    this.transport.subscribe?.((channel, ...args) => this.deliver(channel, ...(args as never[])));
-    this.transport.answer?.((invocation) => this.answerInvocation(invocation));
+    this.transport.subscribe((channel, ...args) => this.deliver(channel, ...(args as never[])));
+    this.transport.answer((invocation) => this.answerInvocation(invocation));
   }
 
   /**

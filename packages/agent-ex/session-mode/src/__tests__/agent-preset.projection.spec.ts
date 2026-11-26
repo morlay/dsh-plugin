@@ -20,13 +20,17 @@ describe("agentPreset 投影", () => {
 
   test("子代理不兜底：没有自己的 preset 就是 null（续跑不需要 roster）", () => {
     expect(
-      (projection.init as (header: object) => unknown)({ parentSession: "parent-1" }),
+      (projection.init as (header: object) => unknown)({
+        origin: "subagent",
+        parentSession: "parent-1",
+      }),
     ).toBeNull();
   });
 
   test("子代理 header 显式带了 preset 时照它（冷恢复仍能挂载）", () => {
     expect(
       (projection.init as (header: object) => unknown)({
+        origin: "subagent",
         parentSession: "parent-1",
         agentPreset: "ptc",
       }),

@@ -17,7 +17,7 @@ import { provideSession, provideSessionProjection } from "@morlay/dsh-session/se
 import { bootstrapApplication, type App } from "@morlay/zephyr";
 import { AppEnv } from "@morlay/zephyr-app";
 import { RemoteHandlers, RemoteHandlersDefault } from "@morlay/zephyr-app";
-import { ConfigForms, ClientConnection, Remote, mockTransport } from "@morlay/zephyr-app/client";
+import { ConfigForms, ClientConnection, Remote, mockTransport, provideRemoteTransport } from "@morlay/zephyr-app/client";
 // `RemoteDefault` 只有模块入口导出（`@morlay/zephyr-app/client` 的 barrel 不带实现类）。
 import { RemoteDefault } from "@morlay/zephyr-app/client";
 import { describe, expect, test } from "@morlay/dsh-conversation/testing";
@@ -83,6 +83,8 @@ async function boot(): Promise<{ app: App; wire: WireCall[]; configForms: Config
       { provide: ClientConnection, useFactory: () => new FakeConnection() },
       RemoteHandlersDefault,
       RemoteDefault,
+      // `RemoteDefault` 直接入清单（没走 `provideClientRemote()`），传输行要单独给。
+      ...provideRemoteTransport(),
       SettingsHost,
     ],
     timeoutMs: 20_000,

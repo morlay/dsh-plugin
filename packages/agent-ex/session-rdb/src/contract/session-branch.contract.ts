@@ -4,7 +4,7 @@
 import type { SessionEvent, SessionHeader, SessionId } from "@morlay/dsh-session/contract";
 import type { SessionPersistenceSnapshot } from "@morlay/dsh-session-persistence/contract";
 import { Injectable } from "@morlay/zephyr";
-import type { BranchAnchorMode, BranchBoundary, ForkFromOptions } from "../endpoint/branch.ts";
+import type { BranchAnchorMode, BranchBoundary } from "../endpoint/branch.ts";
 
 @Injectable({ name: "sessionBranch" })
 export abstract class SessionBranch {
@@ -21,13 +21,6 @@ export abstract class SessionBranch {
     id: SessionId,
     signal?: AbortSignal,
   ): Promise<{ meta: SessionHeader; events: readonly SessionEvent[] }>;
-
-  // 纯 append 派生新会话（父会话不动）。
-  abstract forkFrom(
-    sourceId: SessionId,
-    options?: ForkFromOptions,
-    signal?: AbortSignal,
-  ): Promise<SessionId>;
 
   // 唯一的显式回退原语。
   abstract rewind(

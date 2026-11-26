@@ -93,12 +93,22 @@ describe("委派范围说明", () => {
     );
   });
 
-  test("子代理的判据是会话头的 parentSession", () => {
-    const withParent = { session: { header: { parentSession: SessionId("p") } } } as never;
+  test("子代理的判据是会话头的 origin", () => {
+    const delegated = { session: { header: { origin: "subagent" as const } } } as never;
     const root = { session: { header: {} } } as never;
 
-    expect(isDelegatedAgent(withParent)).toBe(true);
+    expect(isDelegatedAgent(delegated)).toBe(true);
     expect(isDelegatedAgent(root)).toBe(false);
     expect(isDelegatedAgent(undefined)).toBe(false);
+  });
+
+  // 历史数据：本包以前的 fork 往子会话写了 `parentSession`，那些会话不是子代理。
+  // 只看 `parentSession` 的实现会把它们判成子代理（换成上游 fork 之前就是这样）。
+  test("带 parentSession 但 origin 不是 subagent 的会话不是子代理", () => {
+    const forked = {
+      session: { header: { parentSession: SessionId("p"), isSeeded: true } },
+    } as never;
+
+    expect(isDelegatedAgent(forked)).toBe(false);
   });
 });

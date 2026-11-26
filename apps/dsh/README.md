@@ -20,6 +20,42 @@ just dsh up                                    # 构建 + 起（构建由 compos
 - **TS 加载**：不装 TS 加载器——发布包里对上游 `./src/*` 子路径的引用已在构建期内联
   （[设计：npm 发布线](../../.agents/designs/20261118-npm发布线.md)）。
 - **`target/` 是运行时产物**（gitignore）：compose 把 `DSH_HOME` 挂在 **`target/.dsh`**——会话库、profile、
-  pnpm store 都在里面；删掉即回到全新安装（entrypoint 会重新装四个 bundle）。**`target/` 下只该有 `.dsh`**：
+  pnpm store 都在里面；要回到全新安装只删 `profiles/web/node_modules`（见下两节），别删整个目录。**`target/` 下只该有 `.dsh`**：
   早期有人手动 `docker run -v …/target/home:/dsh` 留下过一份同名 `DSH_HOME`，两个目录并存时下一个人
   必然挑错——挑中旧库还会在启动时报「库结构与表定义漂移」。那份 `target/home` 已删，别再把它当挂载点。
+
+## 验之前：容器里装的是不是刚发的
+
+`target/.dsh/profiles/web/node_modules` 是**上次 bootstrap 的快照**：entrypoint 只在缺 `@morlay/better-session`
+时重装，装过一次就永远跳过 —— 所以「registry 上发了新包」**不会**自动进容器，容器会一直跑旧内容。
+
+**版本号答不了这件事**：本地 registry 允许同版本覆盖发布（`--force-republish`），新旧内容都叫
+`0.2.0-alpha.0`。要比内容：
+
+```sh
+PKG=session-mode; VER=0.2.0-alpha.0
+curl -s -o /tmp/p.tgz "http://127.0.0.1:7677/@morlay/$PKG/-/$PKG-$VER.tgz"
+tar xzf /tmp/p.tgz -C /tmp && shasum -a 256 /tmp/package/dist/ui.mjs
+docker exec dsh-dsh-web-1 shasum -a 256 "/dsh/profiles/web/node_modules/@morlay/$PKG/dist/ui.mjs"
+```
+
+两个 sha256 相同 = 容器装的就是刚发的那份；不同 = 重装。重装**只动包、不动库**：
+
+```sh
+rm -rf apps/dsh/target/.dsh/profiles/web/node_modules/@morlay
+rm -rf apps/dsh/target/.dsh/profiles/web/node_modules/.pnpm
+just dsh up                                   # entrypoint 发现缺包 -> 重新装
+```
+
+## 删东西之前：先 `ls -la`
+
+`apps/dsh/target/` 是 gitignore 的，但**里面有真数据** —— **gitignore ≠ 可以删**。
+`rm -rf` 只对「能说出怎么重建」的东西用：
+
+| 东西                        | 能重建吗 | 怎么重建                 |
+| --------------------------- | -------- | ------------------------ |
+| `profiles/web/node_modules` | 能       | entrypoint 自举重装      |
+| `.pnpm-store`               | 能       | 重新下载                 |
+| `sessions/sessions.sqlite`  | **不能** | 用户的会话，删了就是删了 |
+
+所以动手前先 `ls -la apps/dsh/target/.dsh`：看见 `*.sqlite` 就**不要** `rm -rf` 整个目录。

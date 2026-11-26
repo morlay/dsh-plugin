@@ -15,7 +15,9 @@
 //
 // **装配期错误的约定**（本文件与 query.ts 一致）：清单里缺本包依赖的服务是装配错误，抛裸 `Error` 并以
 // `session-rdb: ` 开头（它不是域失败，不该占一个 wire 域码）；只有运行期失败才带 `SessionStoreError` 的域码。
-import { SessionId, SessionLogOffset } from "@morlay/dsh-session/contract";
+import { randomUUID } from "node:crypto";
+import { SessionId, SessionLogOffset, type SessionHeader } from "@morlay/dsh-session/contract";
+import { rowToMeta } from "../data/store/log/rows.ts";
 import type { SessionPersistenceCreateOptions } from "@morlay/dsh-session-persistence/contract";
 import { inject, Injectable, type Context, type OnInit, type OnDispose } from "@morlay/zephyr";
 import { SessionAgentControl } from "../contract/session-agent-control.contract.ts";
@@ -71,7 +73,6 @@ export class SessionPersistenceRdb
     backend: () => this.backendOf(),
     tracker: this.tracker,
     sessions: () => this.sessions,
-    reuseEventIds: this.reuseEventIds,
     forgetLive: (id) => this.liveRouting?.forget(id),
     drainLiveWrites: () => this.drainLiveWrites(),
     stopAgent: (id) => this.stopAgent(id),
@@ -85,8 +86,6 @@ export class SessionPersistenceRdb
     readLog: (id, options, signal) => this.readLog(id, options ?? {}, signal),
     create: (meta, options) => this.create(meta, options as SessionPersistenceCreateOptions),
     readStoredRevision: (id) => this.readPath().readStoredRevision(id),
-    registerReuse: (childId, map) => this.registerReuseEventIds(childId, map),
-    dropReuse: (childId) => this.dropReuseEventIds(childId),
     resetWriterAfterRewind: (id, cursor, inheritedEventCount) => {
       this.tracker.writerOf(id)?.resetAfterRewind(cursor, inheritedEventCount);
     },
@@ -243,29 +242,59 @@ export class SessionPersistenceRdb
     return (await this.backendOf().usageReport(sinceMs)) as unknown as SessionUsageAggregate;
   }
 
-  registerReuseEventIds(childId: SessionId, map: ReadonlyMap<number, string>): void {
-    this.reuseEventIds.set(childId, new Map(map));
-  }
-
-  dropReuseEventIds(childId: SessionId): void {
-    this.reuseEventIds.delete(childId);
-  }
-
   // 覆盖导入等整段替换内存 log 的路径复用 rewind 的失效钩子；钩子的实现在分支行（它读投影与 token-meter）。
   resetLiveDerivedState(session: unknown): void {
     derivedStateResetter(this.branchRow)?.(session);
   }
 
-  // 补偿删除：fork 已经落库但 attach 失败时用（不是「已归档才能删」的用户删除，那条守卫不适用）。
+  // 补偿删除：派生已经完成但后续步骤（attach）失败时用（不是「已归档才能删」的用户删除，那条守卫不适用）。
+  //
+  // 上游 `session/fork` 派出来的子会话是**活**会话，只删行会留下僵尸：它下一次 append 会把行写回来。
+  // 所以顺序是「先停产出者（cancel + whenIdle）→ 再关写入点（写句柄）→ 最后清记账并删行」。
+  // 停会话不靠 disposer：上游 `AgentHandle.dispose()` 只给创建者，`agents.get(id)` 只回裸 `Agent`。
   async discardDerivedSession(id: string): Promise<void> {
     return await this.dropDerivedSession(SessionId(id));
   }
 
   private async dropDerivedSession(id: SessionId): Promise<void> {
+    await this.stopAgent(id);
+    const writer = this.tracker.writerOf(id);
+    if (writer !== undefined) await writer.close();
     // fork 给子会话登记过「复用父会话的事件行」：删掉它时一并清掉，免得同 id 之后再落写去复用。
-    this.reuseEventIds.delete(id);
+    this.liveRouting?.forget(id);
     const referenced = await this.backendOf().transaction((tx) => tx.deleteSession(id));
     await this.ops.repairDeletedSession(id, referenced);
+  }
+
+  /**
+   * 把一条会话的 **cwd** 挪到目标目录（跨工作区复制用：上游 `session/fork` 固定继承源会话的 cwd）。
+   *
+   * 上游没有「改已存在会话的 cwd」的面，所以这一处是本包独有的语义。四处必须一起改，少一处就会漂：
+   * ① 存储行的 `f_cwd`——工作区 attach 校验读的是它；
+   * ② 活 `Session` 的内存 header——`live-routing` 的「已落库 cwd 与内存不一致」校验读它；
+   * ③ 写句柄的 header——`appendBatch` 每次都 `upsertSession(handle.header)`，不改就会把旧 cwd 写回去；
+   * ④ 调用方负责把子会话从**源**工作区 detach（工作区归属是 workspace 域的事，本行不认识它）。
+   * @param id - 会话身份。
+   * @param cwd - 目标目录（绝对路径）。
+   */
+  async rehomeSession(id: string, cwd: string): Promise<void> {
+    await this.opened;
+    const sessionId = SessionId(id);
+    const nextHeader = (header: SessionHeader): SessionHeader => ({ ...header, cwd });
+    const live = this.sessions.get(sessionId);
+    if (live !== undefined) Reflect.set(live, "header", nextHeader(live.header));
+    const writer = this.tracker.writerOf(sessionId);
+    if (writer !== undefined) Reflect.set(writer, "header", nextHeader(writer.header));
+    const row = await this.backendOf().reads.getSession(sessionId);
+    if (row === undefined) return;
+    const inheritedEventCount = SessionLogOffset(row.fSeedLength ?? 0);
+    await this.backendOf().transaction(async (tx) => {
+      await tx.upsertSession(
+        { meta: nextHeader(rowToMeta(row)), inheritedEventCount },
+        randomUUID(),
+      );
+      await tx.bumpRevision(sessionId);
+    });
   }
 
   private async stopAgent(id: SessionId): Promise<void> {

@@ -14,7 +14,9 @@ import type { RemoteResultWire } from "@morlay/zephyr-app/remote";
 import { strToU8 } from "fflate";
 import { describe, expect, test } from "@morlay/session-rdb/testing";
 import { onTestFinished } from "vitest";
-import { startHarness } from "../../__tests__/support/host.ts";
+import { SessionControllerService } from "@morlay/dsh-conversation/contract";
+import { mountRows } from "../../__tests__/support/base.ts";
+import { rows, startHarness } from "../../__tests__/support/host.ts";
 import { openInitializedSqlite } from "../../__tests__/support/sqlite.ts";
 import { zipOf } from "../../__tests__/support/zip.ts";
 import {
@@ -58,7 +60,11 @@ function errorCodeOf(result: unknown): string | undefined {
   return shaped.ok ? undefined : shaped.error.code;
 }
 
-async function seed(entry: Wired, id: string, log = twoTurnLog()): Promise<void> {
+async function seed(
+  entry: Pick<Wired, "persistence">,
+  id: string,
+  log = twoTurnLog(),
+): Promise<void> {
   const handle = await entry.persistence.create(meta(id, "/work"));
   await handle.append(log);
   await handle.close();
@@ -128,15 +134,35 @@ describe("sessionEditor 组", () => {
     expect(events.map((event) => event.seq)).toEqual([0, 1, 2, 3, 4, 5]);
   });
 
-  test("fork 派生一个新会话，响应里给的是新会话 id", async () => {
-    const entry = await start();
+  // fork 的执行体是上游 `session/fork`：这里判的是**这一段转发**（请求原样递过去、响应回来的 id 照传），
+  // 上游那条链自己的语义由 `session-editor.fork.spec` 的全链路判据钉（它装真 `provideApiSession()`）。
+  test("fork 把请求原样转给上游，响应里给上游铸的会话 id", async () => {
+    const seen: unknown[] = [];
+    const app = await mountRows([
+      ...rows,
+      {
+        provide: SessionControllerService,
+        useValue: {
+          fork: async (request: unknown) => {
+            seen.push(request);
+            return { sessionId: "upstream-child" };
+          },
+        },
+      },
+    ]);
+    onTestFinished(() => app.dispose());
+    const entry = {
+      handlers: app.get(RemoteHandlers),
+      persistence: app.get(SessionPersistence),
+    };
     await seed(entry, "fork-target", oneTurnLogStepFirst());
 
     const result = await entry.handlers.invoke("sessionEditor/fork", {
-      request: { sessionId: "fork-target", childSessionId: "fork-child" },
+      request: { sessionId: "fork-target", atSeq: 4 },
     });
 
-    expect(valueOf<{ sessionId: string }>(result).sessionId).toBe("fork-child");
+    expect(valueOf<{ sessionId: string }>(result).sessionId).toBe("upstream-child");
+    expect(seen).toEqual([{ sessionId: "fork-target", atSeq: 4 }]);
   });
 
   test("业务失败包成 `ok: false`，错误码带到 wire 上", async () => {

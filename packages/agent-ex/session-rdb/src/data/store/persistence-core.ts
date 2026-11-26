@@ -92,8 +92,6 @@ export abstract class RdbPersistenceCore extends SessionPersistence {
 
   protected readonly writeGuardState = new WriteGuard();
 
-  protected readonly reuseEventIds = new Map<SessionId, Map<number, string>>();
-
   protected backendState: Backend | undefined;
 
   private storeIdentity = "";
@@ -163,7 +161,6 @@ export abstract class RdbPersistenceCore extends SessionPersistence {
       backend: () => this.backendOf(),
       tracker: this.tracker,
       writeGuard: this.writeGuardState,
-      reuseEventIds: this.reuseEventIds,
       logger: { warn: (message) => this.logger.warn(message) },
       readLog: async (id) => {
         const log = await this.readLog(id, {});

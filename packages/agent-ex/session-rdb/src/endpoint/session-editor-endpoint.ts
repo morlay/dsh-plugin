@@ -59,10 +59,11 @@ export interface SessionRecallRequest {
   readonly eventSeq: number;
 }
 
+// `atSeq` 是**精确包含**的那一条事件的 seq（上游 `session/fork` 的语义）：
+// 切在开着的轮里时由上游补合成的分支闭合事件；省略时取最新已完成的前缀。
 export interface SessionForkRequest {
   readonly sessionId: string;
   readonly atSeq?: number;
-  readonly childSessionId?: string;
 }
 
 // 六条动作一条方法一条：动作由方法名定，请求里不再带 `action` 字段。

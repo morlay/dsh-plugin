@@ -8,7 +8,7 @@ import { provideRenderer, Slots } from "@morlay/zephyr-app/client";
 import { SessionController } from "@morlay/dsh-conversation/contract";
 import { WorkspaceController } from "@morlay/dsh-workspace/endpoint";
 import { UiWorkspace } from "@morlay/dsh-conversation/contract";
-import { Locale, Remote } from "@morlay/zephyr-app/client";
+import { Locale, Remote, RemoteTransport } from "@morlay/zephyr-app/client";
 import { describe, expect, test } from "@morlay/session-rdb/testing";
 import { provideBetterSessionUi } from "../better-session.provide.ts";
 
@@ -50,6 +50,8 @@ describe("浏览器半的装配面", () => {
       providers: [
         ...provideRenderer(),
         { provide: Remote, useValue: remoteStub },
+        // 转发走 `transport`（我们的组不注册进上游 `remote`）；这里的调用面与上面同形。
+        { provide: RemoteTransport, useValue: remoteStub },
         { provide: SessionController, useValue: sessionsStub },
         { provide: UiWorkspace, useValue: workspaceStub },
         { provide: WorkspaceController, useValue: workspaceListStub },

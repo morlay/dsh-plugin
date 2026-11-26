@@ -74,11 +74,7 @@ export class SessionEditorEndpointDefault extends SessionEditorEndpoint implemen
 
   override async fork(request: SessionForkRequest): Promise<RemoteResultWire<SessionEditorValue>> {
     return await asRemoteResult(async () => {
-      const childId = await this.editor.fork(
-        idOf(request.sessionId),
-        request.atSeq,
-        request.childSessionId === undefined ? undefined : idOf(request.childSessionId),
-      );
+      const childId = await this.editor.fork(idOf(request.sessionId), request.atSeq);
       return { sessionId: childId, queuedTurns: 0 } satisfies SessionEditorValue;
     });
   }

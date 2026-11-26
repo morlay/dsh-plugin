@@ -2,9 +2,10 @@
 import type { AssistantMessage, UserMessage } from "@morlay/dsh-agent/contract";
 import { SessionId, SessionSeq } from "@morlay/dsh-session/contract";
 import type { Session, SessionEvent } from "@morlay/dsh-session/contract";
+import { SessionControllerService } from "@morlay/dsh-conversation/contract";
 import { SessionPersistence } from "@morlay/dsh-session-persistence";
 import { SessionStore } from "@morlay/dsh-session";
-import { inject, Injectable, Logger, type OnInit } from "@morlay/zephyr";
+import { inject, Injectable, Logger, type Context, type OnInit } from "@morlay/zephyr";
 import { SessionBranch } from "../contract/session-branch.contract.ts";
 import { SessionBranchError } from "../endpoint/branch.ts";
 import type {
@@ -39,6 +40,12 @@ import {
 export class SessionEditorDefault extends SessionEditor implements OnInit {
   private readonly branch = inject(SessionBranch);
 
+  // 派生只调上游：端口由装配面的 `provideApiSession()` 那一行发布（缺它时 fork 明确失败，不退回自造前缀）。
+  //
+  // 按名字在**调用时**读，不用 `inject.optional`：那一行挂在**另一段清单**里，装配期求值只会拿到
+  // `undefined` 且之后不更新（与 `branch/index.ts` 的 `lookup` 同一场景）。
+  private row: Context | undefined;
+
   private readonly persistence = inject(SessionPersistence);
 
   private readonly sessions = inject(SessionStore);
@@ -47,28 +54,30 @@ export class SessionEditorDefault extends SessionEditor implements OnInit {
 
   private readonly logger = inject(Logger);
 
-  onInit(): void {}
+  onInit(ctx: Context): void {
+    this.row = ctx;
+  }
 
   readBranchPrefix(id: SessionId, atSeq?: number, mode?: "after" | "before", signal?: AbortSignal) {
     return this.branch.readBranchPrefix(id, atSeq, mode, signal);
   }
 
-  fork(
-    sourceId: SessionId,
-    atSeq?: number,
-    childSessionId?: SessionId,
-    meta?: { cwd?: string; agentPreset?: string },
-    signal?: AbortSignal,
-  ): Promise<SessionId> {
-    return this.branch.forkFrom(
-      sourceId,
-      {
-        ...(atSeq === undefined ? {} : { atSeq }),
-        ...(childSessionId === undefined ? {} : { childSessionId }),
-        ...(meta === undefined ? {} : { meta }),
-      },
-      signal,
-    );
+  // 派生走上游 `session/fork`：前缀边界、seed、血缘、迁移预检与工作区归属都归它，本包不再自己拼事件行。
+  async fork(sourceId: SessionId, atSeq?: number, signal?: AbortSignal): Promise<SessionId> {
+    signal?.throwIfAborted();
+    const controller = this.row?.get("sessionController", false) as
+      | SessionControllerService
+      | undefined;
+    if (controller === undefined) {
+      throw new Error(
+        "session-rdb: 装配里没有 sessionController；sessionEditor/fork 走上游 session/fork，它由 provideApiSession() 那一行提供",
+      );
+    }
+    const forked = await controller.fork({
+      sessionId: sourceId,
+      ...(atSeq === undefined ? {} : { atSeq }),
+    });
+    return SessionId(String(forked.sessionId));
   }
 
   async rewind(id: SessionId, toBoundary: number, signal?: AbortSignal): Promise<void> {

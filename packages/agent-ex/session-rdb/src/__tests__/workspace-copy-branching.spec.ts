@@ -1,5 +1,5 @@
 // 跨工作区复制 × **真 rdb 分支**：编排在 `dsh-workspace`（`SessionWorkspaceCopyHost`），
-// 派生与补偿删除在本包（`SessionBranchingRdb` → `SessionBranch.forkFrom` / `discardDerivedSession`）。
+// 派生走上游 `session/fork`（`SessionBranchingRdb`），补偿删除在本包（`discardDerivedSession`）。
 //
 // 这条判据以前不存在：`dsh-workspace` 的同一动作只用**内存实现**测过（`SessionBranchingInMemory`），
 // 它的 `fork` 只记账、`discard` 只往数组里 push——「子会话真在库里」「补偿真删掉」两件事从没被断言过。
@@ -22,6 +22,7 @@ import { describe, expect, test } from "@morlay/session-rdb/testing";
 import { onTestFinished, vi } from "vitest";
 import { asRdbStore } from "../contract/session-rdb-store.contract.ts";
 import { mountRows } from "./support/base.ts";
+import { apiSessionRowsOf } from "./support/e2e-host.ts";
 import { rows } from "./support/host.ts";
 
 /**
@@ -42,7 +43,11 @@ async function sessionsInDb(persistence: unknown): Promise<{ ids: string[]; tota
  * @returns 无。
  */
 async function createPersisted(
-  persistence: { create(header: unknown): Promise<{ append(events: readonly SessionEvent[]): Promise<void>; close(): Promise<void> }> },
+  persistence: {
+    create(
+      header: unknown,
+    ): Promise<{ append(events: readonly SessionEvent[]): Promise<void>; close(): Promise<void> }>;
+  },
   id: string,
   events: readonly SessionEvent[],
 ): Promise<void> {
@@ -69,6 +74,8 @@ async function start(onAttach?: () => void) {
   else registry.rows.push(workspaceOf(targetPath, onAttach));
   const mounted = await mountRows([
     ...rows,
+    // 派生走上游 `session/fork`：整块端点面要在场（`provideApiSession()` 与它依赖的宿主面）。
+    ...apiSessionRowsOf(true),
     { provide: WorkspaceRegistry, useValue: registry },
     WorkspaceBroadcaster,
     SessionWorkspaceHost,
@@ -81,12 +88,13 @@ async function start(onAttach?: () => void) {
     persistence: mounted.get(SessionPersistence),
     branching: mounted.get(SessionBranching),
     targetId: String(registry.rows[0]!.id),
+    targetPath,
   };
 }
 
 describe("跨工作区复制 × 真 rdb 分支", { timeout: 30_000 }, () => {
-  test("复制落成：库里真的多出子会话，且它带着父会话血缘", async () => {
-    const { copy, persistence, targetId } = await start();
+  test("复制落成：库里真的多出子会话，且它记着切点", async () => {
+    const { copy, persistence, targetId, targetPath } = await start();
     const before = await sessionsInDb(persistence);
 
     const copied = await copy.copyToWorkspace("src", targetId);
@@ -95,7 +103,9 @@ describe("跨工作区复制 × 真 rdb 分支", { timeout: 30_000 }, () => {
     expect(after.total - before.total, "复制没落成：库里没多出子会话").toBe(1);
     expect(after.ids, "子会话必须能在库里查到").toContain(copied.sessionId);
     const child = await asRdbStore(persistence).load(copied.sessionId);
-    expect(child.meta.parentSession, "子会话要记着父会话").toBe(SessionId("src"));
+    // 血缘 = **切点**不是父 id：上游 `session/fork` 不往 header 写父引用，只记继承前缀长度。
+    expect(child.inheritedEventCount, "子会话要记着继承了几条").toBeGreaterThan(0);
+    expect(child.meta.cwd, "复制要把 cwd 换到目标工作区").toBe(targetPath);
   });
 
   test("attach 被拒：补偿把子会话从库里真删掉（不留孤儿）", async () => {

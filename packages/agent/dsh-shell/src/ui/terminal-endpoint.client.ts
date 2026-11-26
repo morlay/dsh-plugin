@@ -14,7 +14,7 @@
 import type { TerminalRemote } from "@deepseek-ai/dsh-api-terminal-controller/client";
 import { inject, type Context, type OnInit } from "@morlay/zephyr";
 import { remoteNamespaceOf } from "@morlay/zephyr-app/client/remote";
-import { Remote } from "@morlay/zephyr-app/client";
+import { Remote, RemoteTransport } from "@morlay/zephyr-app/client";
 import { RemoteClient, groupNameOf, remoteDescriptorsOf } from "@morlay/zephyr-app/remote";
 import { TerminalEndpoint } from "@morlay/dsh-shell/endpoint";
 
@@ -23,6 +23,9 @@ import { TerminalEndpoint } from "@morlay/dsh-shell/endpoint";
 export class TerminalEndpointClient extends TerminalEndpoint implements OnInit {
   /** 调用面的来源：`remote.<组名>` 由 `Remote` 按 descriptor 回落，本类不持有上游实例。 */
   protected readonly remote = inject(Remote);
+
+  /** 传输：转发走它（我们的组不注册进上游 `remote`）。 */
+  protected readonly transport = inject(RemoteTransport);
 
   /**
    * 挂上这一组的 descriptor：客户端形态**自己挂自己那一组**，不另开 binding / mount 行。

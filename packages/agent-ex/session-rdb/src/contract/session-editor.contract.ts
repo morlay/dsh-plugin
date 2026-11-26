@@ -18,13 +18,14 @@ export abstract class SessionEditor {
     signal?: AbortSignal,
   ): Promise<BranchBoundary>;
 
-  abstract fork(
-    sourceId: string,
-    atSeq?: number,
-    childSessionId?: string,
-    meta?: { cwd?: string; agentPreset?: string },
-    signal?: AbortSignal,
-  ): Promise<string>;
+  /**
+   * 从某个前缀派生一条子会话（走上游 `session/fork`）。
+   * @param sourceId - 源会话。
+   * @param atSeq - 精确包含的切点（省略时由上游取最新已完成的前缀）。
+   * @param signal - 取消信号。
+   * @returns 子会话 id（上游铸）。
+   */
+  abstract fork(sourceId: string, atSeq?: number, signal?: AbortSignal): Promise<string>;
 
   abstract rewind(id: string, toBoundary: number, signal?: AbortSignal): Promise<void>;
 

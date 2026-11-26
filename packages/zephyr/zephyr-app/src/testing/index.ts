@@ -20,9 +20,12 @@ export { WebServerDefault } from "../web/web-server.service.ts";
 export { WebStartup } from "../web/web-startup.contract.ts";
 export { WebStartupDefault } from "../web/web-startup.service.ts";
 export { WebRuntimeService } from "../web/web-runtime.service.ts";
+export { mountBundleAlone, type AloneGap, type AloneReport } from "./bundle-alone.ts";
+export { mountUpstreamRemote, type UpstreamRemoteHost, type WireCall } from "./upstream-remote.ts";
 export { mountFullApp, type FullApp, type MountFullAppOptions } from "./full-app.ts";
 export { LocalRemote, type LocalRemoteFaces, type StreamOpener } from "./local-remote.ts";
 export { provideLocalRemote } from "./provide.ts";
+export { LocalTransportDefault, provideLocalTransport } from "./local-transport.ts";
 // mock 宿主（wire 那一端的应答表 + useTransport 的换装行）：
 // 替的是接缝**外侧**（socket / 宿主），`Remote` 的语义照真跑。跨包复用（dsh-conversation / dsh-command…），
 // 所以家在这里而不是某个域的 `__tests__`。判据见 `.agents/standards/how-to-verify.md`。

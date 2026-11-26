@@ -568,9 +568,24 @@ importers:
       '@morlay/dsh-agent-loop':
         specifier: workspace:^
         version: link:../../agent/dsh-agent-loop
+      '@morlay/dsh-attachment':
+        specifier: workspace:^
+        version: link:../../agent/dsh-attachment
+      '@morlay/dsh-command':
+        specifier: workspace:^
+        version: link:../../agent/dsh-command
       '@morlay/dsh-compaction':
         specifier: workspace:^
         version: link:../../agent/dsh-compaction
+      '@morlay/dsh-sandbox':
+        specifier: workspace:^
+        version: link:../../agent/dsh-sandbox
+      '@morlay/dsh-shell':
+        specifier: workspace:^
+        version: link:../../agent/dsh-shell
+      '@morlay/dsh-upload':
+        specifier: workspace:^
+        version: link:../../agent/dsh-upload
       '@testing-library/react':
         specifier: ^16.3.3
         version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@18.3.1)(@types/react@18.3.1)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
@@ -1771,6 +1786,9 @@ importers:
       '@deepseek-ai/dsh-credentials':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/credentials/credentials
+      '@deepseek-ai/dsh-typert-protocol':
+        specifier: workspace:^
+        version: link:../../../vendor/deepseek-harness/packages/typert/protocol
       '@types/node':
         specifier: ^26.5.0
         version: 26.6.10

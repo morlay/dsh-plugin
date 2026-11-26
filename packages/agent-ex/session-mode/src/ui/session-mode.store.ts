@@ -73,7 +73,7 @@ export class SessionModeStore {
 
   // 删除当前模式；返回会话回到的那个模式。
   async remove(sessionId: string): Promise<string> {
-    const result = await this.endpoint.remove({ sessionId });
+    const result = await this.endpoint.removeMode({ sessionId });
     this.roster = undefined;
     this.actives.delete(sessionId);
     return result.mode;

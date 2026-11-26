@@ -1,7 +1,7 @@
 // 分支面的**两端共用声明**：锚定模式、派生参数、边界与错误。
 //
 // 住 `./endpoint` 而不是包根：浏览器半（`./ui`）也要这些值，而包根聚合了宿主实现。
-import type { SessionEvent, SessionId } from "@morlay/dsh-session/contract";
+import type { SessionEvent } from "@morlay/dsh-session/contract";
 
 // `session-branch/version` 的形状版本：只用于识别既有日志里已落库的该事件，本包不产出它。
 export const SESSION_BRANCH_VERSION_SCHEMA = 1;
@@ -26,14 +26,6 @@ export interface BranchForkMeta {
   agentPreset?: string;
   origin?: "subagent";
   delegationDepth?: number;
-}
-
-export interface ForkFromOptions {
-  atSeq?: number;
-  anchorMode?: BranchAnchorMode;
-  seedSuffix?: readonly SessionEvent[];
-  childSessionId?: SessionId;
-  meta?: BranchForkMeta;
 }
 
 export type SessionBranchErrorCode =

@@ -21,12 +21,15 @@ interface Bus {
   reflect: { provide(name: string, value: unknown): void };
 }
 
-// 只被读会话头的 Agent 替身：两条瀑布只认 `agent.session.header.parentSession`。
+// 只被读会话头的 Agent 替身：两条瀑布按 `agent.session.header.origin` 认子代理。
 function agentStub(parentSession?: string): Agent {
   return {
     id: SessionId(parentSession === undefined ? "parent" : "child"),
     session: {
-      header: parentSession === undefined ? {} : { parentSession: SessionId(parentSession) },
+      header:
+        parentSession === undefined
+          ? {}
+          : { origin: "subagent" as const, parentSession: SessionId(parentSession) },
     },
     ctx: {},
   } as unknown as Agent;

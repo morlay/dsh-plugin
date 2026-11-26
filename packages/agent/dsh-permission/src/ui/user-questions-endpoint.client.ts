@@ -11,14 +11,15 @@
 // 而契约被宿主侧共用，宿主没有 `Remote` 这个服务）。
 import { inject } from "@morlay/zephyr";
 import { RemoteClient } from "@morlay/zephyr-app/remote";
-import { Remote } from "@morlay/zephyr-app/client";
+import { RemoteTransport } from "@morlay/zephyr-app/client";
 import { UserQuestionsEndpoint } from "../endpoint/user-questions-endpoint.ts";
 
 /** `userQuestions` 组的客户端契约实例。 */
 @RemoteClient()
 export class UserQuestionsEndpointClient extends UserQuestionsEndpoint {
-  /** 转发目标：`remote.invoke("<group>/<method>", { request })`。 */
-  protected readonly remote = inject(Remote);
+
+  /** 传输：转发走它（我们的组不注册进上游 `remote`）。 */
+  protected readonly transport = inject(RemoteTransport);
 
   /**
    * `attachWait` 是**流**，而 `@RemoteClient()` 的转发只走 `remote.invoke`（unary，回一个 Promise），

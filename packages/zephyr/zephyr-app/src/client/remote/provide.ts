@@ -7,6 +7,11 @@
 // 需要的是这一块而不是整条 `ClientChainModule`（那条要浏览器 DOM）。
 import { provide } from "@morlay/zephyr";
 import { RemoteDefault } from "./remote.service.ts";
+import { provideRemoteTransport } from "./mux-transport.service.ts";
 
-/** Remote 契约的实现：通用挂载机制（`$mount` / `remoteDescriptorsOf` / `@RemoteGroup`）。 */
-export const provideClientRemote = provide([RemoteDefault]);
+/**
+ * remote 的**两行**：传输（`RemoteTransport`）+ 上游组注册表（`Remote`）。
+ *
+ * 传输必须一起给：`Remote` 消费它，下一批我们的组转发也注入它。
+ */
+export const provideClientRemote = provide([...provideRemoteTransport(), RemoteDefault]);

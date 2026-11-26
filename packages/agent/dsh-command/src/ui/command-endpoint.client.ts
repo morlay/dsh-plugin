@@ -17,13 +17,16 @@ import type { SessionId } from "@morlay/dsh-session/endpoint";
 import { CommandEndpoint, type CommandExecuteValue, type CommandListValue } from "@morlay/dsh-command/endpoint";
 import { RemoteClient, groupNameOf, remoteDescriptorsOf } from "@morlay/zephyr-app/remote";
 import { inject, type Context, type OnInit } from "@morlay/zephyr";
-import { Remote } from "@morlay/zephyr-app/client";
+import { Remote, RemoteTransport } from "@morlay/zephyr-app/client";
 
 /** `commands` 组的客户端契约实例。 */
 @RemoteClient()
 export class CommandEndpointClient extends CommandEndpoint implements OnInit {
   /** 转发目标：`remote.invoke`（wire 的命名参数由契约的 `parameters` 声明决定）。 */
   protected readonly remote = inject(Remote);
+
+  /** 传输：转发走它（我们的组不注册进上游 `remote`）。 */
+  protected readonly transport = inject(RemoteTransport);
 
   /**
    * 挂上这一组的 descriptor：客户端形态**自己挂自己那一组**，不另开 binding 行。
@@ -68,6 +71,6 @@ export class CommandEndpointClient extends CommandEndpoint implements OnInit {
    * @returns 宿主给的原样值。
    */
   private async invoke(method: string, args: Readonly<Record<string, unknown>>): Promise<unknown> {
-    return await this.remote.invoke(`${groupNameOf(this.constructor)}/${method}`, args);
+    return await this.transport.invoke(`${groupNameOf(this.constructor)}/${method}`, { args });
   }
 }

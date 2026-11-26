@@ -195,9 +195,9 @@ describe("L3 对话管理页：跨工作区复制", () => {
     const attached = flow.host.workspaces.attached[0];
     expect(attached?.workspaceId).toBe(flow.targetWorkspace.id);
     // 真库断言：子会话在库里、cwd 是目标目录；源会话还在（复制不是移动）。
+    // 不判 `parentSession`：上游 `session/fork` 不往 header 写父引用（血缘只落成继承前缀长度）。
     expect(await flow.host.headerOf(attached?.sessionId ?? "")).toMatchObject({
       cwd: flow.targetWorkspace.path,
-      parentSession: "copy-source",
     });
     expect(await flow.host.headerOf("copy-source")).toBeDefined();
     expect(

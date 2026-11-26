@@ -5,12 +5,13 @@
 import { without, type ProviderEntry, type ProviderFeature } from "@morlay/zephyr";
 import {
   ClientConnectionDefault,
+  MuxTransportDefault,
+  RemoteDefault,
   provideClientChain,
   provideClientConnection,
   provideClientRemote,
   provideLayout,
   provideTheme,
-  RemoteDefault,
 } from "@morlay/zephyr-app/client";
 import { provideSettingHost, provideSettingUi } from "@morlay/dsh-conversation/ui";
 import {
@@ -56,6 +57,8 @@ export function appClientProviders(...features: ProviderFeature[]): ProviderEntr
     // （非浏览器宿主直接连错地址，症状是"数据永远是空的"）。
     ...provideClientConnection(...features),
     ...provideClientRemote(),
+    // ↑ `provideClientRemote()` 是**两行**（传输 + `Remote`）：链里要把它**两行都剔掉**（见下），
+    // 只剔 `Remote` 会留下传输行 -> 同名再注册 -> `service "remote-transport" has been registered`。
 
     // 设置面的**入口行**（`configForms` / `settingsSchema` 的真实现）：链内 `Locale` / `Theme` 都
     // `inject(ConfigForms)`，拓扑排序会把本行排到它们之前。放在链前只是同层基准（读起来顺），
@@ -64,8 +67,9 @@ export function appClientProviders(...features: ProviderFeature[]): ProviderEntr
 
     // framework 链的其余行（slots / locale / 渲染面 …）：连接与 remote 已单独装过，按实现类剔除。
     ...provideClientChain(
-      // `without()` 一次只剔一个实现类。
+      // `without()` 一次只剔一个实现类：连接行与 remote 那两行上面单独装过（要带 app 给的 features），链里剔掉。
       without(ClientConnectionDefault),
+      without(MuxTransportDefault),
       without(RemoteDefault),
     ),
 

@@ -20,6 +20,7 @@ import {
   mockTransport,
   provideClientConnection,
   provideClientRemote,
+  RemoteTransport,
 } from "@morlay/zephyr-app/client";
 import { describe, expect, test } from "@morlay/zephyr/testing";
 
@@ -40,7 +41,7 @@ class DemoEndpoint {
 /** 浏览器侧的形态：不实现，靠 `@RemoteClient()` 生成转发。 */
 @RemoteClient()
 class DemoEndpointClient extends DemoEndpoint {
-  protected readonly remote = inject(Remote);
+  protected readonly transport = inject(RemoteTransport);
 }
 
 describe("`@RemoteClient()` 的转发（假 transport）", { timeout: 15_000 }, () => {

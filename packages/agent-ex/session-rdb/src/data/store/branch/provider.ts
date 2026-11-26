@@ -11,11 +11,9 @@ import {
   SessionBranchError,
   type BranchAnchorMode,
   type BranchBoundary,
-  type ForkFromOptions,
 } from "@morlay/session-rdb/endpoint";
 import type { BranchPort } from "./port.ts";
 import { locateTurnEnd } from "./semantics.ts";
-import { forkFrom } from "./fork.ts";
 import { rewind } from "./rewind.ts";
 
 export interface LiveSessionHooks {
@@ -46,12 +44,6 @@ export interface SessionBranchProvider {
     id: SessionId,
     signal?: AbortSignal,
   ): Promise<{ meta: SessionHeader; events: readonly SessionEvent[] }>;
-
-  forkFrom(
-    sourceId: SessionId,
-    options?: ForkFromOptions,
-    signal?: AbortSignal,
-  ): Promise<SessionId>;
 
   rewind(
     id: SessionId,
@@ -110,14 +102,6 @@ export class SessionBranchRdbProvider implements SessionBranchProvider {
     if (stored === undefined)
       throw new SessionBranchError(`session "${id}" not found`, "SESSION_NOT_FOUND");
     return { meta: stored.meta, events: stored.events };
-  }
-
-  forkFrom(
-    sourceId: SessionId,
-    options?: ForkFromOptions,
-    signal?: AbortSignal,
-  ): Promise<SessionId> {
-    return forkFrom(this, sourceId, options, signal);
   }
 
   rewind(

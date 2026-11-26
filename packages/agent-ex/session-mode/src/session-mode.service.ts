@@ -526,9 +526,12 @@ export class SessionModeDefault extends SessionMode implements OnInit {
     return typeof state === "string" ? state : undefined;
   }
 
-  // 子代理（有 durable 父会话）继承父当前模式。
+  // 子代理（`origin: 'subagent'`）继承父当前模式。
+  // 判据不用 `parentSession`：普通 fork 也可能带着它，那样 fork 出来的会话会去继承源的模式。
   private inheritedModeId(agent: Agent): string | undefined {
-    const parentId = agent.session.header.parentSession;
+    const header = agent.session.header;
+    if (header.origin !== "subagent") return undefined;
+    const parentId = header.parentSession;
     if (parentId === undefined) return undefined;
     const parent = this.agents.get(parentId);
     return parent === undefined ? undefined : this.modeOf(parent.session);

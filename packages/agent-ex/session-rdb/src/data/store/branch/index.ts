@@ -13,11 +13,7 @@ import {
   type SessionId,
 } from "@morlay/dsh-session/contract";
 import type { SessionPersistenceSnapshot } from "@morlay/dsh-session-persistence/contract";
-import {
-  type BranchAnchorMode,
-  type BranchBoundary,
-  type ForkFromOptions,
-} from "@morlay/session-rdb/endpoint";
+import { type BranchAnchorMode, type BranchBoundary } from "@morlay/session-rdb/endpoint";
 import { SessionPersistence } from "@morlay/dsh-session-persistence";
 import { SessionProjectionStore, SessionStore } from "@morlay/dsh-session";
 import { inject, Injectable, Logger, type Context, type OnInit } from "@morlay/zephyr";
@@ -124,14 +120,6 @@ export class SessionBranchRdb extends SessionBranch implements OnInit {
     signal?: AbortSignal,
   ): Promise<{ meta: SessionHeader; events: readonly SessionEvent[] }> {
     return this.providerOf().readRawEvents(id, signal);
-  }
-
-  forkFrom(
-    sourceId: SessionId,
-    options?: ForkFromOptions,
-    signal?: AbortSignal,
-  ): Promise<SessionId> {
-    return this.providerOf().forkFrom(sourceId, options, signal);
   }
 
   rewind(

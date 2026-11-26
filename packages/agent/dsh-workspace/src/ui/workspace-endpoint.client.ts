@@ -13,7 +13,7 @@
 // 而契约被宿主侧共用，宿主没有 `Remote` 这个服务）。
 import type { WorkspaceRemote } from "@deepseek-ai/dsh-api-workspace-controller/client";
 import { inject, type Context, type OnInit } from "@morlay/zephyr";
-import { Remote } from "@morlay/zephyr-app/client";
+import { Remote, RemoteTransport } from "@morlay/zephyr-app/client";
 import { remoteNamespaceOf } from "@morlay/zephyr-app/client/remote";
 import { RemoteClient, groupNameOf, remoteDescriptorsOf } from "@morlay/zephyr-app/remote";
 import { WorkspaceEndpoint } from "@morlay/dsh-workspace/endpoint";
@@ -23,6 +23,9 @@ import { WorkspaceEndpoint } from "@morlay/dsh-workspace/endpoint";
 export class WorkspaceEndpointClient extends WorkspaceEndpoint implements OnInit {
   /** 调用面的来源：`remote.<组名>` 由 `Remote` 按 descriptor 回落，本类不持有上游实例。 */
   protected readonly remote = inject(Remote);
+
+  /** 传输：转发走它（我们的组不注册进上游 `remote`）。 */
+  protected readonly transport = inject(RemoteTransport);
 
   /**
    * 挂上这一组的 descriptor：客户端形态**自己挂自己那一组**，不另开 binding / mount 行。

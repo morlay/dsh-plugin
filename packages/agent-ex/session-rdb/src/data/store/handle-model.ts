@@ -54,13 +54,26 @@ export function createHandleModel(deps: StorePorts) {
         throw new SessionAlreadyExistsError(snapshot.id);
       }
       deps.tracker.registerCreated(snapshot, inheritedEventCount);
-      return deps.tracker.adopt(
+      const handle = deps.tracker.adopt(
         new RdbSessionHandle(deps.host(), snapshot.id, snapshot, "write", {
           cursor: 0,
           materialized: false,
           inheritedEventCount,
         }),
       );
+      // 上游把 fork 的历史前缀交在 `create` 里（`parentSource.events`），并据此推进它那边的 `storedCount`；
+      // 不把它落库，声明就与存储对不上：后续 append 按「前 N 条已存」跳过，句柄 cursor 却还停在 0。
+      // 本后端选**复制**（写自己的事件行）；共享父会话前缀那条路（省空间）没启用，需要时再加。
+      const inherited = options?.parentSource?.events;
+      if (inherited !== undefined && inherited.length > 0) {
+        try {
+          await handle.append([...inherited]);
+        } catch (error: unknown) {
+          await handle.close().catch(() => undefined);
+          throw error;
+        }
+      }
+      return handle;
     },
 
     async open(

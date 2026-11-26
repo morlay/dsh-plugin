@@ -4,10 +4,11 @@
 // 组名从契约继承，这里不写。
 import { SessionEditorEndpoint } from "@morlay/session-rdb/endpoint";
 import { inject } from "@morlay/zephyr";
-import { Remote } from "@morlay/zephyr-app/client";
+import { RemoteTransport } from "@morlay/zephyr-app/client";
 import { RemoteClient } from "@morlay/zephyr-app/remote";
 
 @RemoteClient()
 export class SessionEditorEndpointClient extends SessionEditorEndpoint {
-  protected readonly remote = inject(Remote);
+  /** 传输：转发走它（我们的组不注册进上游 `remote`）。 */
+  protected readonly transport = inject(RemoteTransport);
 }

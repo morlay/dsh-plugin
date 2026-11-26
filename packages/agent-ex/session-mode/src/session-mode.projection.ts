@@ -46,10 +46,11 @@ export function agentPresetProjection(defaultPreset: string) {
   return {
     key: "agentPreset",
     stateSchema: z.union([z.string(), z.null()]),
-    init: (header: { readonly agentPreset?: string; readonly parentSession?: unknown }) =>
-      header.parentSession === undefined
-        ? (header.agentPreset ?? defaultPreset)
-        : (header.agentPreset ?? null),
+    // 子代理的判据是 `origin`（不是 `parentSession`：普通 fork 也可能带着它）。
+    init: (header: { readonly agentPreset?: string; readonly origin?: "subagent" }) =>
+      header.origin === "subagent"
+        ? (header.agentPreset ?? null)
+        : (header.agentPreset ?? defaultPreset),
     apply: (state: string | null) => state,
     wire: {
       viewSchema: z.union([z.string(), z.null()]),

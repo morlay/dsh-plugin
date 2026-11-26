@@ -1,26 +1,27 @@
 // `SubagentsEndpoint` 的**客户端形态**：只消费、不实现。
 //
-// 挂载也归它自己（`onInit` 里 `$mount(remoteDescriptorsOf(SubagentsEndpoint))`）：会话界面读的
-// 是 `remote.subagents` 这个 namespace 面，那一面只有挂上 descriptor 之后才存在。描述符从契约编译
-// （与宿主侧 `registerRemoteGroup` 同一份声明），不 `$mount` 上游的 `TYPERT_REMOTE`——那是
-// **上游控制器**的声明，不是我们的 wire 契约。
+// 挂载也归它自己（`onInit` 里 `$mount(remoteDescriptorsOf(SubagentsEndpoint))`）：`remote.subagents` 这个名字要发布出去，
+// 我们自己的 `remote-session.ts` 就在等它（`remote.subagents is not mounted yet; await whenNamespace("subagents") first`）。
+// 描述符从契约编译（与宿主侧 `registerRemoteGroup` 同一份声明），不 `$mount` 上游的 `TYPERT_REMOTE`。
 //
-// `remote` 字段在这里显式声明：契约类不继承 `RemoteClientBase`（那个基类带 `inject(Remote)`，
-// 而契约被宿主侧共用，宿主没有 `Remote` 这个服务）。
+// 转发走 `transport`（我们的组不经过上游 `remote` 的注册表）。
 import { inject, type Context, type OnInit } from "@morlay/zephyr";
-import { Remote } from "@morlay/zephyr-app/client";
+import { Remote, RemoteTransport } from "@morlay/zephyr-app/client";
 import { RemoteClient, groupNameOf, remoteDescriptorsOf } from "@morlay/zephyr-app/remote";
 import { SubagentsEndpoint } from "@morlay/dsh-agent/endpoint";
 
 /** `subagents` 组的客户端契约实例。 */
 @RemoteClient()
 export class SubagentsEndpointClient extends SubagentsEndpoint implements OnInit {
-  /** 转发目标：`remote.subagents`（`$mount` 之后的调用面）。 */
+  /** `remote.subagents` 这一面（发布给按名字读的消费方）。 */
   protected readonly remote = inject(Remote);
 
+  /** 传输：转发走它。 */
+  protected readonly transport = inject(RemoteTransport);
+
   /**
-   * 挂上这一组的 descriptor：客户端形态**自己挂自己那一组**，不另开 binding / mount 行。
-   * @param ctx - 本行 ctx：disposer 挂在它上面，卸载随行 fiber。
+   * 挂上这一组的 descriptor：`remote.subagents` 由它发布。
+   * @param ctx - 本行 ctx：disposer 挂在它上面。
    */
   async onInit(ctx: Context): Promise<void> {
     try {

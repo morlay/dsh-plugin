@@ -12,4 +12,7 @@ export type { RemoteFailureWire, RemoteResultWire } from "@morlay/zephyr-app/con
 // 上游 `remote` 动态面的读法与名字（`remote.<group>` 的服务名只从 `remoteNamespaceKey` 算）。
 export * from "./dynamic-face.ts";
 export * from "./remote.service.ts";
+export * from "./remote-transport.contract.ts";
+export * from "./remote-transport.ts";
+export * from "./mux-transport.service.ts";
 export * from "./provide.ts";

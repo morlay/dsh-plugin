@@ -56,6 +56,20 @@
 - 判据可查：`rg -l 'RemoteClient' <pkg>/src/server`、`rg -l 'extends .*Endpoint' <pkg>/src/ui | xargs rg -L 'RemoteClient'`、
   `rg -l 'binding\.ts|mount\.ts' <pkg>/src/ui`。
 
+## 换上游抽象
+
+- **上游已有等价能力时，我们的同义抽象就是多余的**——不因「已有消费方」而保留。剪法是**消费方改用上游**，
+  不是「我们的实现内部调上游」（后者仍是一层要跟的壳）。
+  判据：逐个成员问「它承载了什么上游没有的语义」——答不出就删，答得出就只留那一句。
+  实例（同一次改动里两侧的结论不同，别按文件一刀切）：`SessionBranch.forkFrom` 的**实现**答不出（剪）；
+  `SessionBranching.fork` 里「fork 时换 cwd」那一句答得出（留，且只留那一句）——`Workspace.attachSession`
+  校验的是**存储 header 的 cwd**，而上游 `session/fork` 固定用源会话的 cwd 且没有改 cwd 的面。
+- **换上游抽象时逐参数比对语义，不只比对签名**：签名一样 ≠ 语义一样。
+  `atSeq: number` 两边都是 number，但「吸附到下一个 `turn/end`」与上游的「精确 inclusive」决定切在哪一条
+  事件上；省略时的默认边界也不同（我们取最后一个 `turn/end`，上游还取它之后的独立事件）。
+  判据：改调用点之前把每个参数的**边界语义**写成一行（边界值 / 省略 / 越界三者都要），两边不一致的摆进交付，
+  不自行决定产品行为。
+
 ## 面边界
 
 包内四个面：`root`（包根的 `index.ts` 与同目录的一文件一类型）、`server`、`ui`、共享面
@@ -196,7 +210,16 @@
   ③ 读到的面按**契约接口**收窄（`{ resolve?(id: string): T | undefined }` 这种），不写 `unknown`。
   三条都写在同文件注释里；现状唯一实例是
   [`remote.service.ts`](../../packages/zephyr/zephyr-app/src/client/remote/remote.service.ts) 读
-  `client-scope-resolver`。
+  `client-scope-resolver`。**晚挂载的服务是第二类合法场景**，见下一条。
+- **`inject.optional` 只在「装配期必然就绪」时用**：它在装配期求值一次，读到 `undefined` 之后**不再更新**。
+  服务若可能挂在**后一段清单**里、或可能被 `without` 剔除，就改成**调用时读**：`onInit(ctx)` 存 ctx，
+  用 `ctx.get("<契约派生名>", false)` 取，并把「它为什么是晚挂载的」写进同文件注释。
+  **判不出「必然就绪」就用调用时读** —— 装配期求值的错只在后挂载时暴露，而那是最难查的一类。
+  正例：[`branch/index.ts`](../../packages/agent-ex/session-rdb/src/data/store/branch/index.ts) 的 `lookup`
+  （三条理由逐条写明，其中一条正是「晚挂载」）；反例：`session-rdb/src/server/session-branching.service.ts`
+  的 `inject.optional(SessionControllerService)` —— 会话端点行在另一段清单里，装配期读到 `undefined`，
+  症状是「派生报『装配里没有 sessionController』」，改成 `onInit` 存 ctx + 调用时读才通。
+  判据：`rg -n 'inject.optional' <包>/src` 的每一处都要能说出「它装配期为什么必然就绪」；说不出就改。
 - **写上游名（alias）的前提是「上游那份与我们的面等价」**：`@Injectable({ name })` 同时管两件事——
   **adopt**（宿主已有同名服务就用它，我们的行被 `hosted()` 跳过）与 **publish**（让上游按驼峰名读到我们）。
   等价不是「看起来一样」，而是**可执行的反例**：把我们的 provider 从清单里拿掉再跑一遍，扩展还能跑且行为不变。

@@ -36,7 +36,7 @@ function replays(meter: TokenMeter, id: string, events: readonly SessionEvent[])
 
 describe("分叉：从某条消息 fork", () => {
   test("子会话只继承存活前缀、父会话不动、两边日志 balanced", { timeout: 90_000 }, async () => {
-    const host = await startHost();
+    const host = await startHost({ apiSession: true });
     onTestFinished(() => host.dispose());
     const id = "fork-parent";
     const live = host.ctx.sessions.create(SessionId(id), {
@@ -64,12 +64,39 @@ describe("分叉：从某条消息 fork", () => {
     ).then((rows) => String(rows.find((row) => String(row.header.id) !== id)?.header.id));
     expect(childId).not.toBe(id);
 
-    // ① 子会话只继承**存活前缀**：分叉点是这条消息所在回合的闭合边界，之后的回合不继承。
-    //    （种子 19 条事件里，第三个回合的 6 条留在父会话，子会话没有。）
+    // 上游 fork 的子会话是**活**会话：seed 的落库走 live 写路径（异步批量），判库前要先 flush。
+    const childLive = host.ctx.sessions.get(SessionId(childId));
+    expect(childLive, "fork 出来的子会话应该是活会话").toBeDefined();
+    await host.ctx.sessions.flush(childLive!);
+
+    // ① 子会话继承的是**精确切点之前的那一段**（上游 `session/fork` 的 atSeq = 精确包含，不吸附）。
+    //    判据不认条数：认「0..atSeq 与父会话逐条相同」+「之后是合成的分支闭合事件」，
+    //    这样上游换 seed 构造时判据仍指向正确的东西。
     const child = await host.eventsOf(childId);
-    expect(seqsOf(child)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    const cut = 8;
+    expect(child.slice(0, cut + 1), "切点及之前的每一条都要与父会话逐条相同").toEqual(
+      before.slice(0, cut + 1),
+    );
+    // 紧随其后的一条是上游的继承标记：`session/end-seed`，`inherited: true`。
+    const marker = child[cut + 1];
+    expect(marker?.type, "切点之后先落一条继承标记").toBe("session/end-seed");
+    expect((marker?.data as { inherited?: boolean } | undefined)?.inherited).toBe(true);
+    // 再往后只允许合成闭合事件（切点落在开着的轮里时上游要把它闭上），且 seq 连续。
+    const closers = child.slice(cut + 2);
+    expect(
+      closers.map((event) => event.type),
+      "切点之后的其余事件只能是合成的轮内闭合",
+    ).toEqual(closers.map(() => expect.stringMatching(/^(step\/end|turn\/end|tool\/result)$/u)));
+    expect(seqsOf(child), "子会话的 seq 必须从 0 连续").toEqual(
+      Array.from({ length: child.length }, (_value, index) => index),
+    );
     const childHeader = await host.headerOf(childId);
     expect(childHeader?.isSeeded).toBe(true);
+    // 上游不往 header 里写父引用（`meta` 只有 cwd / isSeeded / agentPreset）：切点只落成
+    // 「继承前缀长度」。所以血缘这条在库里读 `inheritedEventCount`，不是 `parentSession`。
+    const loaded = await host.persistence.load(childId);
+    expect(loaded.inheritedEventCount, "继承前缀长度 = 切点 + 1").toBe(cut + 1);
+    expect(childHeader?.parentSession, "上游 fork 不写 header 父引用").toBeUndefined();
 
     // ② 父会话一条不动。
     const parent = await host.eventsOf(id);

@@ -65,7 +65,12 @@
   },
   "devDependencies": {
     "@morlay/dsh-agent-loop": "workspace:^",
+    "@morlay/dsh-attachment": "workspace:^",
+    "@morlay/dsh-command": "workspace:^",
     "@morlay/dsh-compaction": "workspace:^",
+    "@morlay/dsh-sandbox": "workspace:^",
+    "@morlay/dsh-shell": "workspace:^",
+    "@morlay/dsh-upload": "workspace:^",
     "@testing-library/react": "^16.3.3"
   },
   "peerDependencies": {

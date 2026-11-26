@@ -110,7 +110,9 @@ const sessionControllerStub = {
  * @returns 宿主面、页面动作面与卸载函数。
  */
 export async function startManagerFlow(): Promise<ManagerFlow> {
-  const host = await startHost();
+  // 跨工作区复制要走上游 `session/fork`：宿主装配得带 `provideApiSession()` 那一整块，
+  // 否则 `SessionBranchingRdb.fork` 拿不到 `sessionController`（复制会静默失败，列表看起来是空的）。
+  const host = await startHost({ apiSession: true });
   // 目标工作区：真实目录（workspace 的 attach 会校验 cwd 与目录），并在工作区域里登记一行。
   // 目录名就是工作区标题（工作区的行按目录名造标题），页面上的选择项因此是可读的那一个。
   const targetPath = join(host.root, TARGET_WORKSPACE_TITLE);

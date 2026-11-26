@@ -20,7 +20,7 @@ import { provideSession, provideSessionProjection } from "@morlay/dsh-session/se
 import { SessionProjectionStore } from "@morlay/dsh-session";
 import { type App } from "@morlay/zephyr";
 import { AppEnv, RemoteHandlersDefault } from "@morlay/zephyr-app";
-import { Remote } from "@morlay/zephyr-app/contract";
+import { RemoteTransport } from "@morlay/zephyr-app/client";
 import { bootTwoSided, clientWithTransport } from "@morlay/zephyr-app/testing";
 import { describe, expect, test, type AppEnvFixture } from "@morlay/zephyr-app/testing";
 import { PermissionPresetsEndpointClient } from "../ui/permission-presets-endpoint.client.ts";
@@ -81,7 +81,8 @@ async function boot(appEnv: AppEnvFixture): Promise<Booted> {
  * @returns 可以直接 `execute(…)` 的客户端。
  */
 function commandClientOf(client: App): CommandEndpointClient {
-  return Object.assign(new CommandEndpointClient(), { remote: client.get(Remote) });
+  // 转发走 `transport`（`Remote` 只服务上游组的注册表）。
+  return Object.assign(new CommandEndpointClient(), { transport: client.get(RemoteTransport) });
 }
 
 /** 会话的 `permissions` 投影（宿主侧注册表里的当前值）。 */
@@ -115,9 +116,9 @@ describe("权限 chip 的宿主侧", () => {
       // 会话档位变了……
       expect(permissionOf(host, sessionId)).toMatchObject({ currentValue: "danger-full-access" });
       // ……而"新会话的默认档位"不受影响（它由设置文档管，不随当前会话切换）。
-      // 端点客户端是**前端形态**：只挂 `Remote`，不进装配（后端那份是同令牌的宿主实现）。
+      // 端点客户端是**前端形态**：转发走传输（`Remote` 只服务上游组的注册表），不进装配。
       const catalog = await Object.assign(new PermissionPresetsEndpointClient(), {
-        remote: client.get(Remote),
+        transport: client.get(RemoteTransport),
       }).catalog();
       // 裸值口径：失败会抛异常（包过一层就成了 `{ ok, value }`，这里会是 undefined）。
       expect(catalog.defaultPreset).toBe("workspace-write");

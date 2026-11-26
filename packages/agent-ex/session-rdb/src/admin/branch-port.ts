@@ -20,8 +20,6 @@ export interface BranchPortDeps {
   ): Promise<RdbLogView | undefined>;
   create(meta: SessionHeader, options?: { inheritedEventCount?: number }): Promise<SessionHandle>;
   readStoredRevision(id: SessionId): Promise<SessionPersistenceRevisionLike | undefined>;
-  registerReuse(childId: SessionId, map: ReadonlyMap<number, string>): void;
-  dropReuse(childId: SessionId): void;
   resetWriterAfterRewind(id: SessionId, cursor: number, inheritedEventCount?: number): void;
   resetLiveDerivedState(session: unknown): void;
 }
@@ -50,8 +48,6 @@ export function createBranchPort(deps: BranchPortDeps): BranchPort {
       deps.writeGuard.assertNoConcurrentWriter(id, storedHead);
     },
     readStoredRevision: (id) => deps.readStoredRevision(id),
-    registerReuseEventIds: (childId, map) => deps.registerReuse(childId, map),
-    dropReuseEventIds: (childId) => deps.dropReuse(childId),
     resetWriterAfterRewind: (id, cursor, inheritedEventCount) => {
       deps.resetWriterAfterRewind(id, cursor, inheritedEventCount);
     },

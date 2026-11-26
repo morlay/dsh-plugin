@@ -22,7 +22,7 @@ import type {
 } from "@deepseek-ai/dsh-api-workspace-files";
 import type { SessionId } from "@morlay/dsh-session/endpoint";
 import { inject, type Context, type OnInit } from "@morlay/zephyr";
-import { Remote } from "@morlay/zephyr-app/client";
+import { Remote, RemoteTransport } from "@morlay/zephyr-app/client";
 import { remoteNamespaceOf } from "@morlay/zephyr-app/client/remote";
 import { RemoteClient, groupNameOf, remoteDescriptorsOf } from "@morlay/zephyr-app/remote";
 import { WorkspaceFilesEndpoint } from "@morlay/dsh-workspace/endpoint";
@@ -32,6 +32,9 @@ import { WorkspaceFilesEndpoint } from "@morlay/dsh-workspace/endpoint";
 export class WorkspaceFilesEndpointClient extends WorkspaceFilesEndpoint implements OnInit {
   /** 转发目标：`remote.workspaceFiles`（`$mount` 之后的调用面）。 */
   protected readonly remote = inject(Remote);
+
+  /** 传输：转发走它（我们的组不注册进上游 `remote`）。 */
+  protected readonly transport = inject(RemoteTransport);
 
   /**
    * 这一组的组名（wire 上的 `workspaceFiles`）：消费方拼 deps 键与按名字等挂载时用它，不手抄字符串。
@@ -147,6 +150,6 @@ export class WorkspaceFilesEndpointClient extends WorkspaceFilesEndpoint impleme
    * @returns 宿主给的原样值。
    */
   private async invoke(method: string, args: Readonly<Record<string, unknown>>): Promise<unknown> {
-    return await this.remote.invoke(`${this.name}/${method}`, args);
+    return await this.transport.invoke(`${this.name}/${method}`, { args });
   }
 }

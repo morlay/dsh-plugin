@@ -498,83 +498,6 @@ describe("session-rdb projection cache replacement", () => {
     }
   });
 
-  test("forkFrom leaves the parent checkpoint and gives the child its own identity", async () => {
-    const { ctx, cache, dbPath, dispose } = await harness();
-    try {
-      const parentId = SessionId("parent");
-      ctx.sessions.create(parentId, { meta: meta("parent"), seed: threeTurnLog() });
-      const parent = ctx.sessions.get(parentId)!;
-      await ctx.sessions.flush(parent);
-      await cache.write(parent);
-      expect(cachedTurns({ ctx, cache, dispose }, "parent")).toEqual([1, 2, 3]);
-
-      const childId = SessionId("child");
-      await ctx.sessionBranch.forkFrom(parentId, { atSeq: 5, childSessionId: childId });
-
-      expect(cachedTurns({ ctx, cache, dispose }, "parent")).toEqual([1, 2, 3]);
-
-      const child = await readStored(ctx, childId);
-      expect(child.header.isSeeded).toBe(true);
-      expect(child.inheritedEventCount).toBe(6);
-
-      const inherited = SessionLogOffset(child.inheritedEventCount);
-      const restored = cache.coldSnapshot(child.header, inherited, child.events);
-      expect(turnsOf(restored.values["turnOutline"])).toEqual([1]);
-      await new Promise((resolve) => setTimeout(resolve, 50));
-
-      // 0.1.7 起 header-only 读只比对**生命周期**身份（formatVersion / createdAt / cwd / isSeeded）：
-      // 这里查询没有给 inherited cut，照样读到那份 checkpoint（旧口径要求 cut 相等，会读空）。
-      expect(turnsOf(cache.cachedSnapshot(child.header)?.values["turnOutline"])).toEqual([1]);
-
-      const db = new DatabaseSync(dbPath!);
-      try {
-        const head = db
-          .prepare("SELECT f_seed_length FROM t_sessions WHERE f_session_id = 'child'")
-          .get() as { f_seed_length: number };
-        expect(head.f_seed_length).toBe(6);
-        const row = db
-          .prepare(
-            "SELECT f_seq FROM t_session_projcache_row WHERE f_session_id = 'child' AND f_key = 'turnOutline'",
-          )
-          .get() as { f_seq: number };
-        expect(row.f_seq).toBeLessThanOrEqual(5);
-      } finally {
-        db.close();
-      }
-    } finally {
-      await dispose();
-    }
-  });
-
-  test("fork after a rewind seeds only the surviving prefix", async () => {
-    const { ctx, cache, dispose } = await harness();
-    try {
-      const parentId = SessionId("parent");
-      ctx.sessions.create(parentId, { meta: meta("parent"), seed: threeTurnLog() });
-      const parent = ctx.sessions.get(parentId)!;
-      await ctx.sessions.flush(parent);
-      await cache.write(parent);
-
-      await ctx.sessionBranch.rewind(parentId, 5);
-      expect(cachedTurns({ ctx, cache, dispose }, "parent")).toEqual([1]);
-
-      const childId = SessionId("child");
-      await ctx.sessionBranch.forkFrom(parentId, { atSeq: 5, childSessionId: childId });
-      const child = await readStored(ctx, childId);
-      const snapshot = cache.coldSnapshot(
-        child.header,
-        SessionLogOffset(child.inheritedEventCount),
-        child.events,
-      );
-
-      expect(turnsOf(snapshot.values["turnOutline"])).toEqual([1]);
-
-      expect(cachedTurns({ ctx, cache, dispose }, "parent")).toEqual([1]);
-    } finally {
-      await dispose();
-    }
-  });
-
   test("读镜像而不是回库（删掉介质里的行，快照不变）", async () => {
     const { ctx, cache, dbPath, dispose } = await harness();
     try {
@@ -610,38 +533,6 @@ describe("session-rdb projection cache replacement", () => {
     }
   });
 });
-
-function turnsOf(outline: unknown): number[] | undefined {
-  return Array.isArray(outline)
-    ? outline.map((entry) => (entry as { turn: number }).turn)
-    : undefined;
-}
-
-async function readStored(
-  ctx: Context,
-  id: SessionId,
-): Promise<{
-  header: SessionHeader;
-  inheritedEventCount: number;
-  events: readonly SessionEvent[];
-}> {
-  const persistence = ctx.sessionPersistence as unknown as {
-    readFrom(
-      id: SessionId,
-      fromSeq: number,
-    ): Promise<{
-      meta: SessionHeader;
-      inheritedEventCount: number;
-      events: readonly SessionEvent[];
-    }>;
-  };
-  const stored = await persistence.readFrom(id, 0);
-  return {
-    header: stored.meta,
-    inheritedEventCount: stored.inheritedEventCount,
-    events: stored.events,
-  };
-}
 
 // 撤回写回失败的兜底：不能把撤回前的旧快照留在读路径上（否则要重启实例才正确）。
 describe("撤回后缓存写回失败的兜底", () => {

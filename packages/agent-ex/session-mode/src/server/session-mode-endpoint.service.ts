@@ -95,7 +95,7 @@ export class SessionModeEndpointDefault extends SessionModeEndpoint implements O
     };
   }
 
-  override async remove(request: SessionModeOfRequest): Promise<SessionModeSelectValue> {
+  override async removeMode(request: SessionModeOfRequest): Promise<SessionModeSelectValue> {
     return { mode: await this.modes.deleteMode(SessionId(request.sessionId)) };
   }
 

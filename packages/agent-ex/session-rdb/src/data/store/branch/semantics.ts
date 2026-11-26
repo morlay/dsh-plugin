@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { SessionId } from "@morlay/dsh-session/contract";
 import type { SessionEvent } from "@morlay/dsh-session/contract";
 import { SessionBranchError, type BranchAnchorMode } from "@morlay/session-rdb/endpoint";
@@ -59,12 +58,4 @@ export function locateTurnEnd(
   const last = ends.at(-1);
   if (last === undefined) throw new SessionBranchError("session has no closed turn", "OPEN_TURN");
   return last;
-}
-
-export function renumber(events: readonly SessionEvent[], offset: number): SessionEvent[] {
-  return events.map((event, index) => ({ ...event, seq: offset + index }) as SessionEvent);
-}
-
-export function mintSessionId(): SessionId {
-  return SessionId(`session-${randomUUID()}`);
 }

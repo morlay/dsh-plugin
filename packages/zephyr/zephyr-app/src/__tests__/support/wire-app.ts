@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { AppEnv } from "@morlay/zephyr-app";
 import { bootstrapApplication, type App } from "@morlay/zephyr";
 import { vi } from "vitest";
-import { muxTransport, type RemoteFetch, type RemoteTransport } from "@morlay/zephyr-app/client";
+import { muxTransport, type RemoteFetch, type RemoteTransportFace } from "@morlay/zephyr-app/client";
 import {
   CredentialsInMemory,
   createTestingAppEnv,
@@ -27,7 +27,7 @@ export interface WireApp {
   /** 页面的基址（`http://127.0.0.1:<port>`）。 */
   readonly origin: string;
   /** 浏览器那一侧：真 WebSocket（流式与 `$events`）+ 真 HTTP（unary 与 `$events/result`）。 */
-  client(): RemoteTransport;
+  client(): RemoteTransportFace;
   /** 幂等：重复调用只拆一次。 */
   dispose(): Promise<void>;
 }
@@ -78,7 +78,7 @@ export async function mountWireApp(): Promise<WireApp> {
  * @param origin - 页面基址。
  * @returns 客户端 transport。
  */
-export function clientOf(origin: string): RemoteTransport {
+export function clientOf(origin: string): RemoteTransportFace {
   const fetchOf: RemoteFetch = (input, init) =>
     fetch(`${origin}${new URL(String(input), origin).pathname}`, init);
   return muxTransport(
