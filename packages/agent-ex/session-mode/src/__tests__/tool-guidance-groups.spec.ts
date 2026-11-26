@@ -4,13 +4,14 @@
 // 1. 汉化（工具描述换一行中文 + 剥参数说明）在任何配置下都做；
 // 2. `groups: false` 时不注册组 skill、不注入 `init` 组正文（那条路会改 system 前缀，逐 token 计费与缓存都受影响）。
 //
-// 用**假 skill 注册表**而不是 `provideSkill()`：真那一行的依赖链（working-directory → fs → 沙箱 → subprocess）
-// 与本判据无关，装上只会让这条用例红在别处。
+// 用**真的 skill 注册表**（`SkillDefault` 单行）而不是整份 `provideSkill()`：需要真依赖链
+// （working-directory → fs → 沙箱 → subprocess）的是**来源行**（`SkillFilesystem`），不是注册表本身。
+// 替掉注册表会让「注册了什么」这个判据读到自己造的数组——那正是本 spec 要判的东西。
 import { defineTool } from "@morlay/dsh-agent/contract";
 import { ToolRegistry } from "@morlay/dsh-agent";
 import { provideAgent } from "@morlay/dsh-agent";
 import { provideSession, provideSessionProjection } from "@morlay/dsh-session/server";
-import { Skill } from "@morlay/dsh-skill";
+import { Skill, SkillDefault } from "@morlay/dsh-skill";
 import {
   bootstrapApplication,
   configure,
@@ -27,25 +28,6 @@ import { onTestFinished } from "vitest";
 import { pinDshHome } from "./support/dsh-home.ts";
 
 pinDshHome();
-
-/** 假注册表：只记 register 的名字，其余面给空实现。 */
-@Injectable()
-export class FakeSkill extends Skill {
-  readonly names: string[] = [];
-
-  readonly registerProvider = (() => () => undefined) as never;
-
-  readonly get = (() => undefined) as never;
-
-  readonly list = () => [] as never;
-
-  readonly register = ((skill: { name: string }) => {
-    this.names.push(skill.name);
-    return () => undefined;
-  }) as never;
-
-  readonly snapshot = (() => undefined) as never;
-}
 
 /**
  * 一条带英文描述的工具：汉化之后描述变中文。
@@ -85,7 +67,8 @@ async function boot(groups?: boolean): Promise<App> {
       ...provideSession(),
       ...provideSessionProjection(),
       ...provideAgent(),
-      FakeSkill,
+      // 真注册表（上游 `SkillRegistry` 的接管行）：注册/快照语义照真跑。
+      SkillDefault,
       SeedTools,
       RemoteHandlersDefault,
       ...(groups === undefined
@@ -98,19 +81,38 @@ async function boot(groups?: boolean): Promise<App> {
   return app;
 }
 
-function groupSkillNames(app: App): string[] {
-  return app.get(FakeSkill).names.filter((name) => name.startsWith("tool-group-"));
+/**
+ * 目录里所有组 skill 的名字（从**真注册表**读）。
+ * @param app - 装配好的应用。
+ * @returns 名字以 `tool-group-` 开头的那些（应为空）。
+ */
+async function groupSkillNames(app: App): Promise<string[]> {
+  const skills = await app.get(Skill).list();
+  return skills.map((skill) => skill.name).filter((name) => name.startsWith("tool-group-"));
 }
 
 describe("ToolGuidance 的 groups 开关", () => {
   test("组说明不再进 skill 目录（改由 describe_tool 按组返回）", async () => {
     const app = await boot();
-    expect(groupSkillNames(app)).toEqual([]);
+    // 先证明**读面是活的**：往真注册表塞一条再读回来。
+    // 否则「目录里没有 tool-group-*」是个白断——注册表哪怕整个坏掉，它也是空的。
+    const unregister = app.get(Skill).register({
+      name: "probe-skill",
+      description: "探针",
+      content: "探针正文",
+      source: "runtime",
+    });
+    expect(
+      (await app.get(Skill).list()).map((skill) => skill.name),
+      "注册表读面必须先活着",
+    ).toContain("probe-skill");
+    unregister();
+    expect(await groupSkillNames(app)).toEqual([]);
   });
 
   test("groups: false：不注册组 skill，但汉化照做", async () => {
     const app = await boot(false);
-    expect(groupSkillNames(app)).toEqual([]);
+    expect(await groupSkillNames(app)).toEqual([]);
     const definition = app
       .get(ToolRegistry)
       .definitions()
@@ -131,6 +133,6 @@ describe("ToolGuidance 的 groups 开关", () => {
     );
 
     // 晚注册（MCP 重连 / skill 重载）不会再生出 skill 目录项。
-    expect(groupSkillNames(app)).toEqual([]);
+    expect(await groupSkillNames(app)).toEqual([]);
   });
 });

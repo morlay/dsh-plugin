@@ -188,8 +188,22 @@
   （[`zephyr-app` 的 `AppEnv`](../../packages/zephyr/zephyr-app/src/app-env/app-env.contract.ts)：
   `dataDir` / `profileDir` / `dev` / `devFiles`）；运行期读 `process.env` 只许两类——显式开关
   （`DSH_TRACE`、`DSH_BUNDLE_*`）与「按配置给的变量名读密钥」（`apiKeyEnv`）。
+- **每个 `dispose` / `release` / `undo` 都要能指出调用点**：只有实现、没人调用 = 死代码，而资源仍然漏着。
+  这种「补了实现但没补调用点」最隐蔽：有方法、有测试、lint 绿，看着就做完了。
+  今天的五个实例都是同一类：`getVersion: () => 0`（有方法、不接真实值）、`scopeRevision` 恒 0（有字段、从不 notify）、
+  `transport` 私有（注释说可替换、没出口）、storage shim 无 `dispose`（全局替换、不还原）、
+  以及 `dispose` 已实现但无人调用（HMR 重跑入口时旧内存表被覆盖、数据静默丢失）。
+  判据：**写 `dispose` 的同时写下调用它的那一行**；生命周期归容器（`bootstrapClient` / `onInit` 的 `ctx.effect` /
+  `onDispose`），不归「谁想得起来谁调」。自查：`rg -n 'dispose|release' <本包 src>` 里每个定义都能指到一处调用。
 - **oxlint 的 `no-sync` 规则全开、无豁免**（[`.oxlintrc.json`](../../.oxlintrc.json) 的 `error`）：运行时、测试与
   脚本一律用异步 node API。仅 `node:sqlite` / better-sqlite3 这类驱动语义例外。
+- **注释里的「为什么」要比「是什么」更经得起追问**：代码写错了会红，「为什么」写错了**没人会发现**——下一个人会照它做决定。
+  今天三个实例都是这一类：① `session-mode` 注释说「从 guide 入口打开」，实现没声明 `guide`（于是这一页永远打不开）；
+  ② `Projections` 注释说「早先是 `{key, value}`」，实现早已改掉（读的人按旧形状推理）；
+  ③ storage shim 注释把「清缓存即丢」写成 IndexedDB 的优势（IDB 一样会被「清除站点数据」清掉）——真优势只有
+  「异步不卡主线程」与「容量不受 5MB 限」。
+  判据：写「因为 A 所以 B」时，先问「A 换成竞品还成立吗」。成立的是真理由；只在自家技术栈成立的是巧合；
+  连竞品都没有的是错的（`localStorage` 与 IDB 都会被清，所以「不会被清」不是选型理由）。
 - **注释写「在做什么 / 有什么约束」**：设计理由与取舍归 `.agents/` 记录，注释里最多一行指过去。
   判据：新注释里不出现「原来 / 曾经 / 已废弃 / 被 X 取代」。
 - **导出的 API 用 JSDoc**：`/** … */` 首行是一句话结论，参数与返回值用 `@param` / `@returns`；

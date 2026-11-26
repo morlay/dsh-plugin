@@ -21,9 +21,15 @@ import {
 } from "@deepseek-ai/dsh-client-ui-sidebar-right/src/client/shell/SidebarRight.tsx";
 import { RightbarRoot } from "@deepseek-ai/dsh-client-ui-sidebar-right/src/client/shell/RightbarRoot.tsx";
 import { ExpandButton } from "@deepseek-ai/dsh-client-ui-sidebar-right/src/client/shell/ExpandButton.tsx";
-import { GuideBody, type GuideInjected } from "@deepseek-ai/dsh-client-ui-sidebar-right/src/client/tabs/guide/GuideBody.tsx";
+import {
+  GuideBody,
+  type GuideInjected,
+} from "@deepseek-ai/dsh-client-ui-sidebar-right/src/client/tabs/guide/GuideBody.tsx";
 import { GuideTitle } from "@deepseek-ai/dsh-client-ui-sidebar-right/src/client/tabs/guide/GuideTitle.tsx";
-import { GUIDE_ID, guideDefinition } from "@deepseek-ai/dsh-client-ui-sidebar-right/src/client/tabs/guide/definition.ts";
+import {
+  GUIDE_ID,
+  guideDefinition,
+} from "@deepseek-ai/dsh-client-ui-sidebar-right/src/client/tabs/guide/definition.ts";
 import { createGuidePins } from "@deepseek-ai/dsh-client-ui-sidebar-right/src/client/tabs/guide/guide-pins.ts";
 import {
   guideTabInfoFactory,
@@ -96,7 +102,10 @@ export class RightbarSeats implements OnInit, OnDispose {
             {
               name: "rightbar",
               children: { "rightbar.session": { kind: "single", scope: "session" } },
-              inject: () => ({ hooks: { views: views.source }, mountView: (reference: never) => views.mount(reference) }),
+              inject: () => ({
+                hooks: { views: views.source },
+                mountView: (reference: never) => views.mount(reference),
+              }),
             } as never,
             RightbarRoot as never,
           ),
@@ -108,11 +117,25 @@ export class RightbarSeats implements OnInit, OnDispose {
               locale: NS,
               store: this.store,
               children: {
-                "sidebar.right.pane.tab": { kind: "keyed", scope: "session", inject: { hooks: { tabInfo: tabInfoFactory } } },
-                "sidebar.right.pane.tab.title": { kind: "keyed", scope: "session", inject: { hooks: { tabInfo: tabInfoFactory } } },
+                "sidebar.right.pane.tab": {
+                  kind: "keyed",
+                  scope: "session",
+                  inject: { hooks: { tabInfo: tabInfoFactory } },
+                },
+                "sidebar.right.pane.tab.title": {
+                  kind: "keyed",
+                  scope: "session",
+                  inject: { hooks: { tabInfo: tabInfoFactory } },
+                },
               },
               inject: (sessionId: string) => ({
                 ...injected,
+                // 照上游 `index.ts:250-262`：`measureRoom` 是**按会话**的——规则记进该会话的 rooms 表。
+                // 座位测完（`measureRoom(canSplitPane)`）后，控制器的 `canSplitPane` 就有了结论：
+                // 窄栏时「分栏」不再静默生效。
+                measureRoom: (canSplitPane: (paneId: string) => boolean) => {
+                  this.row.measureRoom(sessionId, canSplitPane);
+                },
                 hooks: {
                   contextMenuTarget: this.contextMenus.active,
                   shortcuts: this.shortcuts.catalog,
@@ -124,7 +147,8 @@ export class RightbarSeats implements OnInit, OnDispose {
                 },
                 keyedHooks: {
                   tabNavigation: (key: string) =>
-                    this.row.tabDomain.occurrence(sessionId as never, { id: key as never }).navigation,
+                    this.row.tabDomain.occurrence(sessionId as never, { id: key as never })
+                      .navigation,
                 },
                 occurrence: (tab: { id: string }) =>
                   this.row.tabDomain.occurrence(sessionId as never, { id: tab.id as never }),
@@ -147,8 +171,16 @@ export class RightbarSeats implements OnInit, OnDispose {
                     // guide 的子槽传的 `hookContext` 是 **`useTabInfo` 函数本身**（胶囊只要「点一下开那一页」），
                     // 所以这里要用上游的 `guideTabInfoFactory`（`(_standard, useTabInfo) => useTabInfo`）；
                     // 用通用的 `tabInfoFactory` 会把函数当 `TabHookContext` 对象读 → `useStore is not a function`。
-                    "sidebar.right.tab.guide.entry": { kind: "keyed", scope: "session", inject: { hooks: { tabInfo: guideTabInfoFactory } } },
-                    "sidebar.right.tab.guide": { kind: "chain", scope: "session", inject: { hooks: { tabInfo: guideTabInfoFactory } } },
+                    "sidebar.right.tab.guide.entry": {
+                      kind: "keyed",
+                      scope: "session",
+                      inject: { hooks: { tabInfo: guideTabInfoFactory } },
+                    },
+                    "sidebar.right.tab.guide": {
+                      kind: "chain",
+                      scope: "session",
+                      inject: { hooks: { tabInfo: guideTabInfoFactory } },
+                    },
                   },
                   inject: (): GuideInjected => ({
                     hooks: {
@@ -159,8 +191,10 @@ export class RightbarSeats implements OnInit, OnDispose {
                       },
                       entryPins: this.pins.unpinned,
                       entryActions: {
-                        getSnapshot: () => this.slots.entriesOfSlot("sidebar.right.tab.guide.actions").length > 0,
-                        subscribe: (listener: () => void) => this.slots.subscribe("sidebar.right.tab.guide.actions", listener),
+                        getSnapshot: () =>
+                          this.slots.entriesOfSlot("sidebar.right.tab.guide.actions").length > 0,
+                        subscribe: (listener: () => void) =>
+                          this.slots.subscribe("sidebar.right.tab.guide.actions", listener),
                       },
                     },
                     setPinned: this.pins.setPinned,
@@ -207,20 +241,39 @@ export class RightbarSeats implements OnInit, OnDispose {
     }
   }
 
-  /** 座位注入面里与「页面周边」有关的那几个（不含按会话的 hooks / occurrence）。 */
-  private injected(): Pick<SidebarRightInjected, "syncPresentation" | "reportAutoFullscreen" | "measureRoom" | "openTab" | "splitPane" | "toggleFullscreen"> {
+  /**
+   * 座位注入面里与「页面周边」有关的那几个（不含按会话的 hooks / occurrence）。
+   *
+   * `measureRoom` **不在**这里：它是按会话的（规则记进该会话的 rooms 表），由 `inject(sessionId)` 那层覆盖。
+   */
+  private injected(): Pick<
+    SidebarRightInjected,
+    "syncPresentation" | "reportAutoFullscreen" | "openTab" | "splitPane" | "toggleFullscreen"
+  > {
     return {
-      syncPresentation: ({ shown, track }) => {
-        if (shown) this.layout.openRightbar(track, false);
+      // 三个参数都要转：漏了 `fullscreen`（写死 `false`）时「全屏」这个状态推不到布局层
+      // （上游 `index.ts:221-224` 是 `openRightbar(track, fullscreen)`）。
+      syncPresentation: ({ shown, track, fullscreen }) => {
+        if (shown) this.layout.openRightbar(track, fullscreen);
         else this.layout.closeRightbar();
       },
-      reportAutoFullscreen: () => {},
-      measureRoom: () => {},
+      // 控制器真的读这个值：`toggleFullscreen` 判「是不是已经全屏」时走 `host.autoFullscreen()`
+      // （上游 `service.ts:777`）。写 no-op 就等于那条判定永远按 `false` 走。
+      reportAutoFullscreen: (value) => {
+        this.row.reportAutoFullscreen(value);
+      },
       openTab: (kind, options) => {
         this.row.openTab(kind, options);
       },
-      splitPane: () => {},
-      toggleFullscreen: () => {},
+      // 照上游 `index.ts:226-227` 的两行：`splitPane` 直接转；`toggleFullscreen` **先取 target 再传**
+      // （它要判 `isTargetCurrent` / `host === 'float'` / `isExpanded`）。
+      splitPane: (paneId) => {
+        this.row.split(paneId);
+      },
+      toggleFullscreen: () => {
+        const target = this.row.commandTarget();
+        if (target !== undefined) this.row.toggleFullscreen(target);
+      },
     };
   }
 

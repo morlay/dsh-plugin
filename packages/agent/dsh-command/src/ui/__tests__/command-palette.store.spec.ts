@@ -1,11 +1,17 @@
 import { CommandId } from "@morlay/dsh-command/endpoint";
-import { bootstrapApplication, Injectable } from "@morlay/zephyr";
+import { bootstrapApplication, Injectable, configure, without } from "@morlay/zephyr";
 import { describe, expect, test } from "@morlay/zephyr/testing";
 import type { SessionId } from "@morlay/dsh-session/endpoint";
-import { CommandCatalog, CommandRunner } from "@morlay/dsh-command/contract";
+import { CommandRunner } from "@morlay/dsh-command/contract";
 import type { CommandExecuteValue } from "@morlay/dsh-command/endpoint";
 import type { CommandEntry } from "@morlay/dsh-command/contract";
-import { CommandPaletteStore } from "@morlay/dsh-command/ui";
+import { CommandPaletteStore, RemoteCommandRunner, provideCommandUi } from "@morlay/dsh-command/ui";
+import {
+  ClientConnectionDefault,
+  provideClientConnection,
+  provideClientRemote,
+} from "@morlay/zephyr-app/client";
+import { MockHost, MockHostTransport } from "@morlay/zephyr-app/testing";
 
 const ENTRIES: readonly CommandEntry[] = [
   { name: "model", description: "切换模型" },
@@ -13,15 +19,12 @@ const ENTRIES: readonly CommandEntry[] = [
   { name: "help", description: "帮助" },
 ];
 
-/** 假目录：固定三条命令。 */
-@Injectable()
-class FakeCatalog extends CommandCatalog {
-  async list(): Promise<readonly CommandEntry[]> {
-    return ENTRIES;
-  }
-}
-
-/** 假执行器：记录被执行的命令。 */
+/**
+ * 假执行器：记录被执行的命令。
+ *
+ * 留在替身里是有理由的：`CommandRunner` 的执行端是**外部进程**（真做要在宿主里跑那条命令），
+ * 属白名单（见 `.agents/standards/how-to-verify.md`）。**目录**不在这里替——它走真 wire，见下。
+ */
 @Injectable()
 class FakeRunner extends CommandRunner {
   readonly ran: string[] = [];
@@ -32,29 +35,59 @@ class FakeRunner extends CommandRunner {
   }
 }
 
+/** 一次 `commands/list` 的 wire 参数（断言「会话 id 有没有传对」用）。 */
+interface WireArgs {
+  readonly args?: Readonly<Record<string, unknown>>;
+}
+
 /**
- * 局部闭环：只装配这个模块 + 两个假端口，不碰任何别的域、不需要起全局服务。
- * @returns store 实例与假执行器。
+ * 局部闭环：真浏览器半（`RemoteCommandCatalog` → `remote.commands.list` → wire）+ 假执行器。
+ *
+ * 以前这里的目录是替身（继承 `CommandCatalog` 的那份）：`list()` 连 `sessionId` 都不接收，
+ * 于是「会话 id 有没有传对」「`commands` 组有没有 `$mount`」两件事从来没被验过——
+ * 和 `FakeRemote` 同一个形状的遮挡。
+ * @returns store、假执行器、`commands/list` 收到的 wire 参数与卸载函数。
  */
 async function storeOf(): Promise<{
   store: CommandPaletteStore;
   runner: FakeRunner;
+  calls: WireArgs[];
   dispose: () => Promise<void>;
 }> {
+  const calls: WireArgs[] = [];
+  const host = new MockHost({
+    // 宿主给的目录（wire 上是裸数组：`Remote.invoke` 不包 `{ ok, value }`）。
+    "commands/list": (payload) => {
+      calls.push(payload as WireArgs);
+      return ENTRIES.map((entry) => ({ ...entry }));
+    },
+  });
   const app = await bootstrapApplication({
-    providers: [FakeCatalog, FakeRunner, CommandPaletteStore],
+    providers: [
+      // 真 `Remote`（只换传输）：`commands` 组的 `$mount` 由 `CommandEndpointClient.onInit` 挂。
+      ...provideClientConnection(
+        configure(ClientConnectionDefault, { origin: "http://127.0.0.1:1" }),
+      ),
+      ...provideClientRemote(),
+      { provide: MockHost, useValue: host },
+      MockHostTransport,
+      // 真目录（`RemoteCommandCatalog`）+ 真 store；执行器按白名单留替身。
+      ...provideCommandUi(without(RemoteCommandRunner)),
+      FakeRunner,
+    ],
   });
   // 按**契约**取（`app.get` 认令牌）：`FakeRunner` 的令牌是它继承的 `CommandRunner`。
   return {
     store: app.get(CommandPaletteStore),
     runner: app.get(CommandRunner) as FakeRunner,
+    calls,
     dispose: () => app.dispose(),
   };
 }
 
 describe("命令弹层 store", () => {
   test("打开后拿到目录，默认全可见、选中第一个", async () => {
-    const { store, dispose } = await storeOf();
+    const { store, calls, dispose } = await storeOf();
     try {
       await store.open("s1");
       const state = store.stateOf("s1");
@@ -66,6 +99,11 @@ describe("命令弹层 store", () => {
         "help",
       ]);
       expect(state.selected).toBe(0);
+      // 目录是**经 wire** 来的：会话 id 必须原样出现在 `commands/list` 的参数里
+      // （以前 `FakeCatalog.list()` 不接收它，这条协议细节没有任何判据）。
+      expect(calls.map((call) => call.args?.["sessionId"]), "`commands/list` 要带会话 id").toEqual([
+        "s1",
+      ]);
     } finally {
       await dispose();
     }

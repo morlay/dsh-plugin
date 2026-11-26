@@ -4,8 +4,8 @@
  * 判据在上游 `ConversationMainPanel` 里：`hero = sessionId === undefined
  * || (conversationPhase(session, conversation) === 'blank' && (openState === 'open'
  * || summaryBlank === true))`，其中 `session` 来自我们 `SessionController.binding()` 的
- * `SessionSnapshot`。这一层装配的是**真**上游面板 + **真** `SessionControllerDefault`，
- * 只替传输层（`FakeRemote` 给 wire 行），所以失败点就落在「我们给上游的快照对不对」上。
+ * `SessionSnapshot`。这一层装配的是**真**上游面板 + **真** `RemoteDefault` + **真** `SessionControllerDefault`，
+ * 只换传输（mock 宿主给 wire 行），所以失败点就落在「我们给上游的快照对不对」上。
  */
 import { ConversationContent } from "@deepseek-ai/dsh-client-ui-conversation/src/client/skeleton/ConversationContent.tsx";
 import { ConversationMainPanel } from "@deepseek-ai/dsh-client-ui-conversation/src/client/skeleton/ConversationMainPanel.tsx";
@@ -16,15 +16,19 @@ import type {
   ConversationSlotProps,
 } from "@deepseek-ai/dsh-client-ui-conversation/src/client/contract/slots.ts";
 import type { ComposerBlock } from "@deepseek-ai/dsh-client-ui-conversation/src/client/contract/composer-blocks.ts";
-import { bootstrapApplication } from "@morlay/zephyr";
-import { mockTransport } from "@morlay/zephyr-app/client";
+import { bootstrapApplication, configure } from "@morlay/zephyr";
+import {
+  ClientConnectionDefault,
+  provideClientConnection,
+  provideClientRemote,
+} from "@morlay/zephyr-app/client";
 import { render } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, test } from "@morlay/dsh-conversation/testing";
 import { SessionController, type SessionCatalogState } from "@morlay/dsh-conversation/contract";
 import type { SessionId } from "@morlay/dsh-session/contract";
 import { provideSessionsStore } from "../sessions.provide.ts";
-import { FakeRemote } from "./support/fake-remote.ts";
+import { MockHost, MockHostTransport, controlStreams } from "@morlay/zephyr-app/testing";
 
 /**
  * 把一份现成快照包成席位要的 selector hook：本用例的数据源不变，selector 立即求值。
@@ -62,24 +66,33 @@ function summaryOf(id: string, blank: boolean): Record<string, unknown> {
 }
 
 /**
- * 起真 store + 假传输，并把目录预置成一行。
+ * 起真 store + mock 宿主，并把目录预置成一行。
  * @param blank - 该行在 wire 上的 `blank`（空白会话为 true）。
  * @returns 应用、契约实例。
  */
 async function boot(
   blank: boolean,
 ): Promise<{ app: Awaited<ReturnType<typeof bootstrapApplication>>; sessions: SessionController }> {
-  FakeRemote.next = {
-    handlers: {
+  const host = new MockHost(
+    {
       // 上游 `session/list` 的响应是 `{ items }`（每项带 `sessionId`）。
       "session/list": () => ({ items: [{ sessionId: "s1", ...summaryOf("s1", blank) }] }),
       // 宿主收下 prompt（`RemoteResultWire` 的成功形态）。
       "session/prompt": () => ({ ok: true }),
     },
-    streams: { "session/follow": async function* () {} } as Parameters<typeof mockTransport>[1],
-  };
+    { ...controlStreams, "session/follow": async function* () {} },
+  );
   const app = await bootstrapApplication({
-    providers: [...provideSessionsStore(), FakeRemote],
+    providers: [
+      // 真 `Remote`（只换传输）：换装行排在 store 之前，装配期那次拉目录也走 mock 宿主。
+      ...provideClientConnection(
+        configure(ClientConnectionDefault, { origin: "http://127.0.0.1:1" }),
+      ),
+      ...provideClientRemote(),
+      { provide: MockHost, useValue: host },
+      MockHostTransport,
+      ...provideSessionsStore(),
+    ],
     timeoutMs: 8_000,
   });
   const sessions = app.get(SessionController);

@@ -8,36 +8,26 @@
  * 两处位置分别由 `ui-chat` 与 `ui-conversation` 声明；本 spec 只装这一行，所以按同一形状声明一次。
  * 「不装这一行 → 两个槽位都空」是这条 spec 的反向判据（见 `withRow: false`）。
  */
-import { bootstrapApplication, Injectable } from "@morlay/zephyr";
-import { Locale, provideRenderer, Slots } from "@morlay/zephyr-app/client";
+import { bootstrapApplication, configure } from "@morlay/zephyr";
+import {
+  ClientConnectionDefault,
+  ConfigFormsInMemory,
+  Slots,
+  provideClientChain,
+  provideTheme,
+} from "@morlay/zephyr-app/client";
 import { SessionController } from "@morlay/dsh-conversation/contract";
 import { describe, expect, test } from "@morlay/dsh-conversation/testing";
 import { onTestFinished } from "vitest";
 import { UiConversation } from "../conversation/conversation.token.ts";
 import { MessageQuotesSlot } from "../conversation/message-quotes-slot.ts";
+import { MockHost, MockHostTransport } from "@morlay/zephyr-app/testing";
 
 /** 等条件成立（槽位注册要等位置声明）。 */
 async function until(check: () => boolean, timeoutMs = 2_000): Promise<void> {
   for (let waited = 0; !check() && waited < timeoutMs; waited += 10) {
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
-}
-
-/** 语言替身：本 spec 只看注册项，不看文案。 */
-@Injectable()
-class FakeLocale extends Locale {
-  readonly bind: Locale["bind"] = () =>
-    ((key: string) => `quote:${key}`) as ReturnType<Locale["bind"]>;
-
-  readonly register: Locale["register"] = () => () => {};
-
-  readonly getSnapshot: Locale["getSnapshot"] = () => ({
-    active: "zh" as ReturnType<Locale["getSnapshot"]>["active"],
-    locales: [],
-    revision: 0,
-  });
-
-  readonly subscribe: Locale["subscribe"] = () => () => {};
 }
 
 /**
@@ -48,8 +38,14 @@ class FakeLocale extends Locale {
 async function boot(withRow: boolean): Promise<Slots> {
   const app = await bootstrapApplication({
     providers: [
-      ...provideRenderer(),
-      FakeLocale,
+      // 真 client 链（`Slots` / `Locale` / `Remote` 都是真实现）：本 spec 只换传输
+      // （装配期可能有人 `$on`，换掉才不会有 socket 噪音）。
+      ...provideClientChain(configure(ClientConnectionDefault, { origin: "http://127.0.0.1:1" })),
+      // `ui-theme` 在 apply 期同步读 `configForms`：顺序由装配面写出来。
+      ConfigFormsInMemory,
+      ...provideTheme(),
+      { provide: MockHost, useValue: new MockHost({}) },
+      MockHostTransport,
       { provide: SessionController, useFactory: () => ({}) },
       {
         provide: UiConversation,

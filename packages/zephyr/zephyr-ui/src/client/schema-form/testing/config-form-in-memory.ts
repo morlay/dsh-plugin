@@ -8,7 +8,7 @@ import type { ConfigForm, ConfigFormSnapshot } from "@deepseek-ai/dsh-client-ui-
 // 命名空间段的值。
 export type Section = Record<string, unknown>;
 
-export class FakeScope implements ConfigForm<Section> {
+export class ConfigFormInMemory implements ConfigForm<Section> {
   // 每次保存发出的 path op（按保存顺序）。
   readonly writes: (readonly SettingsPathOpView[])[] = [];
   // 每次保存带的 revision 栅栏。

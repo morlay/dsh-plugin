@@ -23,11 +23,11 @@ import { provideSession, provideSessionProjection } from "@morlay/dsh-session/se
 import { without, Injectable, type App } from "@morlay/zephyr";
 import { AppEnv, RemoteHandlersDefault } from "@morlay/zephyr-app";
 import { SessionEndpointClient } from "@morlay/dsh-session/ui";
-import { bootTwoSided, clientWithTransport } from "@morlay/zephyr-app/testing";
+import { bootTwoSided, clientWithTransport, emptyStream } from "@morlay/zephyr-app/testing";
 import { describe, expect, test, type AppEnvFixture } from "@morlay/dsh-conversation/testing";
 import { SessionController } from "@morlay/dsh-conversation/ui";
 import { provideSessionsStore } from "@morlay/dsh-conversation/ui";
-import { emptyStream } from "./support/fake-remote.ts";
+
 
 /** 目录读取的替身：本 spec 的被测面是"那一行命令"，不是列表拉取。 */
 @Injectable()

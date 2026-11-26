@@ -8,7 +8,7 @@
 // 报错点漂到上游内部，看不出是"`$mount` 没注册"还是"`ctx.remote` 拿到的不是我们的实例"。
 // 这条 spec 把它钉在装配面：只装 client 链（`provideLocalRemote` = 进程内传输），断言
 // `UiPermission` 能装配、且 `remote.permissionPresets.catalog` 真的能调到（宿主侧给个最小实现）。
-import { bootstrapApplication, Injectable, type App } from "@morlay/zephyr";
+import { bootstrapApplication, inject, Injectable, type App } from "@morlay/zephyr";
 import {
   ConfigForms,
   provideClientConnection,
@@ -28,80 +28,30 @@ import {
 } from "@morlay/zephyr-app/testing";
 import { provideClientRemote } from "@morlay/zephyr-app/client";
 import { CommandUi } from "@morlay/dsh-command/ui";
-import { SessionController } from "@morlay/dsh-conversation/ui";
+import { provideSessionsStore } from "@morlay/dsh-conversation/ui";
 import { PermissionPresetsEndpointDefault } from "@morlay/dsh-permission/server";
 import { Permission } from "@morlay/dsh-permission";
 import { describe, expect, test } from "@morlay/dsh-conversation/testing";
 import { providePermissionUi } from "../permission-ui.provide.ts";
 import { namespaceOf } from "../remote-namespace.ts";
+import { emptyStream } from "@morlay/zephyr-app/testing";
 import { PERMISSION_PRESETS_REMOTE } from "@morlay/dsh-permission/endpoint";
 
-/** 会话目录面：`ui-permission` 只在 slot 注入里读它，装配期不看。 */
+/**
+ * 宿主侧的会话端点：本 spec 只看 `ui-permission` 的装配，目录里「没有会话」就够（空 `items`）。
+ *
+ * 走的是**真 wire**（`clientWithTransport` 的 `LocalRemote` 接到这张路由表上），不是替身；
+ * 之前这里是一份 `FakeSessions extends SessionController`（106 行、伪造整个本域契约），
+ * 于是 `SessionControllerDefault` 的语义一次都没跑过——见 `.agents/standards/how-to-verify.md`。
+ */
 @Injectable()
-class FakeSessions extends SessionController {
-  readonly list = {
-    getSnapshot: () => ({ ids: [], byId: {}, phase: "ready" as const, projectionsBySession: {} }),
-    subscribe: () => () => {},
-  };
+class HostSessionEndpoints {
+  private readonly handlers = inject(RemoteHandlers);
 
-  readonly searchResultLimit = 20;
-
-  binding(): undefined {
-    return undefined;
-  }
-
-  retainInfo() {
-    // 形状取上游 `SessionRetainInfo`（`referenceCount` 是必填）：契约不再收窄它。
-    return {
-      getSnapshot: () => ({ referenceCount: 0, retainedBy: {} }),
-      subscribe: () => () => {},
-    };
-  }
-
-  /** 装配期不给作用域（本 spec 不看它）。 */
-  scopeOf(): undefined {
-    return undefined;
-  }
-
-  scope(): undefined {
-    return undefined;
-  }
-
-  sessionOf(): undefined {
-    return undefined;
-  }
-
-  get(): undefined {
-    return undefined;
-  }
-
-  retain(): never {
-    throw new Error("装配期不 retain");
-  }
-
-  /** 装配期不 using：照契约给"明确失败"，别让它悄悄返回 undefined。 */
-  using<T>(): Promise<T> {
-    throw new Error("装配期不 using");
-  }
-
-  async create(): Promise<never> {
-    throw new Error("装配期不 create");
-  }
-
-  async refresh(): Promise<void> {}
-
-  async refreshProjections(): Promise<void> {}
-
-  async fork(): Promise<never> {
-    throw new Error("装配期不 fork");
-  }
-
-  async search(): Promise<never> {
-    throw new Error("装配期不 search");
-  }
-
-  subagentAddress(): undefined {
-    return undefined;
+  onInit(): void {
+    this.handlers.register("session/list", async () => ({ items: [] }));
+    // 投影与会话生命周期都会开这条流：宿主没推帧，按 `signal` 收尾即可。
+    this.handlers.registerStream("session/control", (_args, signal) => emptyStream(signal));
   }
 }
 
@@ -134,6 +84,8 @@ async function boot(): Promise<App> {
       },
       RemoteHandlersDefault,
       PermissionPresetsEndpointDefault,
+      // 会话目录的宿主应答（空目录）：客户端的真 store 首拉走这条路。
+      HostSessionEndpoints,
     ],
     createClient: (host) =>
       clientWithTransport(host, [
@@ -156,7 +108,8 @@ async function boot(): Promise<App> {
         // 上游浏览器行按 `ctx.connection` 严格读：把浏览器面按那个名字发布。
         // 装了 upload 行：它构造期往**宿主**连接登记路由，所以宿主面也要有。
         { provide: Connection, useFactory: () => new FakeConnectionHost() },
-        { provide: SessionController, useFactory: () => new FakeSessions() },
+        // 真会话目录（本域契约的真实现）：之前的 `FakeSessions` 把它的语义整个替掉了。
+        ...provideSessionsStore(),
         // 命令 UI：本 spec 的判据是权限行自己的装配与两条 face，命令面板不在被测面内。
         // 这里给一个**真契约**的空面（不是 `undefined`：上游分支会读 `decorate` / `dismiss`）。
         {

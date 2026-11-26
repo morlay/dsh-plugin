@@ -17,15 +17,24 @@ import { CommandRunner } from "@morlay/dsh-command/contract";
 import { SessionId } from "@morlay/dsh-session/endpoint";
 import { SessionController } from "@morlay/dsh-conversation/ui";
 import { provideSessionsStore } from "@morlay/dsh-conversation/ui";
-import { without, bootstrapApplication, Injectable, type App } from "@morlay/zephyr";
-import { Remote } from "@morlay/zephyr-app/client";
+import {
+  without,
+  bootstrapApplication,
+  configure,
+  Injectable,
+  type App,
+} from "@morlay/zephyr";
+import {
+  ClientConnectionDefault,
+  provideClientConnection,
+  provideClientRemote,
+} from "@morlay/zephyr-app/client";
 import { SessionEndpointClient } from "@morlay/dsh-session/ui";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { useSyncExternalStore } from "react";
 import { describe, expect, test } from "@morlay/dsh-conversation/testing";
 import { onTestFinished } from "vitest";
-import { RemoteShell } from "./support/fake-remote.ts";
-import { emptyStream } from "./support/fake-remote.ts";
+import { MockHost, MockHostTransport, emptyStream } from "@morlay/zephyr-app/testing";
 
 const SESSION_ID = "s-ui";
 
@@ -105,14 +114,24 @@ async function boot(): Promise<{
     providers: [
       { provide: SessionEndpointClient, useFactory: () => new FakeSessionRemote() },
       { provide: CommandRunner, useFactory: () => runner },
-      { provide: Remote, useFactory: () => new RemoteShell({ session: undefined }) },
+      // 真 `Remote`（只换传输，本 spec 不走 wire）：`session` 那组没人 `$mount`（目录面是替身），
+      // 于是 `remote.session` 真的是 `undefined`——被测代码对「会话组没挂上」那一路的处理照真跑。
+      ...provideClientConnection(
+        configure(ClientConnectionDefault, { origin: "http://127.0.0.1:1" }),
+      ),
+      ...provideClientRemote(),
+      { provide: MockHost, useValue: new MockHost({}) },
+      MockHostTransport,
       ...provideSessionsStore(without(SessionEndpointClient)),
     ],
     timeoutMs: 20_000,
   });
   onTestFinished(() => app.dispose().catch(() => {}));
   const sessions = app.get(SessionController);
-  // 物化 scope：上游 `binding(id)` 只给已 `retain` 过的会话（目录行还在装配期的首帧之前）。
+  // 先拉一次目录：`session` 那组本 spec 没人 `$mount`（目录面是替身），所以装配期那次首拉等不到挂载、
+  // 不会自己发生——这里显式拉，`retain` 才有行可查（`sessions.retain: unknown session` 的来源）。
+  await sessions.refresh();
+  // 物化 scope：上游 `binding(id)` 只给已 `retain` 过的会话。
   sessions.retain(SESSION_ID as never, { source: "gateway" });
   return { app, sessions, runner };
 }

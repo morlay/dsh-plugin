@@ -52,7 +52,13 @@ export function browserPaneOf(
 
 /**
  * 把 DOM 矩形换算成面板矩形（整数像素；壳照这个摆 view）。
- * @param element - 面板的占位元素（`null` 表示还没挂上）。
+ *
+ * **语义**：取的是元素的 **border box**（`getBoundingClientRect()`），四舍五入到整数像素。
+ * 调用方必须保证该元素是**裸盒**（无 padding / border）——否则 border box 比网页应占的内容区大，
+ * 原生 view 会盖住相邻的地址栏或溢出面板。这条约束住在 `panel.view.tsx` 的落点盒子注释里。
+ *
+ * 不换算 DIP/CSS 比：Electron 的 `WebContentsView.setBounds` 与页面 CSS px 都是 DIP，页面无缩放时 1:1。
+ * @param element - 面板的落点元素（`null` 表示还没挂上）。
  * @returns 面板矩形，或 `undefined`（元素不在就什么都不报）。
  */
 export function panelBoundsOf(

@@ -61,6 +61,10 @@ export * from "./settings/config-forms.contract.ts";
 export * from "./shortcuts/shortcuts.contract.ts";
 export * from "./theme/theme.contract.ts";
 export { provideTheme } from "./theme/provide.ts";
+// 与 theme / layout / sidebar-right 同一档：非全链装配也要能装真 `Locale`
+// （不然只能整条 `provideClientChain()`——那条还要 DOM——或者伪造 `Locale`，见
+// `.agents/standards/how-to-verify.md` 的「禁止实现整个契约的替身」）。
+export { provideLocale } from "./locale/provide.ts";
 export { provideLayout } from "./layout/provide.ts";
 export { provideSidebarRight } from "./sidebar-right/sidebar-right.provide.ts";
 // 装配面要 `configure(SidebarRightDefault, { onScreenScope })`：实现类与配置类型都要出。
@@ -87,9 +91,13 @@ export { SettingsSchema } from "./settings/settings-schema.contract.ts";
 export { SettingsSchemaDefault } from "./settings/settings-schema.service.ts";
 // `localStorage` / `sessionStorage` 的代理（同步内存真源 + IndexedDB 异步落盘）。
 export {
+  idbStorageBackend,
+  installMemoryStorage,
   installStorageShim,
+  type StorageBackend,
   type StorageShim,
   type StorageShimResult,
+  type StorageStore,
 } from "./storage-shim/storage-shim.service.ts";
 export { ContextMenus } from "./context-menus/context-menus.contract.ts";
 // 浏览器侧的「同步配置」桩：没有 Host 同步通道的装配给上游 client 行用它（见 `synced-config.ts`）。

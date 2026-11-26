@@ -211,14 +211,19 @@ export class SidebarRightDefault extends SidebarRightRow implements OnInit, OnDi
     this.resources.pin(address, signal);
   };
 
+  /** 座位上报的「视口窄到会自动全屏」（`reportAutoFullscreen` 写，`host.autoFullscreen()` 读）。 */
+  private autoFullscreen = false;
+
   /**
-   * 页面周边交给控制器的三件事：不自动全屏、聚焦保持交给浏览器默认。
+   * 页面周边交给控制器的三件事：自动全屏按座位上报、聚焦保持交给浏览器默认。
    *
    * 上游用 `openWithPaneFocus` / `closeWithPaneFocus` 做 DOM 焦点连续性；我们这套座位不拆 pane，
    * 换页本来就把焦点交给新内容，所以直接执行操作。
    */
   private readonly host: SidebarRightHost = {
-    autoFullscreen: () => false,
+    // 控制器真的读它（上游 `service.ts:777` 的 `this.host.autoFullscreen()`）：写死 `false` 时
+    // 「窄视口自动全屏」这条判定永远不成立。值由座位经 `reportAutoFullscreen` 上报。
+    autoFullscreen: () => this.autoFullscreen,
     openWithFocus: (_sessionId, open) => {
       open();
     },
@@ -395,6 +400,52 @@ export class SidebarRightDefault extends SidebarRightRow implements OnInit, OnDi
 
   get menuTabs(): SidebarRightController["menuTabs"] {
     return this.core.menuTabs.bind(this.core);
+  }
+
+  /**
+   * 全屏切换：**必须转发**，不能是 no-op。
+   *
+   * 上游 `RightbarSeat` 头部的「全屏」按钮走注入面 `toggleFullscreen`，注入实现是
+   * 「`commandTarget()` 取目标 → `toggleFullscreen(target)`」(`ui-sidebar-right/src/client/index.ts:227`)。
+   * 座位侧照那个形状调这里；这里只做转发。
+   */
+  get toggleFullscreen(): SidebarRightController["toggleFullscreen"] {
+    return this.core.toggleFullscreen.bind(this.core);
+  }
+
+  /** 分栏（注入面 `splitPane` 走它）。 */
+  get split(): SidebarRightController["split"] {
+    return this.core.split.bind(this.core);
+  }
+
+  /** 浮窗（`float`）：把停靠的 pane 浮起来。 */
+  get float(): SidebarRightController["float"] {
+    return this.core.float.bind(this.core);
+  }
+
+  /** 停回分栏（`dock`）。 */
+  get dock(): SidebarRightController["dock"] {
+    return this.core.dock.bind(this.core);
+  }
+
+  /**
+   * 记下某个会话「停靠区够不够分栏」：转发上游工厂的 `measure`（它写控制器的 rooms 表）。
+   *
+   * 消费方是座位注入面的 `measureRoom`；不转发时 `canSplitPane` 把「没测量过」当 `true`。
+   * rooms 的清理随 `forget`（上游在撤销会话时 `rooms.delete`，我们的 `onDispose` 会调它）。
+   * @param sessionId - 会话 id。
+   * @param canSplitPane - 该会话的分栏判据。
+   */
+  measureRoom(sessionId: string, canSplitPane: (paneId: string) => boolean): void {
+    this.factory?.measure(sessionId as SessionKey, canSplitPane);
+  }
+
+  /**
+   * 上报「视口窄到会自动全屏」：写进 host 的读面（`host.autoFullscreen()` 返回它）。
+   * @param value - 座位这一帧的结论。
+   */
+  reportAutoFullscreen(value: boolean): void {
+    this.autoFullscreen = value;
   }
 
   get flashOf(): SidebarRightController["flashOf"] {

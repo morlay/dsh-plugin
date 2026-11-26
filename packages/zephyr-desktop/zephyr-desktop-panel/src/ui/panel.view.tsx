@@ -103,8 +103,20 @@ export function DesktopPanelBody(props: {
           {reason ?? (state?.loading === true ? "加载中…" : (state?.title ?? ""))}
         </span>
       </div>
-      {/* 占位矩形：主进程的网页容器盖在这里（页面里看不到内容，看到的是原生 view）。 */}
-      <div ref={host} style={{ flex: 1, minHeight: 0 }} />
+      {/*
+        原生 view 的**落点**：主进程按 `panelBoundsOf(host)` 的结果摆 `WebContentsView`，它就盖在这个
+        盒子上（页面里看不到内容，看到的是原生 view）。
+
+        这个盒子的矩形**就是**网页该占的区域，所以有两条约束：
+        - 它是**裸盒**：不能加 padding / border。`getBoundingClientRect()` 是 border box，加了内边距
+          就等于把网页区域放大，原生 view 会盖住上面的地址栏或溢出到面板外；
+        - 它由 flex 撑满剩下的高度，**不自己算**任何尺寸。
+
+        上游 `ui-sidebar-browser` 没有这两条：它的网页画在**自己的 DOM 里**，尺寸由 CSS 自动跟随；
+        我们是主进程的原生 view，只能显式上报。**这是设计性差异，不是缺陷**——判据（
+        `panel.spec.dom.tsx` 的「落点盒子是裸盒」）钉住了第一条。
+      */}
+      <div ref={host} data-role="browser-pane" style={{ flex: 1, minHeight: 0 }} />
     </div>
   );
 }

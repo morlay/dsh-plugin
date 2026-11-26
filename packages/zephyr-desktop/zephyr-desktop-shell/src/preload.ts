@@ -3,6 +3,7 @@ import { contextBridge, ipcRenderer } from "electron";
 import { browserPaneBridgeOf } from "./browser-pane-bridge.ts";
 import { markDocument } from "./document-marks.ts";
 import { DESKTOP_IPC } from "./ipc.ts";
+import { storageBridgeOf } from "./storage-bridge.ts";
 
 contextBridge.exposeInMainWorld("__DSH_DIRECTORY_PICKER__", {
   pick: () => ipcRenderer.invoke(DESKTOP_IPC.directoryPick) as Promise<string | null>,
@@ -11,6 +12,11 @@ contextBridge.exposeInMainWorld("__DSH_DIRECTORY_PICKER__", {
 // `__DSH_BROWSER_PANE__`：内嵌浏览器面板的五个意图（开 / 摆位置 / 导航 / 关 / 读状态）与唯一一条 state 订阅。
 // 它**只转发**：协议白名单、单实例、权限与生命周期全在主进程那一侧（`browser-pane*.ts`）。
 contextBridge.exposeInMainWorld("__DSH_BROWSER_PANE__", browserPaneBridgeOf(ipcRenderer));
+
+// `__DSH_STORAGE__`：storage 代理的落盘后端（同步面在页面侧，见 `@morlay/zephyr-app/client` 的
+// `installStorageShim`）。它**只转发**：键按 appId 分桶、write 立刻改内存、去抖落盘、失败不回滚
+// 全在主进程（`storage.ts`）。消费方是页面侧的 `desktopStorageBackend()`（`./storage-backend`）。
+contextBridge.exposeInMainWorld("__DSH_STORAGE__", storageBridgeOf(ipcRenderer));
 
 // `dshDesktop`：上游 client 行（`@deepseek-ai/dsh-client-shortcuts`）在 desktop 运行时要求的桥。
 // 缺 `shortcuts` 时那一行**构造失败**，所以这张面是桌面形态的必需项，不是可选装饰。

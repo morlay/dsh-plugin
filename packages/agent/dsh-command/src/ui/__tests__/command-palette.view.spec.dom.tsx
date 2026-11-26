@@ -1,30 +1,32 @@
 /**
  * 视图的闭环：注册到 `conversation.input.overlay`，并按 store 状态渲染。
  *
- * 只装配这一个模块 + 假端口 + 一个最小的 `Slots`/渲染宿主；不碰别的域。
+ * 装配本包的浏览器半（真目录走 wire）+ 假执行器 + 一个最小的 `Slots`/渲染宿主；不碰别的域。
  */
 import { CommandId } from "@morlay/dsh-command/endpoint";
-import { bootstrapApplication, Injectable } from "@morlay/zephyr";
-import { provideRenderer, Slots } from "@morlay/zephyr-app/client";
+import { bootstrapApplication, Injectable, configure, without } from "@morlay/zephyr";
+import {
+  ClientConnectionDefault,
+  provideClientConnection,
+  provideClientRemote,
+  provideRenderer,
+  Slots,
+} from "@morlay/zephyr-app/client";
+import { MockHost, MockHostTransport } from "@morlay/zephyr-app/testing";
 import { act } from "react";
 import { describe, expect, test } from "@morlay/zephyr/testing";
-import { CommandCatalog, CommandRunner } from "@morlay/dsh-command/contract";
+import { CommandRunner } from "@morlay/dsh-command/contract";
 import type { CommandExecuteValue } from "@morlay/dsh-command/endpoint";
 import type { CommandEntry } from "@morlay/dsh-command/contract";
 import { CommandPaletteStore } from "@morlay/dsh-command/ui";
 import { CommandPaletteView } from "@morlay/dsh-command/ui";
+import { RemoteCommandRunner, provideCommandUi } from "@morlay/dsh-command/ui";
 
+// **两条**（不是三条）：判据是「渲染出来的是目录给的那些」，多一条就分不清是不是硬编码。
 const ENTRIES: readonly CommandEntry[] = [
   { name: "model", description: "切换模型" },
   { name: "compact", description: "压缩上下文" },
 ];
-
-@Injectable()
-class FakeCatalog extends CommandCatalog {
-  async list(): Promise<readonly CommandEntry[]> {
-    return ENTRIES;
-  }
-}
 
 @Injectable()
 class FakeRunner extends CommandRunner {
@@ -35,13 +37,20 @@ class FakeRunner extends CommandRunner {
 
 describe("命令弹层视图", () => {
   test("注册到 conversation.input.overlay，并按打开状态渲染条目", async () => {
+    const host = new MockHost({ "commands/list": () => ENTRIES.map((entry) => ({ ...entry })) });
     const app = await bootstrapApplication({
       // `Slots` 是视图注册的宿主面：装框架的渲染器模块（它是模块，不是 provider）。
       providers: [
         ...provideRenderer(),
-        FakeCatalog,
+        // 真 `Remote`（只换传输）+ 真目录（`RemoteCommandCatalog` → `remote.commands.list`）。
+        ...provideClientConnection(
+          configure(ClientConnectionDefault, { origin: "http://127.0.0.1:1" }),
+        ),
+        ...provideClientRemote(),
+        { provide: MockHost, useValue: host },
+        MockHostTransport,
+        ...provideCommandUi(without(RemoteCommandRunner)),
         FakeRunner,
-        CommandPaletteStore,
         CommandPaletteView,
       ],
     });

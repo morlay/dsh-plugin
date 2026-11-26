@@ -23,7 +23,7 @@ import css from "../schema-form/schema-form.module.css";
 import { SchemaForm } from "../schema-form/SchemaForm.tsx";
 import { projectNode, walkFields, type FieldNode } from "../schema-form/schema-node.ts";
 import { fakeDescribe } from "../schema-form/testing/fake-describe.ts";
-import { FakeScope } from "../schema-form/testing/fake-scope.ts";
+import { ConfigFormInMemory } from "../schema-form/testing/config-form-in-memory.ts";
 import { notifyResize, stubResizeObserver } from "../schema-form/testing/resize-observer-stub.ts";
 import type {
   SchemaFieldOwnerProps,
@@ -711,7 +711,7 @@ describe("与真控制器一起跑", () => {
         revision: 1,
       } as never,
     ]);
-    const scope = new FakeScope({ value: value as never });
+    const scope = new ConfigFormInMemory({ value: value as never });
     const controller = new SchemaFormController("row", {
       form: scope,
       describe: describeFace,

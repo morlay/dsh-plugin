@@ -4,17 +4,28 @@
  * 守的是「基于 workspace 建会话」这条交互：UI 传目录 / workspace，wire 上必须变成
  * `session/create` 的 `request` 命名参数，返回值解成宿主给的会话身份。
  *
- * 只替传输层（`FakeRemote`）；`SessionRemote` 与 `SessionController` 都是装配里的真实现，
+ * **只换传输**：`RemoteDefault` 的分派与 `SessionController` 都是装配里的真实现，
  * 断言全部经 `SessionController` 契约方法与 wire 载荷。
  */
-import { bootstrapApplication } from "@morlay/zephyr";
+import { bootstrapApplication, configure } from "@morlay/zephyr";
 import { describe, expect, test } from "@morlay/dsh-conversation/testing";
 import { SessionController } from "@morlay/dsh-conversation/contract";
+import {
+  ClientConnectionDefault,
+  provideClientConnection,
+  provideClientRemote,
+} from "@morlay/zephyr-app/client";
 import { provideSessionsStore } from "../sessions.provide.ts";
-import { FakeRemote, type RemoteCall } from "./support/fake-remote.ts";
+import { MockHost, MockHostTransport, controlStreams } from "@morlay/zephyr-app/testing";
+
+/** 一次 remote 调用：`<namespace>/<method>` + 命名参数。 */
+interface RemoteCall {
+  readonly endpoint: string;
+  readonly args: unknown;
+}
 
 /**
- * 建好 client 半（假传输 + 真 store），并把 `session/create` 的 wire 载荷收集起来。
+ * 建好 client 半（真 `RemoteDefault` + mock 传输 + 真 store），并把 `session/create` 的 wire 载荷收集起来。
  * @param createReply - 宿主对 `session/create` 的应答。
  * @returns 应用、会话目录与收集到的调用。
  */
@@ -24,22 +35,28 @@ async function boot(createReply: () => unknown): Promise<{
   calls: RemoteCall[];
 }> {
   const calls: RemoteCall[] = [];
-  FakeRemote.next = {
-    handlers: {
+  const host = new MockHost(
+    {
       "session/list": () => ({ items: [] }),
       "session/create": (payload) => {
         calls.push({ endpoint: "session/create", args: payload.args });
         return createReply();
       },
     },
-    streams: {},
-  };
+    controlStreams,
+  );
   const app = await bootstrapApplication({
     providers: [
+      // 真 `Remote`（含它注入的连接面）：本 spec 只换它的传输，不替它的语义。
+      // 传输换在 `MockHostTransport` 的 `onInit`（排在消费方之前），所以那次装配期的目录拉取也走 mock。
+      ...provideClientConnection(
+        configure(ClientConnectionDefault, { origin: "http://127.0.0.1:1" }),
+      ),
+      ...provideClientRemote(),
+      { provide: MockHost, useValue: host },
+      MockHostTransport,
       // 会话 store 的数据面装配函数。
       ...provideSessionsStore(),
-      // `SessionRemote` 的默认实现（本仓 client 半的装配面；断言不经它）。
-      FakeRemote,
     ],
     timeoutMs: 10_000,
   });

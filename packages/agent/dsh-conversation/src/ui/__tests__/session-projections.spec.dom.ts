@@ -9,14 +9,18 @@
  * - 目录行的 `projections` 块（`session/list` 的 cached 提示）；
  * - `session/follow` 首帧的 `projections.values`（Host 的 sequenced 值，优先级更高）。
  *
- * 只替传输层（`FakeRemote` 给固定帧），store 与投影读面都是真实现。
+ * **只换传输**：`RemoteDefault` 的分派、store 与投影读面都是真实现，mock 宿主只给固定帧。
  */
-import { bootstrapApplication } from "@morlay/zephyr";
-import { mockTransport } from "@morlay/zephyr-app/client";
+import { bootstrapApplication, configure } from "@morlay/zephyr";
+import {
+  ClientConnectionDefault,
+  provideClientConnection,
+  provideClientRemote,
+} from "@morlay/zephyr-app/client";
 import { describe, expect, test } from "@morlay/dsh-conversation/testing";
 import { SessionController } from "@morlay/dsh-conversation/contract";
 import { provideSessionsStore } from "../sessions.provide.ts";
-import { FakeRemote } from "./support/fake-remote.ts";
+import { MockHost, MockHostTransport, controlStreams } from "@morlay/zephyr-app/testing";
 
 /** 一个模型选择投影的 wire 值（`modelSelection` 的 view：`{ lastUsed, next }`）。 */
 const MODEL_SELECTION = {
@@ -59,7 +63,7 @@ function followSnapshot(values: Record<string, unknown>): unknown {
 }
 
 /**
- * 起真 store + 假传输（一行的目录 + 一条带投影的 follow 首帧）。
+ * 起真 store + mock 宿主（一行的目录 + 一条带投影的 follow 首帧）。
  * @param listRow - `session/list` 返回的那一行。
  * @param frameValues - `session/follow` 首帧的 `projections.values`。
  * @returns 应用与契约实例。
@@ -68,11 +72,12 @@ async function boot(
   listRow: Record<string, unknown>,
   frameValues: Record<string, unknown>,
 ): Promise<{ app: Awaited<ReturnType<typeof bootstrapApplication>>; sessions: SessionController }> {
-  FakeRemote.next = {
-    handlers: { "session/list": () => ({ items: [listRow] }) },
-    streams: {
+  const host = new MockHost(
+    { "session/list": () => ({ items: [listRow] }) },
+    {
+      ...controlStreams,
       // 首帧之后保持长流（宿主在关会话时才断）；按 `signal` 收尾，否则 `dispose()` 会挂在这一代。
-      "session/follow": async function* (_payload: unknown, signal: AbortSignal) {
+      "session/follow": async function* (_payload, signal: AbortSignal) {
         yield followSnapshot(frameValues);
         await new Promise<void>((resolve) => {
           signal.addEventListener(
@@ -84,12 +89,20 @@ async function boot(
           );
         });
       },
-    } as Parameters<typeof mockTransport>[1],
-  };
+    },
+  );
   const app = await bootstrapApplication({
     // 客户端形态（`SessionEndpointClient`）随 store 清单一起装：它自己在 `onInit` 里挂 `session` 组，
-    // 转发照常落在 `FakeRemote` 的 handler 表上。
-    providers: [...provideSessionsStore(), FakeRemote],
+    // 转发落在 mock 宿主的 handler 表上（换装行排在消费方之前，装配期那次拉目录也走 mock）。
+    providers: [
+      ...provideClientConnection(
+        configure(ClientConnectionDefault, { origin: "http://127.0.0.1:1" }),
+      ),
+      ...provideClientRemote(),
+      { provide: MockHost, useValue: host },
+      MockHostTransport,
+      ...provideSessionsStore(),
+    ],
     timeoutMs: 8_000,
   });
   const sessions = app.get(SessionController);

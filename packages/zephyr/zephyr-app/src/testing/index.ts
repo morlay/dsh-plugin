@@ -23,6 +23,18 @@ export { WebRuntimeService } from "../web/web-runtime.service.ts";
 export { mountFullApp, type FullApp, type MountFullAppOptions } from "./full-app.ts";
 export { LocalRemote, type LocalRemoteFaces, type StreamOpener } from "./local-remote.ts";
 export { provideLocalRemote } from "./provide.ts";
+// mock 宿主（wire 那一端的应答表 + useTransport 的换装行）：
+// 替的是接缝**外侧**（socket / 宿主），`Remote` 的语义照真跑。跨包复用（dsh-conversation / dsh-command…），
+// 所以家在这里而不是某个域的 `__tests__`。判据见 `.agents/standards/how-to-verify.md`。
+export {
+  MockHost,
+  MockHostTransport,
+  controlStreams,
+  emptyStream,
+  type MockHandlers,
+  type MockStreams,
+  type MockTransport,
+} from "./mock-host.ts";
 export { CredentialsInMemory } from "./credentials-in-memory.ts";
 export { FakeConnectionHost, type RegisteredFetchRoute } from "./connection-host.fake.ts";
 export { PublishBrowserConnectionName } from "./browser-connection-name.ts";

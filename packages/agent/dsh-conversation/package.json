@@ -51,6 +51,8 @@
     "prepublishOnly": "pnpm exec devkit build --filter @morlay/dsh-conversation"
   },
   "dependencies": {
+    "@deepseek-ai/dsh-client-ui-dockkit": "workspace:^",
+    "@deepseek-ai/dsh-client-ui-sidebar-right": "workspace:^",
     "@morlay/dsh-agent": "workspace:^",
     "@morlay/dsh-attachment": "workspace:^",
     "@morlay/dsh-fs": "workspace:^",
@@ -61,19 +63,16 @@
     "@morlay/dsh-upload": "workspace:^",
     "@morlay/dsh-workspace": "workspace:^",
     "@morlay/zephyr": "workspace:^",
-    "@morlay/zephyr-ui": "workspace:^",
-    "@deepseek-ai/dsh-client-ui-dockkit": "workspace:^",
-    "@deepseek-ai/dsh-client-ui-sidebar-right": "workspace:^",
     "@morlay/zephyr-app": "workspace:^",
+    "@morlay/zephyr-ui": "workspace:^",
     "@testing-library/react": "*"
   },
   "devDependencies": {
     "@deepseek-ai/dsh-client-shortcuts": "workspace:^",
     "@deepseek-ai/dsh-client-ui-directory-picker-native": "workspace:^",
-    "@deepseek-ai/dsh-client-ui-slots": "workspace:^",
     "@deepseek-ai/dsh-client-ui-session-panel": "workspace:^",
     "@deepseek-ai/dsh-client-ui-session-status": "workspace:^",
-    "@deepseek-ai/dsh-client-ui-sidebar-browser": "workspace:^",
+    "@deepseek-ai/dsh-client-ui-slots": "workspace:^",
     "@deepseek-ai/dsh-client-ui-workspace": "workspace:^",
     "@deepseek-ai/dsh-tool-testkit": "workspace:^",
     "@morlay/dsh-agent": "workspace:^",
@@ -90,7 +89,6 @@
     "@testing-library/react": "^16.3.3"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh-typert-protocol": "workspace:^",
     "@deepseek-ai/dsh-api-gateway": "workspace:^",
     "@deepseek-ai/dsh-api-session-controller": "workspace:^",
     "@deepseek-ai/dsh-api-settings-controller": "*",
@@ -102,7 +100,6 @@
     "@deepseek-ai/dsh-client-ui-directory-picker-native": "workspace:^",
     "@deepseek-ai/dsh-client-ui-file-actions": "workspace:^",
     "@deepseek-ai/dsh-client-ui-input-trigger": "workspace:^",
-    "@deepseek-ai/dsh-client-ui-workspace": "workspace:^",
     "@deepseek-ai/dsh-client-ui-model-selection": "*",
     "@deepseek-ai/dsh-client-ui-open-in-app": "workspace:^",
     "@deepseek-ai/dsh-client-ui-permission-presets": "*",
@@ -115,7 +112,6 @@
     "@deepseek-ai/dsh-client-ui-settings-general": "*",
     "@deepseek-ai/dsh-client-ui-settings-models": "*",
     "@deepseek-ai/dsh-client-ui-sidebar": "workspace:^",
-    "@deepseek-ai/dsh-client-ui-sidebar-browser": "workspace:^",
     "@deepseek-ai/dsh-client-ui-sidebar-documentpreview": "workspace:^",
     "@deepseek-ai/dsh-client-ui-subagent": "workspace:^",
     "@deepseek-ai/dsh-client-ui-theme": "*",
@@ -123,12 +119,14 @@
     "@deepseek-ai/dsh-client-ui-trajectory": "workspace:^",
     "@deepseek-ai/dsh-client-ui-user-questions": "*",
     "@deepseek-ai/dsh-client-ui-workflow-run": "workspace:^",
+    "@deepseek-ai/dsh-client-ui-workspace": "workspace:^",
     "@deepseek-ai/dsh-file-reference-local": "workspace:^",
     "@deepseek-ai/dsh-host-open-in-app": "workspace:^",
     "@deepseek-ai/dsh-message-quotes": "workspace:^",
     "@deepseek-ai/dsh-session-reference": "workspace:^",
     "@deepseek-ai/dsh-session-title": "*",
     "@deepseek-ai/dsh-session-title-first-prompt-llm": "*",
+    "@deepseek-ai/dsh-typert-protocol": "workspace:^",
     "@deepseek-ai/dsh-workspace-changes": "*"
   },
   "engines": {

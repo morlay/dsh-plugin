@@ -87,7 +87,17 @@ export class SessionControllerDefault extends SessionController implements OnIni
     // 目录要 `refreshList()` 才有行；而 `retain(id)` 的 `resolveTarget` 会校验
     // `summaries` 里有没有这个 id（`sessions.retain: unknown session …`）。
     // 不拉的话：侧栏空、`retain` 全失败、主区永远停在 hero。
-    void this.inner.refresh().catch((error: unknown) => {
+    //
+    // **等 `session` 组挂上再拉**：`SessionEndpointClient.onInit` 是 async（`await this.remote.$mount(...)`），
+    // 不等的话首次 `session/list` 打在「组还没挂载」上——请求根本发不出去，症状是「首次打开会话列表是空的」，
+    // 而它一直被当成「还没加载」。`openControl()` 用的就是同一条等待。
+    const first = this.inner;
+    void (async (): Promise<void> => {
+      await this.remote.whenNamespace(sessionGroupName());
+      // 等挂载期间可能已经卸载（`dispose()` 把 `inner` 清了）：那一份不必再拉。
+      if (this.inner !== first) return;
+      await first.refresh();
+    })().catch((error: unknown) => {
       // 宿主没挂 「会话组」 时目录就是空的，保持空态即可，不炸装配。
       console.warn("[sessions] 首次拉取目录失败：%s", String(error));
     });
@@ -125,6 +135,14 @@ export class SessionControllerDefault extends SessionController implements OnIni
     // （`Projections` 那边也是这么做的）。不重开的症状：界面上所有"宿主算出来的值"冻在旧值，
     // 刷新（= 新装配）才好——模型选择切了没反应就是这个形态。
     this.stopGeneration = this.connection?.generation.subscribe(() => {
+      // **先**作废旧代，**再**重开流——顺序照上游 `apply` 的 `connected()`
+      // （`vendor/.../api/session-controller/src/client/index.ts`：第一句就是 `sessions.handleConnected()`，
+      // 然后才 `control.restart()`）。反过来的话，新代的基线与旧代的值会先在同一个 store 里相遇：
+      // 上游 `ProjectionValueStore` 是**高 seq 胜**，旧代留下的更高水位会把新代基线挡掉（`seed` 不覆盖）。
+      //
+      // 这一句我们以前整条漏了：`handleConnected()` 做三件事（清投影 store / 重拉目录 / 重拉寻址父会话的投影），
+      // 一件都不做时症状是「重连之后目录项与投影都冻在旧代，刷新才好」。
+      sessions.handleConnected();
       this.openControl();
     });
     this.openControl();

@@ -19,6 +19,10 @@ export {
   userMessage,
 } from "./log.ts";
 export { runCoordinatorContract } from "./coordinator-contract.ts";
+export {
+  SessionBranchingInMemory,
+  type InMemoryFork,
+} from "./session-branching-in-memory.ts";
 export type { CoordinatorContext, CoordinatorFixture } from "./coordinator-contract.ts";
 export { createSessionContext } from "./context.ts";
 export type { SessionTestContext } from "./context.ts";

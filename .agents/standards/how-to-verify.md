@@ -34,14 +34,15 @@
   （共用 fixture、站点之间互相影响、或某站点还有别的断言用到同一个变量）。
   真实例子（`session-rdb` 的 `endpoint.spec.ts` 口径迁移，`errorCodeOf` → `failureCodeOf`）：
 
-  | 批次 | 做完后的预期 | 实测 |
-  | --- | --- | --- |
-  | 换共享 helper（不动站点） | `valueOf` 12 处零报错、`errorCodeOf` 11 处编译错 | 11 ✔（这次先测出**真实站点数是 11，不是先前估的 7/14**） |
-  | 回卷 3 站点（edit ×2 + retry） | 剩 8 红 | 8 ✔（切分成立，粒度定在 3 站点/轮） |
-  | 回卷 4 站点 | 剩 4 红 | 未走完（会话结束，已回退） |
+  | 批次                           | 做完后的预期                                     | 实测                                                     |
+  | ------------------------------ | ------------------------------------------------ | -------------------------------------------------------- |
+  | 换共享 helper（不动站点）      | `valueOf` 12 处零报错、`errorCodeOf` 11 处编译错 | 11 ✔（这次先测出**真实站点数是 11，不是先前估的 7/14**） |
+  | 回卷 3 站点（edit ×2 + retry） | 剩 8 红                                          | 8 ✔（切分成立，粒度定在 3 站点/轮）                      |
+  | 回卷 4 站点                    | 剩 4 红                                          | 未走完（会话结束，已回退）                               |
 
   这条的价值在于：**「红的数量对了」比「改动看起来对」有力**——它证明「预期」与「实际」一致；
   而每次估算修正（19 → 14 → 11）都出在「连带编辑」（改一处牵动它周围的 1-2 行），所以**估 N 处改动要先问「每处会不会牵动上下文」**。
+
 - **契约面不允许「两种形态并存」**（`T | Wrapped<T>`，如本仓出现过的 `Reply<T> = T | RemoteResultWire<T>`）：
   消费方被迫运行时判别（`if ('ok' in x)`），而**类型层不再保护任何一侧**——它把「不确定」写进了类型。
   这比「宿主多包一层」（字段读 `undefined`）与「漏声明 `parameters`」（真机 `arguments-invalid`）更难查：
@@ -60,7 +61,27 @@
   - wire 名字：descriptor 与网关校验的那张表**逐字比**（本仓 `terminal-endpoint-wire.spec.ts` 对上游
     `TYPERT.invocations`）——`terminal/environment` 真机那条 `missing "agentId"; unexpected "request"`、
     `commands` 那轮的 `_request` vs `request`，都是**名字**问题，只有这一层能抓。
-  两层都要写；只写一层就会留下今天反复踩的那个角。
+    两层都要写；只写一层就会留下今天反复踩的那个角。
+- **每条判据要说清它「咬住哪个错误」**：加了一条判据 ≠ 多了一道防线。做法是把改动静默注掉（mutation），
+  看**哪条红、哪条仍绿**——仍绿的那些只覆盖正常路径，不是这道错误的防线。
+  例（`session/control` 帧形修复）：把 `accept()` 退回「按 `type` 判」后，`投影增量帧会更新 faceOf` 与
+  「`seq` 递增连推两帧」**仍绿**（它们走正常标签），只有「同一帧两个消费方都要跟上」与
+  「带 `changes` 的未知 `type` 也照常处理」红。**没有后两条，这个 bug 就还能回来。**
+  交付时把这张「判据 × 错误」表贴出来，而不是只写「新增 N 条判据」。
+- **处理一条协议前，先看对端怎么判，照它来**：按**字段**判 / 按**标签**判 / 根本不判——对端的宽容度就是
+  你的下限。例：上游 `SessionManager.handleControlFrame` 不看帧的 `type`，只看「有没有 `changes`」；
+  我们的 `Projections` 中继按 `type === 'projection'` 判，于是上游换个标签就**静默丢帧**，而且只在换版本后
+  暴露。做法：按字段分流（有 `changes` 是增量、有 `value` 是基线），并且**不认识的帧只报警、不丢**——
+  「按字段判 + 未知即 warn」比「按标签判 + 静默丢」高两个层级。
+  判据形态（`sessions-binding.spec.ts` 第 ③ 条）：推一帧 `changes` 不变、`type` 换成别的名字 → 中继仍然落库。
+- **两个消费方读同一个逻辑值：就「同一帧喂两边、看两边」**。这类 bug 的特征是**有时对有时不对**
+  ——取决于用户看的是哪个界面，所以单看一处永远绿。例：`session/control` 的一帧同时喂
+  `binding().session.projections`（上游会话行，`handleControlFrame` 不判 `type`）与 `Projections` 中继
+  （我们自己的，判了 `type` 且只认旧帧形 `{key, value}`）；宿主发的是 `{ type: 'projection', changes }`，
+  于是座位会动、中继不动——真机表现「切了没反应，刷新才好」。
+  判据形态（`dsh-conversation` 的 `sessions-binding.spec.ts`）：① 同一帧到达后**两个读面都断言**；
+  ② 连推两帧（`seq` 递增）→ 后者拿到最新值（吞帧的表现也是「有时对有时不对」）。
+  排查时先数消费方：一条流被 `for await` 了几次（`subscriberCount` ≥ 2 才算两边都在）。
 - **判据的装配必须包含出问题的那一层**：用 fake 替换掉被测层，测试就只证明 fake 的行为。
   `session-rdb` 的 44 个会话管理页用例全绿，而它的 `unwrap()` 只解一层 `RemoteResult`——因为那些用例
   的装配里没有真桥（fake 传输顶替），**双包在用例里根本不会发生**。判据要问自己一句：
@@ -69,13 +90,26 @@
   `{ ok: true, value: … }`，而宿主改回裸值后那条断言恰恰把双包 bug（`{ok, value:{ok, value}}`）钉住。
   做法：口径（裸值 / 包装 / 形参形状）一动，先 `rg` 旧口径的字面量（`{ ok: true`、`RemoteResultWire`、
   旧形参名…），有命中就是漏改的判据；再跑该包测试。
+- **先问「被测函数读的是数据还是 DOM」**：读数据就不用渲染，读 DOM 才要。「需要真渲染」是最常见的
+  降级理由——`split()` / `toggleFullscreen()` 这类读的是 store 里的对象（`mountedSurface()?.layout`），
+  判据只要把**它真正读的那几个字段**造出来（`nodes[pane].host === 'dock'`、`expanded`、`mounted`），
+  不需要起 dockkit / React。降级到「接线级 spy」之前先读一遍被测函数体，确认它到底碰了什么。
+- **查状态泄漏：把探针挪到「谁都没动之前」**：先打印被测对象在**第一次调用任何方法前**的状态。差异若出现在那一步，
+  归因就只剩「创建时就带着别人的状态」一种——不用再猜模块级缓存、替身共享、类上挂实例。
+  本次右栏：`before-open={}` vs `before-open={…上次的 layout…}`，差异在「谁都没动之前」就出现，于是直接收敛到
+  localStorage 持久化（key 只含 `sessionId`、没有窗口维度），省掉了继续猜的三条岔路。
+  配套：**隔离靠「换输入」不靠「清全局状态」**——每个 spec 用自己的 `sessionId` 前缀，别 `localStorage.clear()`
+  （清全局会把别人的状态一起清掉，还掩盖它们的问题）。
+- **结论级判据必须带对照组**：只验 `rule=false → undefined` 分不清「规则挡住了」还是「本来就返回
+  undefined」。两个方向都要，且**对照组与被测组只差那一个变量**——同一次装配里换会话/换输入，
+  不要换装配（实测：同一用例连开两次 `bootstrapApplication`，第二次的链路会早退，`undefined` 就成了假绿）。
 - **弱证据不能替代强判据**：两次教训都出在这里，写法记一下——
   - 「`rg` 零命中」**不是**「没有消费方」：上游内部调用链靠类型与运行时连接，静态文本搜不到。
     `session` 组就据此漏掉过 5 个端点（`observeEvent` / `observeProjections` / `observeState` / `state` / `wait`）。
     判据是「**上游 wire 面里有的端点，我们全都要有**」，不是「我们搜到的调用点都要有」。
   - 「`implements` 通过」**不是**「对齐了」：形参在参数位置是逆变的，放宽永远合法（`readonly unknown[]`
     收得下 `readonly Attachment[]`）。wire 面的判据是形参与返回**双向**可赋值（`AssertWireFace`）。
-  两条都是同一类错误：用一个更容易过的东西冒充真正的判据。
+    两条都是同一类错误：用一个更容易过的东西冒充真正的判据。
 - **等条件，不等时间**：渲染 / 装配类断言用 `vi.waitFor(条件, { timeout })`，不写
   `await new Promise((r) => setTimeout(r, 50))` 等状态。唯一允许的定时器是 `dispose` 的兜底
   （`Promise.race` 里 10s 收尾），它不是断言。
@@ -166,8 +200,8 @@
 
 ## mock 的边界：该层用真实现，只 mock 它外面的 I/O
 
-| 该 mock | 不该 mock |
-| --- | --- |
+| 该 mock                                                       | 不该 mock                                                                     |
+| ------------------------------------------------------------- | ----------------------------------------------------------------------------- |
 | 外部 I/O：网络帧（`mockTransport`）、文件系统、时钟、付费端点 | **内部协议**：上游组件入参、渲染器契约、scope 适配器语义、组件的 hook context |
 
 **mock 内部协议的代价**：每漏一个隐含要求就换一种崩法，而崩法会越来越离奇。
@@ -180,3 +214,137 @@
 - 夹具里出现「手写的协议对象」（adapter / registry / reference 的替身）时，先问「能不能用真实现 + mock 它外面的 I/O」；
 - 判据要落在**出问题的那一层**：测「切会话后 UI 更新」，就装配真 session 行，而不是伪造 adapter；
 - 同一个夹具为了不红而改 **两次以上**，说明问题不在夹具。
+
+### 禁止「实现整个契约的替身」
+
+**禁止 `class FakeX implements X` / `class FakeX extends X` 形式的替身**（伪造整个契约）。它和上表不是一回事：
+它替的是**被测方自己**，不是它外面的 I/O——所以被测契约的语义一次都不会执行，红了也定位不到关键问题。
+
+判据：**被测契约的语义（分派 / 包装 / 生命周期）在测试里有没有真的跑过**——没有，就是伪造。
+
+正确形态是**真实现 + 只换它外面的 I/O**：
+
+| 想替的东西                             | 该怎么做                                                                                                                       |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `Remote` 的 wire（`session/list`、帧） | 真 `RemoteDefault` + `useTransport(mockTransport(handlers, streams))`（`useTransport` 是契约**已有**方法，不是为测试造的接缝） |
+| 目录面 / 组件 / adapter                | 用真实现（`provideSessionsStore()` / 真上游行），把需要控制的**帧**放到 mock 宿主那一端                                        |
+
+**换装时机**：`useTransport` 必须在**消费方激活之前**（清单顺序 = 激活顺序）。事后换会先建真 socket
+（`[remote] mux 建连`），且首个请求已走错路径。
+本仓的形态是 `support/mock-host.ts` 里的那一行（`{ provide: MockHost, useValue }` + `MockHostTransport`）：
+它的 `onInit` 里 `useTransport(mockTransport(handlers, streams))`，排在消费方之前即可。
+
+**白名单（接缝外侧的契约替身）**：`class FakeX extends X` 里只有**真正的外部 I/O** 可以留，其余一律按上面的判据清掉。
+
+| 替身                                            | 判断      | 理由                                                                |
+| ----------------------------------------------- | --------- | ------------------------------------------------------------------- |
+| `class FakeConnection extends ClientConnection` | ✅ 白名单 | **socket 层**：真做要真服务端；换代由用例推进（`bump()`）           |
+| `class FakeCommandRunner extends CommandRunner` | ✅ 白名单 | **执行外部进程**：真做要真宿主                                      |
+| `class FakeEnv extends AppEnv`                  | ✅ 白名单 | **数据根**（外部资源）：真做就是用户机器上的目录                    |
+| `class FakeLocale extends Locale`               | ❌ 不许   | **框架契约**：`bind` / `register` 里有字典合并与 `t` 插值           |
+| `class FakeSessions extends SessionController`  | ❌ 不许   | **本域契约**：目录 / `binding` / `scope` 的语义全在被替掉的那一半里 |
+
+**两个判定词（白名单里也常见，别把这两个词混了）**：
+
+- **内存实现**：逐成员给出与真实现**等价**的行为，只换存储（`FakeWorkspaceRegistry` 的 `create`/`get`/`list`、
+  `FakeConnection` 的 `bump()`、`FakeScope` 的 revision 栅栏）——语义真的跑过，**可以留**；
+- **扩展点实例**：`@Injectable({ multi: true })` 这类**注册方**的实现（`FakeGuard extends IdleGuard`、
+  `FakeCommand extends Command`）——它本身就是「某个域」，不是替被测语义，**可以留**；
+- 反例 **短路**：`FakeCatalog.list()` 硬编码、`FakeSkill.get` 恒空、`FakePolicy.registerWritableRoot` 空操作，
+  以及 `FakeAttachmentStore.fileHostPath` 恒 `undefined`——语义没跑过，**必须改**。
+
+**命名**：内存实现用 `*InMemory`（`ConfigFormInMemory`、`WorkspaceRegistryInMemory`），`Fake*` 只留给
+「边界外的一次性替身」（`FakeConnection` / `FakeEnv` / `FakeLlmAdapter`）。`Fake*` 这个名字在暗示「假的」，
+而内存实现是**真的**——名字错了，下一个人就判错。
+
+**一条判据统住全部**：替身站在**进程 / 网络 / 文件系统这些边界之外**，而不是某个契约的**语义**里。
+不是「这几个特例」——白名单只列已经裁定过的，遇到新的按这一条判，判完把结论加进表里。
+
+`Locale` 的正确形态是**真 `LocaleDefault` + 喂字典**（字典是外部数据，那是正当的「换帧」）：
+`ConfigFormsInMemory` + `...provideLocale()`（与 `provideTheme` / `provideLayout` 同档的出口；要整链就
+`...provideClientChain(configure(ClientConnectionDefault, { origin }))` + `...provideTheme()`），需要文案时经真入口
+`ctx.locale.register(ns, dict)` 喂。整链要 DOM（上游 shortcuts 读 `document`），那种 spec 的文件名必须是 `*.spec.dom.ts`。
+
+**mock 的合法理由只有两类**：
+
+1. **代价巨大**：真钱 / 真时间 / 真副作用（LLM 调用、写盘、时钟）；
+2. **测试环境真的做不了**：浏览器原生 view、GPU、真实用户输入。
+
+**「能做但嫌麻烦」不是理由**——那正是上面那种伪造。注意第 2 条在本仓很窄：`sessions-loop` / `session-list-live`
+证明真 WebSocket + 真宿主栈在 node 里跑得动，所以 `mockTransport` 的正当性主要来自第 1 条（起真宿主栈的代价），
+以及**它站在接缝外侧**（替的是 socket / 宿主那一端，不是 `Remote` 本身）。
+
+**自查**：`rg -n "class Fake\w+ (implements|extends)"` ——命中处要么改成「真实现 + mock 外侧 I/O」，
+要么在注释里写清「为什么这一类是外侧 I/O 且真做不了」。
+
+## 测试环境与产品环境：不一致本身就是 bug 来源
+
+**发现「测试里要特殊处理才能过」，先问「产品里怎么处理的」。**
+
+「测试里怎么绕」是规避，「让测试环境对齐产品」是修——优先后者。绕不过去时，把「为什么不一致」写进注释。
+
+今天「真机才炸」的那些都是环境不一致：`commands/execute`（替身掩盖了 `Remote` 的包装语义）、首拉时序（夹具顺序与真机不同）、
+双包（fake 传输顶替让双层 `RemoteResult` 在用例里不会发生）、`localStorage` 泄漏（产品 `bootstrapClient` 先装 storage shim，
+测试落在 happy-dom 的原生 `localStorage` 上、跨用例共享 → 右栏布局持久化跨装配泄漏）。
+
+**「测试装不上产品那套」≠「测试不需要它」**，通常是测试环境缺 API：happy-dom 没有 `indexedDB`，所以
+`installStorageShim()` 在测试里立刻返回 `{ installed: false, reason: "indexedDB 不可用" }`——正解是补一个**不落盘的同款**
+（`installMemoryStorage()`），而不是让测试跑在原生 `localStorage` 上。
+
+判据：
+
+- 夹具里出现「为了让它过」的特殊处理（清全局状态、`skip`、手搓定时器、换替身）时，先答一句「产品里这一段是怎么做的」；
+- 产品里有、测试里没有的能力（storage shim、真宿主栈、真 socket），优先**在测试里也装上**——它顺带就是那个能力的判据；
+- 确认无法对齐时（浏览器原生 view、GPU），在夹具注释里写清缺的是哪个 API、产品里由谁提供。
+
+## 排查第一步：确认你测的是新代码
+
+**「源码改了、行为没变」时，先比产物与源码的 mtime，再谈逻辑。**
+
+这一层最容易被跳过：逻辑读对了、用例全绿，但跑的是旧 bundle。**而「旧产物」有两种形态，判据完全不同——判错形态会得出相反结论。**
+
+| 形态 | 代码从哪来 | 判据 |
+| --- | --- | --- |
+| `just custom build` / 打包后的 app | `packages/*/dist` | 比 `dist` 与源码的 mtime；`dist` 里读一眼实现（`rg '<函数名>' dist/*.mjs`） |
+| `just custom dev`（vite dev server） | **源码实时编译，`dist` 不参与** | 看控制台 `[vite] hmr update` 日志；不行就硬刷新（浏览器可能缓存了旧 chunk 的 hash） |
+
+**踩过的两次**：`?v=40ed27ea` 那次 404 是 dev 形态——hash 没变，浏览器拿的是缓存里的旧 bundle；而「选模型 UI 不动」那次我拿 `dist/ui.mjs` 的 mtime 当证据判「跑的是旧代码」，**在 dev 形态下不成立**（dev 根本不读 `dist`，`dist` 停在很久以前是正常的）——那一次的真实原因是逻辑问题，不是产物。
+
+```sh
+# 只有「产物形态」适用：产物比源码旧 = 你测的不是新代码
+ls -l --time-style=+%H:%M packages/**/dist/*.mjs | head    # macOS: ls -lT
+stat -f '%Sm %N' packages/<family>/<pkg>/dist/ui.mjs packages/<family>/<pkg>/src/<the-file>.ts
+git log -1                                                 # HEAD 是不是你以为的那一版
+```
+
+**症状指纹**（先按组合定位层，比「UI 不更新」有用得多）：
+
+| 改一次 | 重启 / 重新装配 | 指向 |
+| --- | --- | --- |
+| 不动 | 对了 | **增量通道**：流没开 / 订阅没挂 / 帧形解析错 / 产物旧 |
+| 不动 | 也不对 | **写入侧**：数据没写进去、键名不对 |
+| 对了 | 丢了 | **持久化**：落盘 / 预载 / 重放 |
+
+「改一次不动 + 重启对了」= **基线有效、增量无效**。基线来自装配期的一次拉取，增量来自长流；两者走不同代码路径，所以这个组合直接排除「数据没写进去」，把范围压到「流 / 订阅 / 帧形 / 产物」。
+
+## 四层链路：从 200 到「界面变了」
+
+跨端的一次写操作，到界面更新之间有四层。**每层都要能被单独排除**，否则「改了没反应」就只能猜。
+
+```
+① wire 通（请求 200）            ← 用户/日志已证，通常不是它
+② 响应被消费 / 被使用            ← 可能：响应被忽略（那就必须另有通道），或读的是错的字段
+③ 写进 state（键对不对）         ← 可能：key / providerId 一类的键名分叉
+④ 订阅触发重渲染                ← 可能：流没开、换代没通知、订阅面身份不稳
+```
+
+查到的方法固定，且**从下游往上排除**：
+
+1. **读消费链**：`rg -n '<端点名>'`，确认「谁调它、调完做了什么」。这一步经常直接给出结论——本仓的 `session/selectModel` 就属于「响应被设计成忽略」：上游 `ModelDirectory.select` 只用它判 `ok`，界面显示的值完全等 ③④ 的投影帧。**消费链里写着「响应不参与显示」时，② 当场排除。**
+2. **真栈探针验 ③**：起真宿主（真 store / 真循环 / 真端点行），订阅宿主的变更源（`onEventChanged`），调一次写操作，打印变更载荷。**同时打印「订阅者数量」**——只看到自己那条 = 别人没挂上（两个注册表实例、或根本没人订阅）。
+3. **真传输探针验 ④**：真 WebSocket + 真客户端行（`provideSessionsStore()` 这一层），推一帧真形状的增量，断言**界面读的那个面**变了。真 socket 能验到 mock 传输验不到的东西（换代、断线、重连）。
+4. **四层全健康时，根因在「挂错对象」而不是「没通知」**：座位拿的是旧 `binding` / 旧 store，帧写进了新对象里。此时判据是「换一次对象（切会话 / 重连）之后还动不动」，而不是继续找丢帧。
+
+**探针纪律**：探针写完就删（`git status` 必须干净），但它跑出来的输出要贴进结论——那是 ③④ 唯一的一手证据。
+
+**结论级判据**：停在「请求发了 / state 变了」的断言抓不到这一层。判据要写成「**渲染出来的选中项变了**」，并带对照组（选 A 显示 A、选 B 显示 B）。

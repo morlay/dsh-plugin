@@ -13,8 +13,14 @@
  * **全链路，只替外部世界**：host 侧是真 `provideAgentTeam()`（上游 `TeamService` 适配行 + 工具行 +
  * 那份 descriptor 的提供者登记），client 侧是真 `Remote`（`LocalRemote` 接 host 的执行面）。
  */
-import { Injectable, type App } from "@morlay/zephyr";
-import { Locale, provideRenderer, Remote, Slots } from "@morlay/zephyr-app/client";
+import { type App } from "@morlay/zephyr";
+import {
+  ConfigFormsInMemory,
+  provideLocale,
+  provideRenderer,
+  Remote,
+  Slots,
+} from "@morlay/zephyr-app/client";
 import { remoteNamespaceOf } from "@morlay/zephyr-app/client/remote";
 import { provideApiGateway, provideRemoteAccess, provideTypert } from "@morlay/zephyr-app";
 import { bootTwoSided, clientWithTransport } from "@morlay/zephyr-app/testing";
@@ -28,23 +34,6 @@ async function until(check: () => boolean, timeoutMs = 5_000): Promise<void> {
   }
 }
 
-/** 语言替身：本 spec 只看注册项，不看文案。 */
-@Injectable()
-class FakeLocale extends Locale {
-  readonly bind: Locale["bind"] = () =>
-    ((key: string) => `team:${key}`) as ReturnType<Locale["bind"]>;
-
-  readonly register: Locale["register"] = () => () => {};
-
-  readonly getSnapshot: Locale["getSnapshot"] = () => ({
-    active: "zh" as ReturnType<Locale["getSnapshot"]>["active"],
-    locales: [],
-    revision: 0,
-  });
-
-  readonly subscribe: Locale["subscribe"] = () => () => {};
-}
-
 /**
  * 起一双端：host = 真团队两行（含那份 descriptor 的提供者登记），client = 本包的界面行。
  * @returns client app。
@@ -55,7 +44,13 @@ async function boot(): Promise<App> {
     // descriptor 挂上」，不调那一组的端点（端点的真行为在 `agent-team-live.spec.ts` 里判）。
     createHost: () => [...provideTypert(), ...provideApiGateway(), ...provideRemoteAccess()],
     createClient: (host) =>
-      clientWithTransport(host, [...provideRenderer(), FakeLocale, AgentTeamUi]),
+      // 真 `Locale`（+ 它要的 `configForms`）：字典由各行自己 `register`，本 spec 不断文案。
+      clientWithTransport(host, [
+        ...provideRenderer(),
+        ConfigFormsInMemory,
+        ...provideLocale(),
+        AgentTeamUi,
+      ]),
   });
   if (two.client === undefined) throw new Error("client 没装上");
   const slots = two.client.get(Slots);

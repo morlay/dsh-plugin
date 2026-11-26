@@ -32,6 +32,10 @@
         "types": "./dist/contract.d.mts",
         "default": "./dist/contract.mjs"
       },
+      "./typert": {
+        "types": "./dist/typert.d.mts",
+        "default": "./dist/typert.mjs"
+      },
       "./remote": {
         "types": "./dist/remote.d.mts",
         "default": "./dist/remote.mjs"

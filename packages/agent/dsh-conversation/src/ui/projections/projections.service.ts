@@ -18,7 +18,12 @@ import { remoteNamespaceOf } from "@morlay/zephyr-app/client/remote";
 /** 本层读的那一组 namespace（`session/control` 那条流）：等挂载与读方法都按它来，不各写一次字面量。 */
 const SESSION_NAMESPACE = "session";
 
-/** 一帧控制流（`session/control` 的 `SessionControlFrame`）。 */
+/**
+ * 一帧控制流（上游 `SessionControlFrame`）：`baseline`（每条流一代一条）+ `projection`（每个提交事件一条）。
+ *
+ * `projection` 帧带的是 `changes: [{ key, val }]`——**没有** `key` / `value` 两个顶层字段；
+ * 那种旧形状（`{ type: 'projection', key, value }`）宿主早就不发了。
+ */
 interface ControlFrame {
   readonly type?: string;
   readonly value?: {
@@ -28,8 +33,8 @@ interface ControlFrame {
     >;
   };
   readonly sessionId?: string;
-  readonly key?: string;
   readonly seq?: number;
+  readonly changes?: readonly { readonly key: string; readonly val?: unknown }[];
 }
 
 /** 框架对外给出的投影读面。 */
@@ -185,22 +190,31 @@ export class ProjectionsDefault extends Projections implements OnInit, OnDispose
   }
 
   /**
-   * 一帧控制流 → store。
-   * @param frame - `baseline` 或 `projection`。
+   * 一帧控制流 → store（按**字段**分流：有 `changes` 是增量，有 `value` 是基线）。
+   * @param frame - 上游 `SessionControlFrame`。
    */
   private accept(frame: ControlFrame): void {
-    if (frame.type === "baseline") {
-      for (const [sessionId, block] of Object.entries(frame.value?.projections ?? {})) {
+    // **按字段判，不按 `type` 判**：宽容度必须与上游一致。
+    //
+    // 上游 `SessionManager.handleControlFrame` 写的是「基线条件 → 换基线，否则读 `sessionId`/`seq`/`changes`」，
+    // 它不看 `type`。我们这里按 `type` 判过一次，两边宽容度就不同了：上游换个标签、加个别名、或发个同形状的
+    // 新帧，我们就**静默丢帧**——而宽松那边（座位）照常更新，于是「一个界面动、一个界面不动」，只在真机暴露。
+    if (frame.changes !== undefined) {
+      if (frame.sessionId === undefined) {
+        console.warn("[projections] 带 `changes` 却没有 `sessionId` 的 control 帧：%o", frame);
+        return;
+      }
+      const store = this.storeOf(frame.sessionId);
+      for (const change of frame.changes) store.apply(change.key, change.val, frame.seq ?? 0);
+      return;
+    }
+    if (frame.value !== undefined) {
+      for (const [sessionId, block] of Object.entries(frame.value.projections ?? {})) {
         this.storeOf(sessionId).seed({ asOfSeq: block.asOfSeq ?? 0, values: block.values ?? {} });
       }
       return;
     }
-    if (
-      frame.type === "projection" &&
-      frame.sessionId !== undefined &&
-      typeof frame.key === "string"
-    ) {
-      this.storeOf(frame.sessionId).apply(frame.key, frame.value, frame.seq ?? 0);
-    }
+    // 既不是增量也不是基线：**不认识的帧只报警、不丢**（上游加新形状时这里先说话，别静默停在旧值）。
+    console.warn("[projections] 不认识的 control 帧：%o", frame);
   }
 }

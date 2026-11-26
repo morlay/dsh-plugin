@@ -24,6 +24,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./main": "./src/main.ts",
+    "./storage-backend": "./src/storage-backend.ts",
     "./package.json": "./package.json"
   },
   "publishConfig": {
@@ -36,6 +37,10 @@
       "./main": {
         "types": "./dist/main.d.mts",
         "default": "./dist/main.mjs"
+      },
+      "./storage-backend": {
+        "types": "./dist/storage-backend.d.mts",
+        "default": "./dist/storage-backend.mjs"
       },
       "./package.json": "./package.json"
     }

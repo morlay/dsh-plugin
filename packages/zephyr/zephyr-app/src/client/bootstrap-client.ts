@@ -13,6 +13,7 @@
 // —— 启动页、`UiRenderer.mount`、卸载顺序都在这里统一；装配顺序仍由清单决定（见 `client/provide.ts`）。
 import { bootstrapApplication, type App, type ProviderEntry } from "@morlay/zephyr";
 import { BootPage } from "./app-boot/boot-page.ts";
+import { installStorageShim } from "./storage-shim/storage-shim.service.ts";
 import { UiRenderer } from "./renderer/ui-renderer.contract.ts";
 import { Remote } from "@morlay/zephyr-app/contract";
 
@@ -34,6 +35,15 @@ export interface BootstrapClientOptions {
 export async function bootstrapClient(options: BootstrapClientOptions): Promise<App> {
   const container = options.container ?? document.getElementById("root");
   if (container === null) throw new Error("[dsh] entry: #root 挂载点不存在");
+
+  // `localStorage` / `sessionStorage` 必须在**任何行装载之前**被代理掉：上游的持久化在 apply 期就读它们。
+  // 它是**框架前提**（和「挂 `#root`」「先拆 React 树再卸服务」同一层），所以归这里而不是应用的 `app-boot`：
+  // 应用不该知道有个 shim。还原（`dispose`）接在下面的 `app.dispose` 链尾——**没有它**时光是「装了不还原」，
+  // HMR 重跑入口会再装一次、覆盖第一份内存表，旧表里的数据静默丢失。
+  const storage = await installStorageShim();
+  if (!storage.installed) {
+    console.warn(`[dsh] storage 代理未安装，回落原生 storage：${storage.reason}`);
+  }
 
   // 未捕获错误的**长期观测**：`pageerror` 只给 message，栈要靠这里打出来。
   // 组件树里异步回调抛的错不会走 `console.error`，没有这一条就只能看到一句干巴巴的消息。
@@ -76,6 +86,8 @@ export async function bootstrapClient(options: BootstrapClientOptions): Promise<
   app.dispose = async (): Promise<void> => {
     unload();
     await dispose();
+    // **最后还原 storage**：行还活着时还原会让它们的持久化读写落到原生表上。
+    if (storage.installed) storage.dispose();
   };
   // 公共调试钩子（不是临时探针）：自动化与人工排查从这里取容器与已解析的服务。
   // `app.get` 要 token 类而不是名字，所以这里直接把常用的几个实例一并给出。

@@ -42,8 +42,7 @@
   },
   "dependencies": {
     "@morlay/dsh-agent": "workspace:^",
-    "@morlay/dsh-session": "workspace:^"
-,
+    "@morlay/dsh-session": "workspace:^",
     "@morlay/dsh-setting": "workspace:^",
     "@morlay/dsh-shell": "workspace:^",
     "@morlay/zephyr": "workspace:^",

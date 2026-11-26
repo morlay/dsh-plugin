@@ -173,8 +173,53 @@ export function muxTransport(
     queued.length = 0;
   };
 
+  /**
+   * 断线自愈的重连退避（毫秒）。
+   *
+   * 为什么要有它：socket 一断，在途流全部收场（`failInFlight`），而**没有别的东西会再建一条 socket**——
+   * unary 走 HTTP 不碰 socket，流只由消费方在「换代」时重开，换代又只在 socket 建起来时发生。
+   * 不在这里补一条，就是死结：「流断了 → 没有新代 → 消费方不重开 → 永远没有新 socket」。
+   * 真机症状正是它：切模型 200 但界面不动，刷新（= 新装配拿基线）才好。
+   */
+  const RECONNECT_DELAYS_MS = [200, 500, 1_000, 2_000] as const;
+
+  let reconnectAttempt = 0;
+
+  let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+
+  /** 撤掉待跑的重连（已有 socket 在建/已建就别再补一条）。 */
+  const cancelReconnect = (): void => {
+    if (reconnectTimer === undefined) return;
+    clearTimeout(reconnectTimer);
+    reconnectTimer = undefined;
+  };
+
+  /**
+   * 排一次重连（同刻只排一个；退避封顶）。
+   *
+   * 只有**有 socket 工厂**时才自愈：替身装配（纯 unary、没有长连接）不该被它拖起来建连。
+   */
+  const scheduleReconnect = (): void => {
+    if (connectionOf?.() === undefined) return;
+    if (reconnectTimer !== undefined) return;
+    const delay =
+      RECONNECT_DELAYS_MS[Math.min(reconnectAttempt, RECONNECT_DELAYS_MS.length - 1)] ?? 2_000;
+    reconnectAttempt += 1;
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = undefined;
+      try {
+        ensure();
+      } catch (error) {
+        console.debug("[remote] mux 重连失败，继续退避：", String(error));
+        scheduleReconnect();
+      }
+    }, delay);
+  };
+
   const ensure = (): WebSocket => {
     if (socket !== undefined && (socket.readyState === 0 || socket.readyState === 1)) return socket;
+    // 已经要建了：待跑的那次重连作废（否则会在新 socket 之外再建一条）。
+    cancelReconnect();
     // 有工厂就用工厂（测试 / 非浏览器宿主），否则按浏览器 `location` 自己拼 URL。
     const connection = connectionOf?.();
     if (connection?.openWebSocket !== undefined) {
@@ -194,8 +239,14 @@ export function muxTransport(
       socket = undefined;
       console.debug("[remote] mux 断开，在途流 %d", streams.size);
       failInFlight(new Error("remote 连接已断开：在途调用未完成（宿主重启或网络中断）"));
+      // 换代由「新 socket 建起来」触发（`ClientConnection` 的 `open` 里铸代 + 广播 `connection/reset`），
+      // 所以这里只要把新 socket 建起来，消费方就会在换代之后把流重开。
+      scheduleReconnect();
     });
     socket.addEventListener("open", () => {
+      // 建起来了：退避归零、待跑的重连作废（这一代已经能用）。
+      reconnectAttempt = 0;
+      cancelReconnect();
       console.debug("[remote] mux open，待发帧", queued.length);
       try {
         for (const text of queued.splice(0)) {

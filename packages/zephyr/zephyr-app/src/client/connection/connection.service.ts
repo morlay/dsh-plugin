@@ -4,7 +4,7 @@
 // 上游实现把它们和认证、全局 transport 钩子缠在一起，且实测 `ctx.provide` 没进我们的作用域——
 // 与其猜，不如按契约自己实现：同源 HTTP + WebSocket，`rpc.open` 走 fetch。
 import { Injectable, type Context, type OnInit } from "@morlay/zephyr";
-import { ClientConnection } from "@morlay/zephyr-app/contract";
+import { ClientConnection, type ConnectionGeneration } from "@morlay/zephyr-app/contract";
 
 /** RPC 载体：`open(channel, endpoint, payload)` 走同源 HTTP POST。 */
 interface RpcFace {
@@ -33,6 +33,8 @@ export class ClientConnectionDefault extends ClientConnection implements OnInit 
   constructor(options: ClientConnectionOptions = {}) {
     super();
     this.options = options;
+    // 初始世代：`id: 0` = 「还没建起过任何一代」。宿主信息随快照给，消费方无条件读它。
+    this.generationSnapshot = { id: 0, host: { home: this.origin } };
   }
 
   /** 这个进程的 origin：显式配置优先，其次才是浏览器事实。 */
@@ -42,22 +44,37 @@ export class ClientConnectionDefault extends ClientConnection implements OnInit 
   }
 
   /**
-   * 连接世代：**总是 observable**（未连接时给 `{ id: 0, host: undefined }`）。
+   * 连接世代：**每次真正建起一条 socket 就铸新一代**（`open` 事件里铸，不在这里读）。
    *
-   * 上游 `ClientRemoteService.$host` 无条件 `connection.generation.getSnapshot()`，
-   * 给它 `undefined` 会在渲染期直接炸。
+   * 快照对象在两次换代之间**身份稳定**（`useSyncExternalStore` 的依赖比得下去重）；换代时换新对象并通知。
+   * 上游 `ClientRemoteService.$host` 无条件 `generation.getSnapshot()`：给它 `undefined` 会在渲染期直接炸。
    */
   readonly generation = {
-    getSnapshot: (): { id: number; host: { home: string } } => ({
-      id: 0,
-      host: { home: this.origin },
-    }),
-    subscribe: (): (() => void) => () => {},
+    getSnapshot: (): ConnectionGeneration => this.generationSnapshot,
+    subscribe: (listener: () => void): (() => void) => {
+      this.generationListeners.add(listener);
+      return () => {
+        this.generationListeners.delete(listener);
+      };
+    },
   };
 
-  readonly isLoopback = true;
+  /** 当前世代快照（换代换对象，不原地改）。 */
+  private generationSnapshot: ConnectionGeneration;
 
-  readonly registerGenerationSource = (): (() => void) => () => {};
+  private generationId = 0;
+
+  private readonly generationListeners = new Set<() => void>();
+
+  /**
+   * 已经铸过代的那条 socket。
+   *
+   * 按**句柄**认，不用布尔量：同一条 socket 上 `open` 只该算一次（浏览器不会重复触发，但补发/测试替身会），
+   * 而换一条 socket 就必须重新铸——那正是「换代」的定义。
+   */
+  private readonly mintedSockets = new WeakSet<WebSocket>();
+
+  readonly isLoopback = true;
 
   readonly openWebSocket = (path: string): WebSocket => {
     const origin = this.origin;
@@ -66,7 +83,10 @@ export class ClientConnectionDefault extends ClientConnection implements OnInit 
     const socket = new WebSocket(`${origin.replace(/^http/, "ws")}${path}`);
     this.lastSocket = socket;
     socket.addEventListener("open", () => {
-      if (this.lastSocket === socket) this.setState("connected");
+      if (this.lastSocket !== socket) return;
+      this.setState("connected");
+      // 换代只在这里发生：socket **真的建起来了**才算新的一代（断开本身不算——断线风暴会把它变成一串空转）。
+      this.mintGeneration(socket);
     });
     // 断开与失败都算"没连上"：宿主关了之后侧栏不该还显示「已连接」。
     socket.addEventListener("close", () => {
@@ -116,6 +136,28 @@ export class ClientConnectionDefault extends ClientConnection implements OnInit 
     },
   };
 
+  /**
+   * 铸新一代并广播复位通知。
+   *
+   * 两件事必须一起做，缺一条上游就"看起来对、实际不动"：
+   * 1. `generation` 换快照 + 通知——我们的行（两条 `session/control` 流）靠它重开；
+   * 2. `ctx.emit('connection/reset')`——上游 15+ 条 client 行（`ui-model-selection` 的目录、
+   *    `ui-commands`、`ui-skill`、设置镜像…）把**作废旧代缓存**挂在它上面，不发就全空转。
+   * @param socket - 刚建起来的那条 socket。
+   */
+  private mintGeneration(socket: WebSocket): void {
+    // 同一条 socket 只铸一次；不是当前那一条（已被换掉）不铸。
+    if (this.lastSocket !== socket || this.mintedSockets.has(socket)) return;
+    this.mintedSockets.add(socket);
+    this.generationId += 1;
+    this.generationSnapshot = { id: this.generationId, host: { home: this.origin } };
+    for (const listener of Array.from(this.generationListeners)) listener();
+    this.ctx?.emit("connection/reset");
+  }
+
+  /** 本行的 ctx：`connection/reset` 从这里发；`openWebSocket` 可能早于 `onInit`（装配期建连）。 */
+  private ctx: Context | undefined;
+
   /** 换状态并通知订阅者（同值不通知：快照身份要稳定）。 */
   private setState(next: "connected" | "connecting" | "disconnected"): void {
     if (this.snapshot === next) return;
@@ -138,6 +180,7 @@ export class ClientConnectionDefault extends ClientConnection implements OnInit 
   readonly start = (): { stop(): void } => ({ stop: () => {} });
 
   onInit(ctx: Context): void {
+    this.ctx = ctx;
     // 浏览器进程里 `connection` 就该是这一面（上游浏览器行按这个名严格读）。混合装配里宿主面先在时
     // 让位给它——那种装配不真实，本仓只有测试会这么拼。
     if (ctx.get("connection", false) === undefined) ctx.provide("connection", this);

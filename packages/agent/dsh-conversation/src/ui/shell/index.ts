@@ -1,5 +1,8 @@
 // 会话壳的 client 行：左侧栏骨架、右侧面板、工作区与会话树、系统目录选择、右栏各标签。
 //
+// **右栏的「浏览器」页不归这里**：桌面形态由 `zephyr-desktop-panel`（壳主进程的原生 view）提供，
+// 上游 `ui-sidebar-browser`（渲染进程里画网页）不再装——两个入口并存时用户没法选。
+//
 // 收进来的判据是「**要跨域 UI 上下文才装得起来**」（`uiSession` / `uiWorkspace` / `uiConversation`）：
 // `ui-workspace` 行要 `uiSession`，`ui-directory-picker-native` 行要 `uiWorkspace`。只依赖框架通用令牌与
 // 本域数据面的**独立**行（上下文菜单、右栏「文件夹」标签）留在各自域（`dsh-workspace/ui`）。
@@ -8,7 +11,6 @@ import { provideSidebarRight, SidebarRightDefault } from "@morlay/zephyr-app/cli
 import { RightbarSeats } from "./rightbar-seats.ts";
 import { DirectoryPickerNativeSlots } from "./directory-picker-native-slots.ts";
 import { SessionPanelSlots } from "./session-panel-slots.ts";
-import { SidebarBrowserSlots } from "./sidebar-browser-slots.ts";
 import { SidebarDocumentPreviewSlots } from "./sidebar-document-preview-slots.ts";
 
 import { SidebarSlots } from "./sidebar-slots.ts";
@@ -21,7 +23,6 @@ import { WorkspaceFilesResource } from "@morlay/dsh-workspace/ui";
 
 export { DirectoryPickerNativeSlots } from "./directory-picker-native-slots.ts";
 export { SessionPanelSlots } from "./session-panel-slots.ts";
-export { SidebarBrowserSlots } from "./sidebar-browser-slots.ts";
 export { SidebarDocumentPreviewSlots } from "./sidebar-document-preview-slots.ts";
 
 export { SidebarSlots } from "./sidebar-slots.ts";
@@ -61,8 +62,9 @@ export function provideSessionShellSlots(): ProviderList {
     WorkspaceSlots,
     // 侧栏「添加工作区」的系统目录对话框。
     DirectoryPickerNativeSlots,
-    // 右栏的「浏览器」标签（上游 `ui-sidebar-browser`）：文件树与预览整块由它渲染。
-    SidebarBrowserSlots,
+    // 右栏的「浏览器」页**不在这里**：桌面形态用 `zephyr-desktop-panel` 的原生 view，上游
+    // `ui-sidebar-browser`（渲染进程里画网页）不再装——两个入口并存时用户无法选择
+    // （两者 kind 不同，注册表里都合法，只是产品上重复）。
     // `file` 资源 provider：排在 `files` 之后（它读那份 「工作区文件组」），
     // 又要排在预览之前（预览的 `useResource('file')` 靠它）。
     WorkspaceFilesResource,

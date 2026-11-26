@@ -98,6 +98,37 @@ export class CommandPaletteView extends ConversationInputOverlaySlot {
 - **视图只组合、不写样式**：控件与样式从 `@morlay/zephyr-ui` 取；业务包不定义 `*.module.css`、
   不写 inline `style`（判据在该包规范）。
 
+## 右栏 tab：两段式注册 + 打开路径
+
+右栏的可打开页在**注册**上是两段（类型 + 正文），另有一个必须成立的条件（打开路径）。三者缺任一都
+**不报错**，只是症状不同：
+
+| 段       | 谁做                                                      | 缺了的症状                                                                  |
+| -------- | --------------------------------------------------------- | --------------------------------------------------------------------------- |
+| 类型     | `tabs.register({ id, kind, title })`                      | `tabs.get(id)` 是 `undefined`：标签条与 guide 里都没有它                    |
+| 正文     | `slots.register('sidebar.right.pane.tab', { key: id })`   | 页能开，但正文空（面板里没有内容）                                          |
+| 入口     | `register` 里的 `guide: [{ id, order, title }]`           | 类型注册了、正文也在，但**用户没有任何按钮能打开**（`tabs.entries()` 全绿） |
+| 打开路径 | guide 项 / 某处 `openTab(id)` / 上游 `patterns`+`canOpen` | **死页**：注册表全绿、用户点不到、代码里也没人打开（比「没入口」更彻底）    |
+
+- **判据 A（入口）**：每条 `tabs.register` 要么带 `guide`，要么在同处注释写清「为什么不上 guide 页」（另有
+  打开路径 / 已废弃）。理由：上游 `guideEntries` **只**来自 `definition.guide`（`tab-registry.ts:409-411`，
+  注释是 `Omit to stay off it`），而 `tabs.entries()` 绿只说明类型注册了——**「注册了」≠「用户点得到」**。
+- **判据 B（打开路径）**：每个注册的 tab 必须**至少有一条打开路径**——① guide 项，② 某处 `openTab(id)` /
+  `openContent(kind)` 调用点，③ 由上游行按其地址 pattern 自动打开（`patterns` + `canOpen`）。三者都没有
+  就是**死页**：类型注册了、正文也在、代码里没人打开、用户也没按钮——比「没入口」更彻底，而所有注册表
+  查询都是绿的。注释里点明用的是哪一条。
+  > 现状例子：`zephyr-desktop-panel` 只有 guide 这一条（全仓没有 `openTab(PANEL_ID)`），所以在补 guide
+  > 之前它是死页；`session-mode` 同样只有 guide 一条。
+- **判据形态**：每包一条 spec，两段分开断言（`tabs.entries()` 含 id；`tabs.face.guide()` 含 id），
+  message 直接写「缺了意味着什么」，CI 红的那一眼就是诊断：
+  [`session-mode/panel-tab.spec.ts`](../../packages/agent-ex/session-mode/src/ui/__tests__/panel-tab.spec.ts)、
+  [`zephyr-desktop-panel/panel-tab.spec.ts`](../../packages/zephyr-desktop/zephyr-desktop-panel/src/ui/__tests__/panel-tab.spec.ts)。
+- **`order` 分档**：上游占 10（files）/ 20（terminal）/ 30（browser），我们的页排其后（session-mode 40、
+  桌面浏览器 50）。
+- **`kind` 是判别符，不是 id**：`kind` 不同的两个类型能共存；同一件事的两个实现要**区分 `title`**，
+  否则 guide 上是两个同名入口（例：上游 `kind: 'browser'` 在渲染进程画网页，`zephyr-desktop-panel` 用壳
+  主进程的 `WebContentsView`——两者 kind 不同、标题也不同）。
+
 ## 装配
 
 - **每个面一个 `provideXxx`**：面内多行也合成一个，装配面只写 `...provideXxx()`；跨面不合并

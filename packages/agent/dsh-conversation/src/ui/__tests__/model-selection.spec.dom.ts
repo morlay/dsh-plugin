@@ -9,23 +9,24 @@
  * 2. 座位的目录来自 `session/modelCatalog` 的**真 wire 帧**（没有可选项就是这个缺口）；
  * 3. 选中走 `session/selectModel` 的真 wire 帧（「选完不保存」就是这个缺口）。
  *
- * 替身只有两处：`Remote`（传输层，mock server 给固定帧）与 `sessions` / `locale`（兄弟域的端口）。
- * 上游那一行、它建的 `ctx.modelDirectories`、`ModelDirectory` 都是真实现。
+ * 替身只有三处，都在**接缝外侧**：传输（`MockHost` 给 wire 应答与帧）、`ClientConnection`（换代由它推进）、
+ * 兄弟域端口（`locale` / `commandUi`）。`RemoteDefault` 的分派与 `remote.session` 的发布、
+ * `SessionEndpointClient`、上游那一行、它建的 `ctx.modelDirectories`、`ModelDirectory` 都是真实现。
  */
-import { without, bootstrapApplication, inject, Injectable, type Context } from "@morlay/zephyr";
+import { bootstrapApplication, Injectable, without } from "@morlay/zephyr";
 import {
   ClientConnection,
-  Locale,
-  mockTransport,
-  provideRenderer,
-  Remote,
+  ClientConnectionDefault,
+  ConfigFormsInMemory,
+  provideClientChain,
+  provideTheme,
   Slots,
 } from "@morlay/zephyr-app/client";
-import { SessionEndpointClient } from "@morlay/dsh-session/ui";
 import { CommandUi } from "@morlay/dsh-command/ui";
 import { SessionId } from "@morlay/dsh-session/endpoint";
 import { SessionController } from "../../contract/index.ts";
 import { provideSessionsStore } from "../sessions.provide.ts";
+import { MockHost, MockHostTransport, type MockStreams } from "@morlay/zephyr-app/testing";
 
 import { describe, expect, test } from "@morlay/dsh-conversation/testing";
 import { ModelSelectionSlots } from "../model-selection-slots.ts";
@@ -54,106 +55,49 @@ interface Call {
   readonly payload: unknown;
 }
 
+/** 宿主 `session/control` 的一个订阅者（真宿主 `SessionControlController.streams` 同形）。 */
+interface ControlSubscriber {
+  readonly pending: unknown[];
+  wake?: (() => void) | undefined;
+}
+
 /**
- * 传输层替身：`remote.session` 的两个方法都经过 `mockTransport`，用例因此看到 wire 载荷。
+ * 宿主的 `session/control` 广播面。
+ *
+ * 真宿主是**广播**（`SessionControlController.streams` 逐条 push）：本行与 `Projections` 行各开一条流，
+ * 两边都该收到同一帧。共用一条队列会让帧只落到其中一个订阅者手里——那是 mock 宿主的错。
  */
-@Injectable()
-class FakeRemote extends Remote {
-  static calls: Call[] = [];
+class ControlHost {
+  /** 累计开过几条流：换代后旧流被客户端 abort、新流开起来，判「有没有重开」看累计数。 */
+  opens = 0;
+
+  private readonly subscribers = new Set<ControlSubscriber>();
 
   /**
-   * 下一个实例的宿主应答。`baselineValues` 是 `session/control` 基线里该会话的投影值
-   * （缺省给含 `modelSelection` 的那份；给 `{}` 可模拟「目录先建、投影键还没到」）。
+   * @param baselineOf - 基线帧里 `snapshot(session).values` 的内容（缺省的投影值随用例变）。
    */
-  static next: { catalog?: unknown; select?: unknown; baselineValues?: Record<string, unknown> } =
-    {};
+  constructor(private readonly baselineOf: () => Record<string, unknown>) {}
 
-  /** `remote.session` 上本行要用到的面：两个 unary + 两条流（`control` 由会话行消费）。 */
-  private readonly face: {
-    modelCatalog(): Promise<unknown>;
-    selectModel(request: unknown): Promise<unknown>;
-    follow(request: unknown, signal: AbortSignal): AsyncIterable<unknown>;
-    control(signal: AbortSignal): AsyncIterable<unknown>;
-  };
+  /** 流式端点（`MockStreams` 的 handler：第一参是 wire 载荷，第二参是调用方的 `signal`）。 */
+  readonly handler = (_payload: unknown, signal: AbortSignal): AsyncIterable<unknown> =>
+    this.frames(signal);
 
   /**
-   * 每个 `control` 订阅者一条**自己的**队列。
-   *
-   * 真宿主是广播（`SessionControlController.streams` 逐条 push）：本行与 `Projections` 行各开一条流，
-   * 两边都该收到同一帧。共用一条队列会让帧只落到其中一个订阅者手里——那是替身的错，不是被测代码的错。
-   */
-  private readonly subscribers = new Set<{
-    readonly pending: unknown[];
-    wake?: (() => void) | undefined;
-    /** 这条流被"掐断"（模拟换代时旧 socket 断掉）：循环退出，之后不再收帧。 */
-    ended?: boolean;
-  }>();
-
-  readonly upstream: Record<string, unknown>;
-
-  /** 传输层：`invoke`（`@RemoteClient` 转发）与 `face` 共用同一个 mock。 */
-  private readonly transport: ReturnType<typeof mockTransport>;
-
-  constructor() {
-    super();
-    const transport = mockTransport({
-      "session/modelCatalog": () => FakeRemote.next.catalog ?? { ok: true, value: CATALOG },
-      "session/selectModel": (payload) => {
-        FakeRemote.calls.push({ endpoint: "session/selectModel", payload });
-        return (
-          FakeRemote.next.select ?? {
-            ok: true,
-            value: { selected: { provider: "a", model: "m2" } },
-          }
-        );
-      },
-    });
-    this.face = {
-      modelCatalog: () => {
-        FakeRemote.calls.push({ endpoint: "session/modelCatalog", payload: undefined });
-        return transport.invoke("session/modelCatalog", {});
-      },
-      selectModel: (request: unknown) =>
-        transport.invoke("session/selectModel", { args: { request } }),
-      follow: () => (async function* () {})(),
-      control: (signal: AbortSignal) => this.controlFrames(signal),
-    };
-    this.transport = transport;
-    this.upstream = { session: this.face };
-    // `Remote` 契约的 `session` 是可选成员（`dsh-session` 的 declaration merging 声明它由 `$mount` 后才有值）：
-    // 替身在这里挂同一份面，上游那一行不区分「真 Proxy / 替身」。
-    Object.defineProperty(this, "session", { value: this.face, enumerable: true });
-  }
-
-  /**
-   * 可控的 `session/control` 流：先给一条基线（客户端投影 store 的种子），之后按 `pushFrame` 逐帧吐。
-   * @param signal - 订阅方（会话行）的中断信号。
+   * 可控的帧流：先给一条基线（客户端投影 store 的种子），之后按 {@link pushFrame} 逐帧吐。
+   * @param signal - 订阅方（会话行 / 投影行）的中断信号。
    * @returns 帧流。
    */
-  private async *controlFrames(signal: AbortSignal): AsyncIterable<unknown> {
+  private async *frames(signal: AbortSignal): AsyncIterable<unknown> {
     this.opens += 1;
-    const subscriber: {
-      readonly pending: unknown[];
-      wake?: (() => void) | undefined;
-      ended?: boolean;
-    } = { pending: [] };
+    const subscriber: ControlSubscriber = { pending: [] };
     this.subscribers.add(subscriber);
     // 基线与真宿主同形：宿主 `snapshot(session).values` 里每个已注册投影都有一项（含 `modelSelection`）。
     // 少了这个键，上游 `ModelDirectory.syncInputs` 会判 `projected === undefined` → 永远 `loading`。
     yield {
       type: "baseline",
-      value: {
-        projections: {
-          s1: {
-            asOfSeq: -1,
-            values: FakeRemote.next.baselineValues ?? {
-              modelSelection: { lastUsed: null, next: null },
-            },
-          },
-        },
-      },
+      value: { projections: { s1: { asOfSeq: -1, values: this.baselineOf() } } },
     };
-    while (!signal.aborted && subscriber.ended !== true) {
+    while (!signal.aborted) {
       const frame = subscriber.pending.shift();
       if (frame !== undefined) {
         yield frame;
@@ -168,86 +112,20 @@ class FakeRemote extends Remote {
     this.subscribers.delete(subscriber);
   }
 
-  /**
-   * 往 control 流推一帧（模拟宿主广播）。
-   * @param frame - 一帧 `SessionControlFrame`。
-   */
-  /** 当前打开的 `control` 订阅数（用例据此确认"流已开、推帧不会丢"）。 */
+  /** 当前打开的订阅数（用例据此确认「流已开、推帧不会丢」）。 */
   get subscriberCount(): number {
     return this.subscribers.size;
   }
 
   /**
-   * 累计开过几条 `control` 流。
-   *
-   * 换代后旧流被 abort、新流开起来，`subscriberCount` 会先涨后落（旧流退出有延迟）：
-   * 判"有没有重开"要看累计数，不看瞬时数。
+   * 往所有在途 `control` 流推一帧（模拟宿主广播）。
+   * @param frame - 一帧 `SessionControlFrame`。
    */
-  opens = 0;
-
-  /**
-   * 掐断所有在途的 `control` 流（换代时旧 socket 断掉的效果）。
-   *
-   * 不掐断的话，替身上的"旧流"在换代后照样收帧，用例就分不出"有没有重开"。
-   */
-  dropStreams(): void {
-    for (const subscriber of this.subscribers) {
-      subscriber.ended = true;
-      subscriber.wake?.();
-    }
-    this.subscribers.clear();
-  }
-
   pushFrame(frame: unknown): void {
     for (const subscriber of this.subscribers) {
       subscriber.pending.push(frame);
       subscriber.wake?.();
     }
-  }
-
-  async $mount(): Promise<() => Promise<void>> {
-    return async () => {};
-  }
-
-  /** 嵌套服务名的发布：替身没有 cordis store，记名字即可（见 `Remote.publishNamespace`）。 */
-  publishNamespace(namespace: string): void {
-    this.published.add(namespace);
-  }
-
-  /** 被本替身"发布"过的 namespace。 */
-  readonly published = new Set<string>();
-
-  /** `@RemoteClient()` 生成的转发走这里：与 wire 同形（命名参数进、原样结果出）。 */
-  async invoke(endpoint: string, args: Readonly<Record<string, unknown>>): Promise<unknown> {
-    return this.transport.invoke(endpoint, { args });
-  }
-
-  async whenMounted(): Promise<void> {}
-
-  async whenNamespace(): Promise<void> {}
-
-  $on(): () => void {
-    return () => {};
-  }
-
-  $stream(): AsyncIterable<unknown> & { dispose(): Promise<void> } {
-    // 空流 + `dispose`：`Object.assign` 的返回类型就是那个交集，不必再断言。
-    return Object.assign((async function* () {})(), { dispose: async (): Promise<void> => {} });
-  }
-}
-
-/**
- * 把 `remote.session` 发布成**嵌套服务名**。
- *
- * 上游 `ModelDirectoryResolver` 的 `static inject` 里写着 `'remote.session'`，cordis 按名字去 store 读；
- * 真实现是 `RemoteDefault.$mount` 时 `publishNamespace` 发布的。替身不经过那条路，这里补同一份。
- */
-@Injectable()
-class PublishSessionNamespace {
-  private readonly remote = inject(FakeRemote);
-
-  onInit(ctx: Context): void {
-    ctx.reflect.provide("remote.session", Reflect.get(this.remote, "session"));
   }
 }
 
@@ -282,7 +160,7 @@ class FakeConnection extends ClientConnection {
   readonly state = { getSnapshot: () => "connected" as const, subscribe: () => () => {} };
 
   readonly openWebSocket = (): WebSocket => {
-    throw new Error("本 spec 不走 socket");
+    throw new Error("本 spec 只换传输（MockHost），不建真 socket");
   };
 
   readonly registerGenerationSource = () => () => {};
@@ -294,63 +172,6 @@ class FakeConnection extends ClientConnection {
   readonly start = () => ({ stop: () => {} });
 }
 
-/** 目录读的替身（`session` 组的客户端形态）：客户端会话行拉目录走它；流面回落到传输层的真面。 */
-@Injectable()
-class FakeSessionRemote {
-  /** 流面归传输层替身（`Remote` 上的 `session` 面）驱动：客户端形态只转发，不自己出帧。 */
-  private readonly remote = inject(Remote);
-
-  control(signal: AbortSignal): AsyncIterable<unknown> {
-    const face = this.remote.session as
-      | { control(signal: AbortSignal): AsyncIterable<unknown> }
-      | undefined;
-    if (face === undefined) throw new Error("替身没有挂 remote.session：control 取不到面");
-    return face.control(signal);
-  }
-  async list(): Promise<unknown> {
-    return {
-      items: [
-        {
-          sessionId: "s1",
-          id: "s1",
-          title: "只有这一条",
-          displayTitle: "只有这一条",
-          cwd: "/tmp",
-          running: false,
-          retainedBy: {},
-          blank: false,
-          updatedAt: 0,
-        },
-      ],
-    };
-  }
-
-  async create(): Promise<unknown> {
-    return { sessionId: "s1" };
-  }
-
-  async readPage(): Promise<unknown> {
-    return { records: [], hasMore: false };
-  }
-}
-
-/** 语言替身：只回一个稳定字符串（文案不是这条用例的判据）。 */
-@Injectable()
-class FakeLocale extends Locale {
-  readonly bind: Locale["bind"] = () =>
-    ((key: string) => `model:${key}`) as ReturnType<Locale["bind"]>;
-
-  readonly register: Locale["register"] = () => () => {};
-
-  readonly getSnapshot: Locale["getSnapshot"] = () => ({
-    active: "zh" as ReturnType<Locale["getSnapshot"]>["active"],
-    locales: [],
-    revision: 0,
-  });
-
-  readonly subscribe: Locale["subscribe"] = () => () => {};
-}
-
 /** 等条件成立（上游注册是异步的：`slots.inject` 等位置声明、目录加载等宿主帧）。 */
 async function until(check: () => boolean, timeoutMs = 2_000): Promise<void> {
   for (let waited = 0; !check() && waited < timeoutMs; waited += 10) {
@@ -359,27 +180,64 @@ async function until(check: () => boolean, timeoutMs = 2_000): Promise<void> {
 }
 
 /**
- * 起这一行：真 `Slots`（`provideRenderer`）+ 真上游行 + 两个端口替身。
- * @returns 应用、`Slots` 与卸载函数。
+ * 起这一行：真 `Slots`（`provideRenderer`）+ 真 `RemoteDefault` + 真上游行 + 接缝外侧的三个替身。
+ * @param options - `baselineValues` 是 `session/control` 基线里该会话的投影值
+ *   （缺省给含 `modelSelection` 的那份；给 `{}` 可模拟「目录先建、投影键还没到」）。
+ * @returns 应用、`Slots`、mock 宿主的两块面（wire 调用记录与 control 广播）与卸载函数。
  */
 async function boot(options: { baselineValues?: Record<string, unknown> } = {}): Promise<{
   app: Awaited<ReturnType<typeof bootstrapApplication>>;
   slots: Slots;
+  calls: Call[];
+  control: ControlHost;
   dispose: () => Promise<void>;
 }> {
-  FakeRemote.calls = [];
-  FakeRemote.next = { ...options };
+  const calls: Call[] = [];
+  const control = new ControlHost(
+    () => options.baselineValues ?? { modelSelection: { lastUsed: null, next: null } },
+  );
+  const streams: MockStreams = { "session/control": control.handler };
+  const host = new MockHost(
+    {
+      // 目录行（真 `SessionEndpointClient` 转发上来）：座位按会话读，所以只给这一条。
+      "session/list": () => ({
+        items: [
+          {
+            sessionId: "s1",
+            id: "s1",
+            title: "只有这一条",
+            displayTitle: "只有这一条",
+            cwd: "/tmp",
+            running: false,
+            retainedBy: {},
+            blank: false,
+            updatedAt: 0,
+          },
+        ],
+      }),
+      // 宿主给的目录（wire 上是裸值，`RemoteDefault` 自己包成 `{ ok, value }`）。
+      "session/modelCatalog": () => CATALOG,
+      "session/selectModel": (payload) => {
+        calls.push({ endpoint: "session/selectModel", payload });
+        return { selected: { provider: "a", model: "m2" } };
+      },
+    },
+    streams,
+  );
   const app = await bootstrapApplication({
     providers: [
-      ...provideRenderer(),
-      FakeRemote,
-      // 真客户端会话行：`control` 流由它消费、投影面由它维护——本用例判的就是这一层。
-      { provide: SessionEndpointClient, useFactory: () => new FakeSessionRemote() },
-      // 替身占了 `session-endpoint` 这个令牌：store 清单里那份真客户端要剔掉，否则注册两次。
-      ...provideSessionsStore(without(SessionEndpointClient)),
-      PublishSessionNamespace,
+      // 真 client 链（`Remote` / `Slots` / `Locale` 都是真实现）：只把连接面换成本 spec 的
+      // `FakeConnection`（接缝外侧：socket 代由用例推进，真做要真服务端）。
+      ...provideClientChain(without(ClientConnectionDefault)),
+      // `ui-theme` 在 apply 期同步读 `configForms`，所以「真 configForms → theme」这个顺序由装配面写出来。
+      ConfigFormsInMemory,
+      ...provideTheme(),
       FakeConnection,
-      FakeLocale,
+      // 换装行排在消费方之前：装配期的首帧请求也走 mock 宿主。
+      { provide: MockHost, useValue: host },
+      MockHostTransport,
+      // 真客户端会话行：`control` 流由它消费、投影面由它维护——本用例判的就是这一层。
+      ...provideSessionsStore(),
       // `/model` 弹层注册进命令 UI：座位不用它，但本行注入它，缺了装配期就报。
       {
         provide: CommandUi,
@@ -398,7 +256,7 @@ async function boot(options: { baselineValues?: Record<string, unknown> } = {}):
   const sessions = app.get(SessionController);
   await sessions.refresh();
   sessions.retain(SessionId("s1"), { source: "gateway" });
-  return { app, slots: app.get(Slots), dispose: () => app.dispose() };
+  return { app, slots: app.get(Slots), calls, control, dispose: () => app.dispose() };
 }
 
 /** 座位注册项交给渲染器的业务面（`ModelSelectInjected`）。 */
@@ -447,7 +305,6 @@ async function seatOf(slots: Slots): Promise<{ injected: SeatInjected; undo: () 
   // 会话身份在 wire 上就是字符串（`SessionId` 品牌在边界铸）；这里不必为它拖进宿主模块图。
   return { injected: entry!.inject!("s1" as never), undo };
 }
-
 // 这一组的**被测面**是「数据一到，座位就跟」：
 //
 // - 座位（上游 `conversation.input.model`）读的是**每会话一份**的 `ModelDirectory`，
@@ -456,9 +313,8 @@ async function seatOf(slots: Slots): Promise<{ injected: SeatInjected; undo: () 
 // - 所以「切了模型没反应、刷新才好」只可能断在三处之一：流没开、帧没喂、目录不跟。
 //   四条用例分别钉：座位注册、目录来源与选中载荷、帧到座位、以及**换代后重开流**。
 //
-// 替身的边界：`FakeRemote` 只实现 `remote.session` 上本行用到的面（两个 unary + 两条流），
-// `control` 是**广播**式的（与宿主 `SessionControlController` 同形：每个订阅者都收到每一帧），
-// 并且能被 `dropStreams()` 掐断——换代时旧 socket 上的流就是这么断的。
+// mock 宿主的边界：wire 那一端的应答与帧（`ControlHost` 是**广播**式的，与宿主
+// `SessionControlController` 同形），换代由 `FakeConnection` 推进——客户端自己 abort 旧流再重开。
 describe("模型选择器那一行接上了没有", { timeout: 15_000 }, () => {
   test("`conversation.input.model` 座位注册出来（输入框旁的选择器就靠它上屏）", async () => {
     const { slots, dispose } = await boot();
@@ -485,7 +341,7 @@ describe("模型选择器那一行接上了没有", { timeout: 15_000 }, () => {
   });
 
   test("目录来自 `session/modelCatalog`，选中走 `session/selectModel`", async () => {
-    const { slots, dispose } = await boot();
+    const { slots, calls, dispose } = await boot();
     try {
       const { injected, undo } = await seatOf(slots);
       try {
@@ -501,7 +357,7 @@ describe("模型选择器那一行接上了没有", { timeout: 15_000 }, () => {
         ).toEqual(["a/m1", "a/m2", "b/x1"]);
         const result = await injected.select({ provider: "a", model: "m2" });
         expect(result.ok, "选中必须被宿主接受").toBe(true);
-        const select = FakeRemote.calls.filter((call) => call.endpoint === "session/selectModel");
+        const select = calls.filter((call) => call.endpoint === "session/selectModel");
         expect(select, "选中必须落到 `session/selectModel` 这条 wire 上").toHaveLength(1);
         const payload = select[0]?.payload as { args: { request: unknown } } | undefined;
         expect(payload, "要能读到那条 wire 调用的载荷").toBeDefined();
@@ -519,7 +375,7 @@ describe("模型选择器那一行接上了没有", { timeout: 15_000 }, () => {
   });
 
   test("宿主推来 `modelSelection` 投影帧后，座位**立即**显示新模型（不许等刷新）", async () => {
-    const { app, slots, dispose } = await boot();
+    const { slots, control, dispose } = await boot();
     try {
       const { injected, undo } = await seatOf(slots);
       try {
@@ -529,10 +385,9 @@ describe("模型选择器那一行接上了没有", { timeout: 15_000 }, () => {
           provider: "a",
           model: "m1",
         });
-        const remote = app.get(Remote) as FakeRemote;
-        await until(() => remote.subscriberCount > 0);
+        await until(() => control.subscriberCount > 0);
         // 宿主 `agent.model.select` 落的就是这一条事件 → `session/control` 的这一帧。
-        remote.pushFrame({
+        control.pushFrame({
           type: "projection",
           sessionId: "s1",
           seq: 1,
@@ -559,16 +414,15 @@ describe("模型选择器那一行接上了没有", { timeout: 15_000 }, () => {
   test("座位先建、投影键后到：目录也要跟上（不是只认建目录那一刻的快照）", async () => {
     // 这一条钉的是候选 A 的机理：基线与帧都来得**晚于**目录构造时，
     // 目录持有的 `binding.session.projections.faceOf('modelSelection')` 会不会跟着更新。
-    const { app, slots, dispose } = await boot({ baselineValues: {} });
+    const { slots, control, dispose } = await boot({ baselineValues: {} });
     try {
       const { injected, undo } = await seatOf(slots);
       try {
         injected.load();
         // 此刻投影键还没到：目录只能停在 loading（上游语义：缺键 = 还不知道选了什么）。
         await until(() => injected.directory.getSnapshot().status === "ready", 300);
-        const remote = app.get(Remote) as FakeRemote;
-        await until(() => remote.subscriberCount > 0);
-        remote.pushFrame({
+        await until(() => control.subscriberCount > 0);
+        control.pushFrame({
           type: "projection",
           sessionId: "s1",
           seq: 1,
@@ -593,26 +447,24 @@ describe("模型选择器那一行接上了没有", { timeout: 15_000 }, () => {
   });
 
   test("换连接代之后重开 `session/control`：重连过的界面也要跟着宿主更新", async () => {
-    const { app, slots, dispose } = await boot();
+    const { app, slots, control, dispose } = await boot();
     try {
       const { injected, undo } = await seatOf(slots);
       try {
         injected.load();
         await until(() => injected.directory.getSnapshot().status === "ready");
-        const remote = app.get(Remote) as FakeRemote;
-        await until(() => remote.subscriberCount > 0);
-        const opened = remote.opens;
+        await until(() => control.subscriberCount > 0);
+        const opened = control.opens;
 
-        // 换代：旧 socket 上的流全断（真机上就是重连 / HMR）。
-        remote.dropStreams();
+        // 换代：客户端自己 abort 旧流再重开（真机上就是重连 / HMR）。
         app.get(FakeConnection).bump();
-        await until(() => remote.opens > opened);
+        await until(() => control.opens > opened);
         expect(
-          remote.opens,
+          control.opens,
           "换代后必须重开 control 流（不重开 = 重连过的界面冻在旧值，刷新才好）",
         ).toBeGreaterThan(opened);
 
-        remote.pushFrame({
+        control.pushFrame({
           type: "projection",
           sessionId: "s1",
           seq: 2,
@@ -637,7 +489,7 @@ describe("模型选择器那一行接上了没有", { timeout: 15_000 }, () => {
   });
 
   test("选强度也走 `session/selectModel`，且把 `reasoningEffort` 带进载荷", async () => {
-    const { slots, dispose } = await boot();
+    const { slots, calls, dispose } = await boot();
     try {
       const { injected, undo } = await seatOf(slots);
       try {
@@ -649,7 +501,7 @@ describe("模型选择器那一行接上了没有", { timeout: 15_000 }, () => {
           reasoningEffort: "high",
         });
         expect(result.ok, "带强度的选中也必须被宿主接受").toBe(true);
-        const select = FakeRemote.calls.filter((call) => call.endpoint === "session/selectModel");
+        const select = calls.filter((call) => call.endpoint === "session/selectModel");
         expect(select, "强度走同一条 wire").toHaveLength(1);
         const payload = select[0]?.payload as { args: { request: unknown } } | undefined;
         // 强度**必须**出现在载荷里：选择器里选了强度、宿主却收不到，就是"界面上变了、实际没变"。

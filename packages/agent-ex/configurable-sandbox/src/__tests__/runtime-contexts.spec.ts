@@ -13,11 +13,13 @@ import {
   SandboxRuntimeContexts,
 } from "@morlay/configurable-sandbox";
 import { bootstrapApplication, type App } from "@morlay/zephyr";
+import { SessionStore } from "@morlay/dsh-session";
+import { provideSession } from "@morlay/dsh-session/server";
 import { AppEnv } from "@morlay/zephyr-app";
 import { createTestingAppEnv } from "@morlay/zephyr-app/testing";
 import { describe, expect, test } from "@morlay/zephyr/testing";
 import { onTestFinished } from "vitest";
-import { FakePolicy } from "./support/fake-policy.ts";
+import { policyOf } from "./support/policy.ts";
 import { fakeSandboxFileOf } from "./support/fake-sandbox-file.ts";
 
 interface RegisteredContext {
@@ -40,10 +42,12 @@ class FakePrompt {
   }
 }
 
-// agent 替身：`install` 只读 `ctx.get("systemPrompt")` 与 `session.id`。
-function agentOf(prompt: FakePrompt) {
+// agent 外壳：`install` 只读 `ctx.get("systemPrompt")` 与 `session`。
+// `session` 必须是**真**实例（策略要按它读会话投影，见下）——这是这一条用例以前被 `FakePolicy`
+// 盖住的前提：假 session 在真策略下当场 `session.snapshotEvents is not a function`。
+function agentOf(prompt: FakePrompt, session: unknown) {
   return {
-    session: { id: "s1" },
+    session,
     ctx: {
       get(name: string, _strict?: boolean): unknown {
         return name === "systemPrompt" ? prompt : undefined;
@@ -55,15 +59,17 @@ function agentOf(prompt: FakePrompt) {
 async function boot(): Promise<App> {
   const root = await mkdtemp(join(tmpdir(), "configurable-sandbox-rt-"));
   onTestFinished(() => rm(root, { recursive: true, force: true }));
-  FakePolicy.root = join(root, "ws");
+  const workspaceRoot = join(root, "ws");
   // 规则层的缺省 cwd 来自 AppEnv（不读进程 cwd）：起始目录指到本用例的 workspace。
   const rules = `access = ["rw /tmp/extra"]`;
   const app = await bootstrapApplication({
     providers: [
-      { provide: AppEnv, useValue: createTestingAppEnv({ root: FakePolicy.root }) },
+      ...provideSession(),
+      { provide: AppEnv, useValue: createTestingAppEnv({ root: workspaceRoot }) },
       fakeSandboxFileOf(rules),
       SandboxRulesDefault,
-      FakePolicy,
+      // 真策略（以前是 FakePolicy：可写根 / 会话覆盖那两段语义全被短路）。
+      ...policyOf(workspaceRoot),
       SandboxRuntimeContexts,
     ],
     timeoutMs: 10_000,
@@ -76,7 +82,8 @@ describe("运行时策略文本的接管时机", () => {
   test("agent 创建时注册同名 context：第一次装配就是本包文本", async () => {
     const app = await boot();
     const prompt = new FakePrompt();
-    const agent = agentOf(prompt);
+    // 真会话：`prepare()` 给的就是 Session 实例（真策略按它读会话投影）。
+    const agent = agentOf(prompt, app.get(SessionStore).prepare());
 
     // cordis 的事件面按字符串派发；`agent/created` 的模块增强不在本仓 program 里，这里只借运行期契约。
     (app.ctx as { emit(name: string, ...args: unknown[]): void }).emit("agent/created", { agent });
@@ -93,7 +100,7 @@ describe("运行时策略文本的接管时机", () => {
   test("没有审批服务时 approval:policy 是空串（空串遮蔽不了任何东西）", async () => {
     const app = await boot();
     const prompt = new FakePrompt();
-    const agent = agentOf(prompt);
+    const agent = agentOf(prompt, app.get(SessionStore).prepare());
 
     // cordis 的事件面按字符串派发；`agent/created` 的模块增强不在本仓 program 里，这里只借运行期契约。
     (app.ctx as { emit(name: string, ...args: unknown[]): void }).emit("agent/created", { agent });

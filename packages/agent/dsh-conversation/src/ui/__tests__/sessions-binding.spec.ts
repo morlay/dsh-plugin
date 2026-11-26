@@ -7,20 +7,21 @@
 // 缺 `binding` 或 `session.command` 时它会抛错，而它的调用方 `.catch(() => false)` 把错误吞掉——
 // 表现是「点了确认什么都不发」。所以这里直接断言 `binding().session.command()` 会落到 `CommandRunner`。
 //
-// 不需要浏览器：`SessionRemote` 与 `CommandRunner` 都是契约类，用假实现替掉即可（本 spec 的被测面是
-// `SessionControllerDefault` 自己的目录/binding 逻辑，不是 wire）。
+// 不需要浏览器：`RemoteDefault` 与 `SessionEndpointClient` 都是真实现，只把**传输**换成 mock 宿主
+// （本 spec 的被测面是 `SessionControllerDefault` 自己的目录/binding 逻辑）；`CommandRunner` 是兄弟域端口，
+// 用记录型替身。
 import { CommandId } from "@morlay/dsh-command/endpoint";
 import { SessionId } from "@morlay/dsh-session/endpoint";
 import { CommandRunner } from "@morlay/dsh-command/contract";
 import type { CommandExecuteValue } from "@morlay/dsh-command/endpoint";
-import { without, bootstrapApplication, inject, Injectable, type App } from "@morlay/zephyr";
-import { Remote } from "@morlay/zephyr-app/client";
-import { SessionEndpointClient } from "@morlay/dsh-session/ui";
+import { bootstrapApplication, Injectable, type App } from "@morlay/zephyr";
+import { provideClientRemote } from "@morlay/zephyr-app/client";
 import { describe, expect, test } from "@morlay/dsh-conversation/testing";
 import { onTestFinished } from "vitest";
 import { SessionController } from "@morlay/dsh-conversation/contract";
+import { Projections } from "../projections/projections.service.ts";
 import { provideSessionsStore } from "../sessions.provide.ts";
-import { RemoteShell } from "./support/fake-remote.ts";
+import { MockHost, MockHostTransport } from "@morlay/zephyr-app/testing";
 import { ClientConnection } from "@morlay/zephyr-app/client";
 
 /**
@@ -57,67 +58,108 @@ const ROWS = {
   ],
 };
 
-/** 目录面的替身：只实现被测代码真正调的那几个方法。 */
-@Injectable()
-class FakeSessionRemote {
-  /** 流面归传输层替身（`Remote` 上的 `session` 面）驱动：客户端形态只转发，不自己出帧。 */
-  private readonly remote = inject(Remote);
+/** 宿主 `session/control` 的一个订阅者（真宿主 `SessionControlController.streams` 同形）。 */
+interface ControlSubscriber {
+  readonly pending: unknown[];
+  wake?: (() => void) | undefined;
+}
 
-  control(signal: AbortSignal): AsyncIterable<unknown> {
-    const face = this.remote.session as
-      | { control(signal: AbortSignal): AsyncIterable<unknown> }
-      | undefined;
-    if (face === undefined) throw new Error("替身没有挂 remote.session：control 取不到面");
-    return face.control(signal);
-  }
-  async list(): Promise<unknown> {
-    return ROWS;
-  }
+/**
+ * 宿主的 `session/control`（真宿主 `SessionControlController` 那一端）：一条基线 + 按需推帧。
+ *
+ * 帧形照上游 `SessionControlFrame`（`vendor/.../session-controller/src/types.ts`）：
+ *   `{ type: 'baseline', value: { projections } }`
+ *   `{ type: 'projection', sessionId, seq, changes: [{ key, val }] }`
+ * —— 以前这里写的是 `type: "delta"`，宿主**从不发**这个类型；上游 `handleControlFrame` 不判 `type`
+ * （只读 `sessionId`/`seq`/`changes`），所以错误帧形一直没炸，而我们的中继（判了 `type`）一条都收不到。
+ *
+ * **广播**语义与真宿主一致：每个订阅者一条自己的队列（本行与 `Projections` 中继各开一条流，两边都要收到）。
+ */
+class ControlHost {
+  private readonly subscribers = new Set<ControlSubscriber>();
 
-  /** `session/follow`：首帧给空窗口，随后推一条事件 + 一帧投影增量（宿主侧的真实形状）。 */
-  follow(_request: unknown, signal: AbortSignal): AsyncIterable<unknown> {
-    async function* frames(): AsyncGenerator<unknown> {
-      yield {
-        type: "snapshot",
-        // 空窗口的游标是 `-1`（上游 `SessionEventStream` 的 `emptyCursor`）。
-        cursor: -1,
-        records: [],
-        hasMore: false,
-        projections: { asOfSeq: 0, values: { permissions: { currentValue: "workspace-write" } } },
-        // 事件流 opt-in 了 assistant 基线：首帧不带它，上游判成协议错误并放弃整个窗口。
-        assistantStream: { revision: 0 },
-      };
-      if (signal.aborted) return;
-      yield { type: "event", event: { type: "turn/start", seq: 0, time: 1, data: { turn: 1 } } };
-      // 命令改完档位之后宿主推的那一帧（客户端据此更新 `faceOf`）。
-      yield {
-        type: "projection",
-        key: "permissions",
-        value: { currentValue: "danger-full-access" },
-        seq: 1,
-      };
+  /** 流式端点（`MockStreams` 的 handler：第一参是 wire 载荷）。 */
+  readonly handler = (_payload: unknown, signal: AbortSignal): AsyncIterable<unknown> =>
+    this.frames(signal);
+
+  /**
+   * @param signal - 订阅方的中断信号。
+   * @returns 帧流。
+   */
+  private async *frames(signal: AbortSignal): AsyncIterable<unknown> {
+    const subscriber: ControlSubscriber = { pending: [] };
+    this.subscribers.add(subscriber);
+    yield {
+      type: "baseline",
+      value: { projections: { s1: { asOfSeq: -1, values: { permissions: { currentValue: "workspace-write" } } } } },
+    };
+    while (!signal.aborted) {
+      const frame = subscriber.pending.shift();
+      if (frame !== undefined) {
+        yield frame;
+        continue;
+      }
       await new Promise<void>((resolve) => {
-        signal.addEventListener(
-          "abort",
-          () => {
-            resolve();
-          },
-          { once: true },
-        );
+        subscriber.wake = resolve;
+        signal.addEventListener("abort", () => resolve(), { once: true });
       });
+      subscriber.wake = undefined;
     }
-    return frames();
+    this.subscribers.delete(subscriber);
   }
 
-  async create(): Promise<unknown> {
-    return { sessionId: "s3" };
+  /** 当前打开的订阅数（等两条流都就位再推帧，否则中继会漏掉那一帧）。 */
+  get subscriberCount(): number {
+    return this.subscribers.size;
   }
 
-  async readPage(): Promise<unknown> {
-    // 与宿主侧 `session/page` 的真实应答同形（`records` / `hasMore`）：
-    // 替身用了别的字段名，就会掩盖"控制器解析字段写错"这类缺陷。
-    return { records: [], hasMore: false };
+  /**
+   * 推一帧给所有在途流（宿主广播）。
+   * @param frame - 一帧 `SessionControlFrame`。
+   */
+  pushFrame(frame: unknown): void {
+    for (const subscriber of this.subscribers) {
+      subscriber.pending.push(frame);
+      subscriber.wake?.();
+    }
   }
+}
+
+/** 等条件成立（流打开、帧落地都是异步的，不靠固定时长猜）。
+ * @param check - 条件。
+ * @param timeoutMs - 上限。
+ */
+async function until(check: () => boolean, timeoutMs = 2_000): Promise<void> {
+  for (let waited = 0; !check() && waited < timeoutMs; waited += 10) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  if (!check()) throw new Error(`until：条件在 ${String(timeoutMs)}ms 内没有成立`);
+}
+
+/**
+ * `session/follow` 的帧序列（宿主侧的真实形状）：首帧给空窗口，随后一条事件 + 一帧投影增量。
+ * @param signal - 订阅方的中断信号。
+ * @returns 帧流。
+ */
+async function* followFrames(signal: AbortSignal): AsyncGenerator<unknown> {
+  yield {
+    type: "snapshot",
+    // 空窗口的游标是 `-1`（上游 `SessionEventStream` 的 `emptyCursor`）。
+    cursor: -1,
+    records: [],
+    hasMore: false,
+    projections: { asOfSeq: 0, values: { permissions: { currentValue: "workspace-write" } } },
+    // 事件流 opt-in 了 assistant 基线：首帧不带它，上游判成协议错误并放弃整个窗口。
+    assistantStream: { revision: 0 },
+  };
+  if (signal.aborted) return;
+  yield { type: "event", event: { type: "turn/start", seq: 0, time: 1, data: { turn: 1 } } };
+  // 投影增量**不从这里来**：上游 `SessionFollowFrame` 只有 snapshot / event / assistant-stream，
+  // 活的投影变更走 `session/control`（见下面的 `ControlHost`）。
+  await new Promise<void>((resolve) => {
+    if (signal.aborted) resolve();
+    else signal.addEventListener("abort", () => resolve(), { once: true });
+  });
 }
 
 /** 命令面的替身：记录 chip 提交的那一行，并按 `outcome` 给出注册表的结算值。 */
@@ -168,47 +210,92 @@ class FakeConnection extends ClientConnection {
  * 装数据面：只需要 `sessions` 服务本身（渲染栈不在被测面内）。
  * @returns app 与命令执行器的替身。
  */
-async function boot(): Promise<{ app: App; runner: RecordingCommandRunner }> {
-  const sessionRemote = new FakeSessionRemote();
+async function boot(): Promise<{
+  app: App;
+  runner: RecordingCommandRunner;
+  control: ControlHost;
+}> {
+  const control = new ControlHost();
+  const host = new MockHost(
+    {
+      // 目录行（`session/list` 的应答形状就是上游 `{ items }`）。
+      "session/list": () => ROWS,
+      "session/create": () => ({ sessionId: "s3" }),
+      // 与宿主侧 `session/page` 的真实应答同形（`records` / `hasMore`）。
+      "session/page": () => ({ records: [], hasMore: false }),
+    },
+    {
+      // 流式两条：`follow` 喂事件窗口，`control` 喂投影读面。
+      "session/follow": (_payload, signal) => followFrames(signal),
+      "session/control": control.handler,
+    },
+  );
   const app = await bootstrapApplication({
     providers: [
-      { provide: SessionEndpointClient, useFactory: () => sessionRemote },
-      // `sessions` 行还 inject 了 `Remote`（转发面）；本 spec 不走 wire，只给 `session` 这一条 face。
-      {
-        provide: Remote,
-        useFactory: () =>
-          new RemoteShell({
-            // `startFollow` 按 `remote.session.follow` 的存在性收窄：给同一个替身。
-            // `control` 是投影状态流（上游 `session/control`）：推一帧 baseline + 一帧增量。
-            session: {
-              follow: (request: unknown, signal: AbortSignal) =>
-                sessionRemote.follow(request, signal),
-              control: async function* control(): AsyncGenerator<unknown> {
-                yield { type: "baseline", value: { projections: {} } };
-                // 上游 `SessionManager.handleControlFrame` 认的是
-                // `{ sessionId, seq, changes: [{ key, val }] }`（早先是 `{ type: 'projection', key, value }`）。
-                yield {
-                  type: "delta",
-                  sessionId: "s1",
-                  seq: 1,
-                  changes: [{ key: "permissions", val: { currentValue: "danger-full-access" } }],
-                };
-                await new Promise<void>(() => {});
-              },
-            },
-          }),
-      },
       { provide: CommandRunner, useFactory: () => new RecordingCommandRunner() },
-      // 投影读面由框架提供：它自己订阅 `remote.session.control`（本 spec 的 fake 已给）。
       { provide: ClientConnection, useFactory: () => new FakeConnection() },
+      // 真 `Remote` + 真 `SessionEndpointClient`（本 spec 只换传输）：分派、`whenNamespace`、
+      // `faceOf` 包装、`remote.session` 的发布都照真跑。
+      ...provideClientRemote(),
+      { provide: MockHost, useValue: host },
+      MockHostTransport,
       // 投影读面随 `provideSessionsStore()` 一起装（它内含 `provideProjections()`）：这里不再重复列。
-      // 上面那份替身占了 `session-endpoint` 令牌：清单里那份真客户端要剔掉，否则注册两次。
-      ...provideSessionsStore(without(SessionEndpointClient)),
+      ...provideSessionsStore(),
     ],
     timeoutMs: 20_000,
   });
   onTestFinished(() => app.dispose().catch(() => {}));
-  return { app, runner: app.get(CommandRunner) as RecordingCommandRunner };
+  return { app, runner: app.get(CommandRunner) as RecordingCommandRunner, control };
+}
+
+/**
+ * 一帧投影更新（上游 `SessionControlFrame` 的 `projection` 形态：`changes` 里逐键给新值）。
+ * @param seq - 引起这次变更的已提交事件 seq。
+ * @param preset - 新的权限档位。
+ * @param type - 帧标签；**判据不依赖它**（下游按字段判，见第 ③ 条）。
+ * @returns 一帧控制流。
+ */
+function permissionFrame(seq: number, preset: string, type = "projection"): unknown {
+  return {
+    type,
+    sessionId: "s1",
+    seq,
+    changes: [{ key: "permissions", val: { currentValue: preset } }],
+  };
+}
+
+/**
+ * 座位那条路的读面：`binding().session.projections.faceOf`（上游会话行喂的）。
+ * @param sessions - 会话契约。
+ * @returns 读面；binding 不存在时 `undefined`。
+ */
+function seatFaceOf(sessions: SessionController) {
+  const binding = sessions.binding("s1") as
+    | { session?: { projections: { faceOf(key: string): { getSnapshot(): unknown } } } }
+    | undefined;
+  return binding?.session?.projections.faceOf("permissions");
+}
+
+/**
+ * 座位那条路的当前档位。
+ * @param sessions - 会话契约。
+ * @returns 档位；还没值就是 `undefined`。
+ */
+function seatValueOf(sessions: SessionController): string | undefined {
+  const value = seatFaceOf(sessions)?.getSnapshot() as { currentValue?: string } | undefined;
+  return value?.currentValue;
+}
+
+/**
+ * `Projections` 中继那条路的当前档位（`useProjection` 那类界面读的就是它）。
+ * @param projections - 投影中继。
+ * @returns 档位；还没值就是 `undefined`。
+ */
+function relayValueOf(projections: Projections): string | undefined {
+  const value = projections.faceOf("s1", "permissions").getSnapshot() as
+    | { currentValue?: string }
+    | undefined;
+  return value?.currentValue;
 }
 
 describe("sessions 行的目录与 binding", () => {
@@ -296,24 +383,85 @@ describe("sessions 行的目录与 binding", () => {
   );
 
   test("投影增量帧会更新 `faceOf`（chip 文案因此跟着变）", { timeout: 20_000 }, async () => {
-    const { app } = await boot();
+    const { app, control } = await boot();
     const service = app.get(SessionController);
     service.retain(SessionId("s1"), { source: "gateway" });
-    const binding = service.binding("s1") as {
-      session?: {
-        projections: {
-          faceOf(key: string): { getSnapshot(): unknown; subscribe(fn: () => void): () => void };
-        };
-      };
-    };
-    const face = binding.session?.projections.faceOf("permissions");
+    const face = seatFaceOf(service);
     expect(face, "binding 必须提供投影读面").toBeDefined();
-    // 首帧先给 `workspace-write`，随后那帧增量把它换成 `danger-full-access`。
-    await new Promise((resolve) => setTimeout(resolve, 30));
-    expect(face?.getSnapshot(), "投影增量必须写进 faceOf").toMatchObject({
-      currentValue: "danger-full-access",
-    });
+    await until(() => control.subscriberCount > 0);
+    control.pushFrame(permissionFrame(1, "danger-full-access"));
+    await until(() => seatValueOf(service) === "danger-full-access");
+    expect(seatValueOf(service), "投影增量必须写进 faceOf").toBe("danger-full-access");
   });
+
+  // 「同一帧喂两个消费方」——这条判据以前不存在，所以中继的帧形错了很久都没红：
+  // 座位那条路（上游 `SessionManager.handleControlFrame`，不判 `type`）一直是对的，
+  // 而 `Projections` 中继只认旧的 `{ key, value }` 形状，真宿主的帧一条都落不进去。
+  test(
+    "同一帧两个消费方都要跟上：`binding().session.projections` 与 `Projections.faceOf`",
+    { timeout: 20_000 },
+    async () => {
+      const { app, control } = await boot();
+      const service = app.get(SessionController);
+      const projections = app.get(Projections);
+      service.retain(SessionId("s1"), { source: "gateway" });
+      // 两条流都就位再推帧：`SessionControllerDefault` 与 `ProjectionsDefault` 各开一条 `session/control`。
+      await until(() => control.subscriberCount >= 2);
+      expect(relayValueOf(projections), "基线先到（中继的唯一初值来源）").toBe("workspace-write");
+
+      control.pushFrame(permissionFrame(1, "danger-full-access"));
+
+      await until(() => relayValueOf(projections) === "danger-full-access");
+      expect(seatValueOf(service), "座位那条流必须跟上").toBe("danger-full-access");
+      expect(
+        relayValueOf(projections),
+        "Projections 中继也必须跟上（它一错，读 useProjection 的界面就永远停在旧值）",
+      ).toBe("danger-full-access");
+    },
+  );
+
+  test("`seq` 递增连推两帧：中继拿到的是最新值（不吞帧、不回退）", { timeout: 20_000 }, async () => {
+    const { app, control } = await boot();
+    const service = app.get(SessionController);
+    const projections = app.get(Projections);
+    service.retain(SessionId("s1"), { source: "gateway" });
+    await until(() => control.subscriberCount >= 2);
+
+    control.pushFrame(permissionFrame(2, "read-only"));
+    await until(() => relayValueOf(projections) === "read-only");
+    control.pushFrame(permissionFrame(3, "danger-full-access"));
+
+    await until(() => relayValueOf(projections) === "danger-full-access");
+    expect(relayValueOf(projections), "后一帧必须落地（吞帧会表现为「有时对有时不对」）").toBe(
+      "danger-full-access",
+    );
+    expect(seatValueOf(service), "两个消费方读的是同一个逻辑值").toBe("danger-full-access");
+  });
+
+  // ③ 验的是「**不按 `type` 判**」：上游换个标签 / 加个别名，只要形状里带 `changes`，中继就得处理。
+  // 我们曾经按 `type` 判（`type !== "projection"` 就丢），于是与上游的宽容度不同：
+  // 上游 `SessionManager.handleControlFrame` 根本不看 `type`，它读的是 `changes`。
+  test(
+    "带 `changes` 的未知 `type` 也照常处理（宽容度与上游一致，不静默丢帧）",
+    { timeout: 20_000 },
+    async () => {
+      const { app, control } = await boot();
+      const service = app.get(SessionController);
+      const projections = app.get(Projections);
+      service.retain(SessionId("s1"), { source: "gateway" });
+      await until(() => control.subscriberCount >= 2);
+
+      // 上游若把标签换名（`projection-delta` 之类），形状不变：中继必须照常落库。
+      control.pushFrame(permissionFrame(1, "danger-full-access", "projection-delta"));
+
+      await until(() => relayValueOf(projections) === "danger-full-access");
+      expect(
+        relayValueOf(projections),
+        "按 `type` 判会把这类帧静默丢掉（真机症状：界面停在旧值，只在换版本后出现）",
+      ).toBe("danger-full-access");
+      expect(seatValueOf(service), "两个消费方仍然一致").toBe("danger-full-access");
+    },
+  );
 
   test("目录里没有的 id 不给 binding（主区因此能停在 hero）", { timeout: 20_000 }, async () => {
     const { app } = await boot();

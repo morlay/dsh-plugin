@@ -24,8 +24,14 @@ interface ClientConnectionFace {
     subscribe(fn: () => void): () => void;
   };
   readonly isLoopback: boolean;
+  /**
+   * 建一条 socket。**这条缝同时是换代的来源**：`open` 事件里铸新一代并广播 `connection/reset`。
+   *
+   * 曾经的 `registerGenerationSource`（"谁来报告换代"）在这里删掉了：本仓的 socket 只有一个提供者
+   * （传输层经这个工厂建连），声明一个没人实现的注册口就是第 5 次「实现了一半」——它空实现、全仓
+   * 0 调用者，于是换代永不发生、上游 15+ 行的复位全部空转。
+   */
   readonly openWebSocket: (path: string) => WebSocket;
-  readonly registerGenerationSource: (source: unknown) => () => void;
   readonly rpc: { readonly open?: (...args: never[]) => unknown };
   /** 连接恢复状态：设置页读它渲染「重连」入口。 */
   readonly state: {
@@ -54,8 +60,6 @@ export abstract class ClientConnection implements ClientConnectionFace {
 
   /** 立刻重连（重置退避并替换当前尝试）。 */
   abstract reconnect(): void;
-
-  abstract readonly registerGenerationSource: ClientConnectionFace["registerGenerationSource"];
 
   abstract readonly rpc: ClientConnectionFace["rpc"];
 

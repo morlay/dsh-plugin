@@ -73,7 +73,13 @@ function unused(): never {
   throw new Error("upload spec 不碰这个成员");
 }
 
-/** 假 agent 目录：`get` 必须回**同一个对象**（上游按身份比对，`stage()` 会查它）；其余成员按契约补齐。 */
+/**
+ * 假 agent 目录：`get` 必须回**同一个对象**（上游 `FileUploads.stage()` 按 agent 身份建收据，会查它）；
+ * 其余成员按契约补齐。
+ *
+ * **白名单**（边界外 + 代价巨大）：真实现要真 agent 循环。**代价**：这条替身盖住了 `stage()` 的装配语义
+ * ——收据的建立 / 消费 / 过期都在 agent 身份上，本 spec 只判端点自身的输入输出，那段生命周期没跑过。
+ */
 @Injectable()
 class FakeAgentDirectory extends AgentDirectory {
   readonly currentInitiator: AgentDirectory["currentInitiator"] = () => undefined;

@@ -3,15 +3,25 @@
  * 订阅者在快照变化时收到通知。
  *
  * 这一层不碰 DOM、不碰渲染——只证明「契约面 `list` 是活的」。
- * 只替传输层（`FakeRemote`）；store 与 `SessionRemote` 都是真实现。
+ * **只换传输**（`MockHost` + `MockHostTransport`）：`RemoteDefault` 的分派、store 与 `SessionRemote`
+ * 都是装配里的真实现。
  */
 import { SessionId } from "@morlay/dsh-session/endpoint";
-import { bootstrapApplication } from "@morlay/zephyr";
-import { mockTransport, Remote } from "@morlay/zephyr-app/client";
+import { bootstrapApplication, configure } from "@morlay/zephyr";
+import {
+  ClientConnectionDefault,
+  provideClientConnection,
+  provideClientRemote,
+} from "@morlay/zephyr-app/client";
 import { describe, expect, test } from "@morlay/dsh-conversation/testing";
 import { SessionController, type SessionCatalogState } from "@morlay/dsh-conversation/contract";
 import { provideSessionsStore } from "../sessions.provide.ts";
-import { FakeRemote } from "./support/fake-remote.ts";
+import {
+  MockHost,
+  MockHostTransport,
+  controlStreams,
+  type MockStreams,
+} from "@morlay/zephyr-app/testing";
 
 /**
  * 等条件成立（follow / 首帧拉取都是异步的，别用固定时长猜）。
@@ -53,38 +63,40 @@ function summaryOf(id: string): {
 }
 
 /**
- * 起真 store + 假传输。
- * @param listReply - 宿主对首次 `session/list` 的应答（装配时 `onInit` 会拉一次）。
- * @returns 应用、契约实例与传输替身。
+ * 起真 store + mock 宿主。
+ * @param listReply - 宿主对 `session/list` 的应答（装配时 `onInit` 会拉一次）。
+ * @param streams - 额外的流式端点（与 `session/control` 的静默流合并）。
+ * @param explicitRefresh - 是否在装配后显式再拉一次（`false` 时只用装配期那次首拉）。
+ * @returns 应用、契约实例与 mock 宿主（推帧 / 换应答走它）。
  */
 async function boot(
   listReply: () => unknown = () => ({ items: [] }),
-  mounted?: Promise<void>,
-  streams: Parameters<typeof mockTransport>[1] = {},
+  streams: MockStreams = {},
+  explicitRefresh = true,
 ): Promise<{
   app: Awaited<ReturnType<typeof bootstrapApplication>>;
   sessions: SessionController;
-  remote: FakeRemote;
+  host: MockHost;
 }> {
-  FakeRemote.next = {
-    handlers: { "session/list": listReply },
-    streams,
-    ...(mounted === undefined ? {} : { mounted }),
-  };
+  const host = new MockHost({ "session/list": listReply }, { ...controlStreams, ...streams });
   const app = await bootstrapApplication({
-    providers: [...provideSessionsStore(), FakeRemote],
+    providers: [
+      // 真 `Remote`（只换传输）：换装行排在 store 之前，装配期那次目录拉取才走 mock。
+      ...provideClientConnection(
+        configure(ClientConnectionDefault, { origin: "http://127.0.0.1:1" }),
+      ),
+      ...provideClientRemote(),
+      { provide: MockHost, useValue: host },
+      MockHostTransport,
+      ...provideSessionsStore(),
+    ],
     timeoutMs: 8_000,
   });
   const sessions = app.get(SessionController);
   // 装配时的那次目录拉取是 fire-and-forget：`retain` 之前必须等它落地，否则上游 `resolveTarget`
   // 会以 `unknown session` 拒绝（`summaries` 还是空的）。
-  await sessions.refresh();
-  return {
-    app,
-    sessions,
-    // 替身与契约共用同一个令牌（实现类继承契约不另立身份）：按契约取，类型收窄到替身。
-    remote: app.get(Remote) as FakeRemote,
-  };
+  if (explicitRefresh) await sessions.refresh();
+  return { app, sessions, host };
 }
 
 /** `SessionController.list` 的快照读取（契约声明的 observable）。 */
@@ -92,12 +104,28 @@ function snapshotOf(sessions: SessionController): SessionCatalogState {
   return sessions.list.getSnapshot();
 }
 
+describe("装配期的首拉", { timeout: 10_000 }, () => {
+  test("等 `session` 组挂上之后真的发出去（不是打在「还没挂载」上）", async () => {
+    // 判据来自真机症状：「首次打开会话列表是空的」，一直被当成「还没加载」。
+    // 根因是 `SessionEndpointClient.onInit` 为 async（`await $mount`），而首拉不等它；
+    // 更早的 `FakeRemote` 替身**构造即有 `session` 面**，把这条时序 bug 整个盖住了。
+    // 所以这里**不**显式 `refresh()`：只靠装配期那一次，目录里就必须有行。
+    const { app, sessions } = await boot(() => ({ items: [summaryOf("s1")] }), {}, false);
+    try {
+      await until(() => snapshotOf(sessions).ids.length === 1);
+      expect(snapshotOf(sessions).ids, "装配期首拉没发出去 = 首次打开列表是空的").toEqual(["s1"]);
+    } finally {
+      await app.dispose().catch(() => {});
+    }
+  });
+});
+
 describe("SessionController.list 的 store", { timeout: 10_000 }, () => {
   test("宿主推 `api-session/added` 时把一行写回 list", async () => {
-    const { app, sessions, remote } = await boot();
+    const { app, sessions, host } = await boot();
     try {
       const summary = summaryOf("s1");
-      remote.emit("api-session/added", summary);
+      host.emit("api-session/added", summary);
       // `handleSessionAdded` 之后目录是**异步**投影的（manager 的 notifier），同步断言会读到旧快照。
       await until(() => snapshotOf(sessions).ids.length === 1);
       expect(snapshotOf(sessions).ids).toEqual(["s1"]);
@@ -108,12 +136,12 @@ describe("SessionController.list 的 store", { timeout: 10_000 }, () => {
   });
 
   test("宿主推 `api-session/removed` 时把那一行从 list 移除", async () => {
-    const { app, sessions, remote } = await boot();
+    const { app, sessions, host } = await boot();
     try {
-      remote.emit("api-session/added", summaryOf("s1"));
+      host.emit("api-session/added", summaryOf("s1"));
       await until(() => snapshotOf(sessions).ids.length === 1);
       expect(snapshotOf(sessions).ids).toEqual(["s1"]);
-      remote.emit("api-session/removed", "s1");
+      host.emit("api-session/removed", "s1");
       await until(() => snapshotOf(sessions).ids.length === 0);
       expect(snapshotOf(sessions).ids).toEqual([]);
       expect(snapshotOf(sessions).byId[SessionId("s1")]).toBeUndefined();
@@ -142,7 +170,7 @@ describe("retainInfo：行的保留计数", () => {
     "`retain` 后 mainView 为 1，`release` 后回 0，订阅者收到变化",
     { timeout: 10_000 },
     async () => {
-      const { app, sessions } = await boot(() => ({ items: [{ ...summaryOf("s1") }] }), undefined, {
+      const { app, sessions } = await boot(() => ({ items: [{ ...summaryOf("s1") }] }), {
         "session/follow": async function* () {},
       });
       try {
@@ -175,7 +203,7 @@ describe("retainInfo：按 source 分开计数", () => {
     "`sidebarView` 的保留不记到 `mainView` 上（否则主区判断会被顶住）",
     { timeout: 10_000 },
     async () => {
-      const { app, sessions } = await boot(() => ({ items: [{ ...summaryOf("s1") }] }), undefined, {
+      const { app, sessions } = await boot(() => ({ items: [{ ...summaryOf("s1") }] }), {
         "session/follow": async function* () {},
       });
       try {
@@ -204,7 +232,6 @@ describe("列表里没有的 id 不产生 binding", () => {
       // 目录里有两行：`byId` 有 s2 的行，但这条用例只 retain s1。
       const { sessions } = await boot(
         () => ({ items: [{ ...summaryOf("s1") }, { ...summaryOf("s2") }] }),
-        undefined,
         { "session/follow": async function* () {} },
       );
       await until(() => snapshotOf(sessions).ids.length === 2);
@@ -235,7 +262,6 @@ describe("投影摘要摊平", () => {
             },
           ],
         }),
-        undefined,
         { "session/follow": async function* () {} },
       );
       await until(() => snapshotOf(sessions).ids.length === 1);

@@ -7,15 +7,25 @@
 //
 // 这个 ctx 是上游 `createScope()` 建的**真 cordis ctx**（`fiber.ctx.extend(…)`），而兄弟行的服务名
 // 在我们的名字表里——所以 `scope()` 是唯一能补齐的地方，本 spec 就钉这一条。
-import { without, bootstrapApplication, Injectable, type App, type Context } from "@morlay/zephyr";
+import {
+  without,
+  bootstrapApplication,
+  configure,
+  Injectable,
+  type App,
+  type Context,
+} from "@morlay/zephyr";
 import { fromCordis } from "@morlay/zephyr/compat";
-import { Remote } from "@morlay/zephyr-app/client";
+import {
+  ClientConnectionDefault,
+  provideClientConnection,
+  provideClientRemote,
+} from "@morlay/zephyr-app/client";
 import { SessionEndpointClient } from "@morlay/dsh-session/ui";
 import { describe, expect, test } from "@morlay/dsh-conversation/testing";
 import { SessionController } from "@morlay/dsh-conversation/contract";
 import { provideSessionsStore } from "../sessions.provide.ts";
-import { RemoteShell } from "./support/fake-remote.ts";
-import { emptyStream } from "./support/fake-remote.ts";
+import { MockHost, MockHostTransport, emptyStream } from "@morlay/zephyr-app/testing";
 
 /** 一行目录（上游 `session/list` 的 `{ items }`，必需字段齐全）。 */
 const ROWS = {
@@ -81,9 +91,15 @@ async function boot(): Promise<{ app: App; sessions: SessionController }> {
   const app = await bootstrapApplication({
     providers: [
       { provide: SessionEndpointClient, useFactory: () => new FakeSessionRemote() },
-      // `sessions` 行要 `Remote`（转发面与 `$on`）；本 spec 不走 wire，给个只带订阅面的壳。
-      // `session` 面显式给 `undefined`：钉住"会话组没挂上"时上游那一路不炸（`?` / 存在性判断）。
-      { provide: Remote, useFactory: () => new RemoteShell({ session: undefined }) },
+      // `sessions` 行要 `Remote`（转发面与 `$on`）：真的 `RemoteDefault` + 只换传输（本 spec 不走 wire）。
+      // `session` 那组没人 `$mount`（目录面是替身），于是 `remote.session` 真的是 `undefined`——
+      // 这正好钉住"会话组没挂上"时上游那一路不炸（`?` / 存在性判断）。
+      ...provideClientConnection(
+        configure(ClientConnectionDefault, { origin: "http://127.0.0.1:1" }),
+      ),
+      ...provideClientRemote(),
+      { provide: MockHost, useValue: new MockHost({}) },
+      MockHostTransport,
       ConversationRow,
       ...provideSessionsStore(without(SessionEndpointClient)),
     ],

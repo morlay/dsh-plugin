@@ -55,6 +55,31 @@ export abstract class SidebarRight {
   /** 一个 tab 的「全部 / 右侧 / 能否关」（右键菜单按它算）。 */
   abstract readonly menuTabs: SidebarRightFace["menuTabs"];
 
+  /**
+   * 当前命令目标（上游 `commandTarget()`：焦点元素所属的 pane/tab）。
+   *
+   * **消费方是上游组件的注入面**，不是我们的调用点：`RightbarSeat` 的 `toggleFullscreen` 注入实现
+   * 就是「先取它、再传进去」（`ui-sidebar-right/src/client/index.ts:227`）。所以别按
+   * `rg` 在 `packages/` 的命中数决定它要不要在契约里。
+   */
+  abstract readonly commandTarget: SidebarRightFace["commandTarget"];
+
+  /**
+   * 全屏切换（上游 `toggleFullscreen(target)`：在 `push` 与 `fullscreen` 之间切 `layout.mode`）。
+   *
+   * 座位头部那颗「全屏」按钮走的就是它（注入面 `SidebarRightInjected.toggleFullscreen`）。
+   */
+  abstract readonly toggleFullscreen: SidebarRightFace["toggleFullscreen"];
+
+  /** 分栏（上游 `split(paneId?)`；注入面 `splitPane` 走它）。 */
+  abstract readonly split: SidebarRightFace["split"];
+
+  /** 把停靠的 pane 浮成浮窗（上游 `float(tabId, rect?)`）。 */
+  abstract readonly float: SidebarRightFace["float"];
+
+  /** 把浮窗停回分栏（上游 `dock(paneId)`）。 */
+  abstract readonly dock: SidebarRightFace["dock"];
+
   /** 某个会话最近一次「让 pane 发光」的请求（上游座位把它当动画源）。 */
   abstract readonly flashOf: SidebarRightFace["flashOf"];
 
@@ -68,15 +93,26 @@ export abstract class SidebarRight {
 /**
  * 形状守卫：契约声明的每个成员都必须在上游面上（签名一致）。
  *
- * **为什么不 `implements`**：契约**只覆盖一部分**——它声明的是我们实现/消费的 12 个成员；上游控制器还有
- * 一整套 pane 体系（`split` / `float` / `dock` / `tabsIn` / `canCloseTarget` / `flashOf` …）没有消费方，
- * 不进契约。`implements` 会因为这些缺口报一堆"缺属性"，掩盖真正的问题。
- * 注意方向：这里把**契约**当上游传（`AssertCoveredStrict<SidebarRight, SidebarRightFace>`）——判的是
- * 「契约声明的每个成员都在上游面上」。
+ * **为什么不 `implements`**：契约**只覆盖一部分**——它声明的是我们实现/消费的成员（含上游组件注入面
+ * 消费的那些）；控制器还有 `tabsIn` / `canCloseTarget` / `panelInfo` 等我们暂不用的成员，`implements`
+ * 会因为这些缺口报一堆「缺属性」，掩盖真正的问题。
+ *
+ * 注意方向：把**契约**当上游传（`AssertCoveredStrict<SidebarRight, SidebarRightFace>`）——判的是
+ * 「契约声明的每个成员都在 `SidebarRightController` 这个面上且签名能赋值」。
+ *
+ * **改/删成员前要查四处**（这条是两次踩出来的）：
+ * ① 我们的调用点（`rg`）；
+ * ② **上游组件通过注入面消费的**（`RightbarSeat` 的 `SidebarRightInjected`：`splitPane` /
+ *    `toggleFullscreen` / `commandTarget`）；
+ * ③ 上游契约本身（`SidebarRightController`）；
+ * ④ **上游组件的实现细节——它调我们的面时传了几个字段**。
+ *
+ * 只查 ① 的 `rg` 会漏掉 ②：`rg` 在 `packages/` 里零命中不等于没有消费方。
+ * ④ 是另一种漏法：注入面签名对了，但**实现把某个参数写死**——`syncPresentation` 的
+ * `layout.openRightbar(track, false)` 就是（上游传的是 `fullscreen`，于是「全屏」永远推不到布局层）。
+ * 所以看上游实现时要连**调用点传的实参**一起读，不只看它调没调。
  */
-export type SidebarRightCovered = AssertTrue<
-  AssertCoveredStrict<SidebarRight, SidebarRightFace>
->;
+export type SidebarRightCovered = AssertTrue<AssertCoveredStrict<SidebarRight, SidebarRightFace>>;
 
 /**
  * **我们这层**的扩展面（不伪装成上游成员，所以不参与上面的守卫）。
@@ -91,6 +127,25 @@ export interface SidebarRightSurfaces {
    * @returns 该会话的 store 实例。
    */
   surfaceOf(sessionId: string): SidebarRightSurfaceStore | undefined;
+
+  /**
+   * 记下某个会话「停靠区够不够分栏」（上游 `createSidebarRightController` 返回的 `measure`）。
+   *
+   * 消费方是座位注入面的 `measureRoom`：上游座位测完调它，控制器据此让「分栏」在该禁用时不生效。
+   * 不转发的话 `canSplitPane` 把「没测量过」当 `true`——窄栏时按钮可点、点了静默不生效。
+   * @param sessionId - 会话 id。
+   * @param canSplitPane - 该会话的判据：某个停靠 pane 放不放得下两格。
+   */
+  measureRoom(sessionId: string, canSplitPane: (paneId: string) => boolean): void;
+
+  /**
+   * 上报「视口窄到会自动全屏」（座位注入面的 `reportAutoFullscreen`）。
+   *
+   * 控制器真的读它：`toggleFullscreen` 用它判当前是不是已经全屏（上游 `service.ts:777` 的
+   * `this.host.autoFullscreen()`）。不写它，那个判定永远按 `false` 走。
+   * @param value - 座位这一帧算出来的自动全屏结论。
+   */
+  reportAutoFullscreen(value: boolean): void;
 }
 
 /**
@@ -101,4 +156,10 @@ export interface SidebarRightSurfaces {
 export abstract class SidebarRightRow extends SidebarRight implements SidebarRightSurfaces {
   /** 某个会话的 surface（见 {@link SidebarRightSurfaces.surfaceOf}）。 */
   abstract surfaceOf(sessionId: string): SidebarRightSurfaceStore | undefined;
+
+  /** 记下某个会话的分栏判据（见 {@link SidebarRightSurfaces.measureRoom}）。 */
+  abstract measureRoom(sessionId: string, canSplitPane: (paneId: string) => boolean): void;
+
+  /** 上报自动全屏（见 {@link SidebarRightSurfaces.reportAutoFullscreen}）。 */
+  abstract reportAutoFullscreen(value: boolean): void;
 }

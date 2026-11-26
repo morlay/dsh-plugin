@@ -4,6 +4,8 @@
 import { defineConfig } from "tsdown";
 
 export default defineConfig({
-  entry: ["src/index.ts", "src/main.ts", "src/app.ts", "src/preload.ts"],
+  // `src/storage-backend.ts` 是**浏览器半**（页面侧的后端工厂，`exports` 的 `./storage-backend`）：
+  // 单独出口，页面按它 import，不经过只出 node 面的包根。
+  entry: ["src/index.ts", "src/main.ts", "src/app.ts", "src/preload.ts", "src/storage-backend.ts"],
   external: ["electron"],
 });

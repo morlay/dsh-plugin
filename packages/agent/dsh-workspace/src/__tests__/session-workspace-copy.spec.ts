@@ -6,53 +6,29 @@
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SessionId } from "@morlay/dsh-session/contract";
 import {
   SessionBranching,
   SessionWorkspaceCopy,
   SessionWorkspaceCopyFailure,
-  type SessionFork,
-  type SessionForkOptions,
 } from "@morlay/dsh-session";
+import { SessionBranchingInMemory } from "@morlay/dsh-session/testing";
 import { WorkspaceRegistry } from "@morlay/dsh-workspace";
 import { FakeWorkspaceRegistry, workspaceOf } from "@morlay/dsh-workspace/testing";
-import { bootstrapApplication, Injectable } from "@morlay/zephyr";
+import { bootstrapApplication } from "@morlay/zephyr";
 import { describe, expect, test } from "@morlay/zephyr/testing";
 import { onTestFinished } from "vitest";
 import { SessionWorkspaceCopyHost } from "../server/session-workspace-copy.host.ts";
 import { SessionWorkspaceHost } from "../server/session-workspace.host.ts";
 import { WorkspaceBroadcaster } from "../workspace-broadcaster.service.ts";
 
-// 数据面替身：只记下被派生了什么、被撤掉了什么；子会话 id 由它铸（真实现由 session-rdb 给）。
-@Injectable()
-class FakeBranching extends SessionBranching {
-  readonly forks: Array<{ readonly source: string; readonly cwd?: string }> = [];
-
-  readonly discarded: string[] = [];
-
-  /** 补偿删除自己失败的那种情况（库里删不掉）。 */
-  discardError: Error | undefined;
-
-  async fork(sourceId: SessionId, options?: SessionForkOptions): Promise<SessionFork> {
-    this.forks.push({
-      source: String(sourceId),
-      ...(options?.cwd === undefined ? {} : { cwd: options.cwd }),
-    });
-    const child = SessionId("child-" + String(this.forks.length));
-    return {
-      sessionId: child,
-      discard: async (): Promise<void> => {
-        this.discarded.push(String(child));
-        if (this.discardError !== undefined) throw this.discardError;
-      },
-    };
-  }
-}
+// 数据面端口用**契约包给的内存实现**（`@morlay/dsh-session/testing`）：派生记账、子会话身份、补偿删除、
+// 失败可注入都是它的真行为——本 spec 判的是 workspace 侧的编排，不需要 sqlite 那一份
+// （`SessionBranchingRdb` 由 session-rdb 的集成判据覆盖）。
 
 interface Handles {
   readonly copy: SessionWorkspaceCopy;
   readonly registry: FakeWorkspaceRegistry;
-  readonly branching: FakeBranching;
+  readonly branching: SessionBranchingInMemory;
   readonly dispose: () => Promise<void>;
 }
 
@@ -70,7 +46,7 @@ async function start(onAttach?: () => void): Promise<Handles & { readonly target
     providers: [
       { provide: WorkspaceRegistry, useValue: registry },
       WorkspaceBroadcaster,
-      FakeBranching,
+      SessionBranchingInMemory,
       SessionWorkspaceHost,
       SessionWorkspaceCopyHost,
     ],
@@ -80,7 +56,7 @@ async function start(onAttach?: () => void): Promise<Handles & { readonly target
   return {
     copy: app.get(SessionWorkspaceCopy),
     registry,
-    branching: app.get(SessionBranching) as FakeBranching,
+    branching: app.get(SessionBranching) as SessionBranchingInMemory,
     dispose: async (): Promise<void> => await app.dispose(),
     targetId: String(target.id),
   };

@@ -15,12 +15,17 @@
  * client 侧是真 `Remote`（`LocalRemote` 接 host 的执行面）；不替换自己的传输层。
  * 渲染不在本 spec 的判据里（任务行、输出面板由上游 `JobListAction` 负责，我们不重写组件）。
  */
-import { Locale, provideRenderer, Remote, Slots } from "@morlay/zephyr-app/client";
+import {
+  ConfigFormsInMemory,
+  provideLocale,
+  provideRenderer,
+  Remote,
+  Slots,
+} from "@morlay/zephyr-app/client";
 import { remoteNamespaceOf } from "@morlay/zephyr-app/client/remote";
 import { provideTypert } from "@morlay/zephyr-app";
 import { provideApiGateway } from "@morlay/zephyr-app";
 import { bootTwoSided, clientWithTransport } from "@morlay/zephyr-app/testing";
-import { Injectable } from "@morlay/zephyr";
 import { describe, expect, test } from "@morlay/zephyr/testing";
 import type { App } from "@morlay/zephyr";
 import { JobControllerRow, JobRegistryDefault } from "../../index.ts";
@@ -34,23 +39,6 @@ async function until(check: () => boolean, timeoutMs = 2_000): Promise<void> {
   for (let waited = 0; !check() && waited < timeoutMs; waited += 10) {
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
-}
-
-/** 语言替身：本 spec 只看注册项，不看文案。 */
-@Injectable()
-class FakeLocale extends Locale {
-  readonly bind: Locale["bind"] = () =>
-    ((key: string) => `job:${key}`) as ReturnType<Locale["bind"]>;
-
-  readonly register: Locale["register"] = () => () => {};
-
-  readonly getSnapshot: Locale["getSnapshot"] = () => ({
-    active: "zh" as ReturnType<Locale["getSnapshot"]>["active"],
-    locales: [],
-    revision: 0,
-  });
-
-  readonly subscribe: Locale["subscribe"] = () => () => {};
 }
 
 /**
@@ -72,7 +60,13 @@ async function boot(
       JobEndpointDefault,
     ],
     createClient: (host) =>
-      clientWithTransport(host, [...provideRenderer(), FakeLocale, ...providers]),
+      // 真 `Locale`（+ 它要的 `configForms`）：字典由各行自己 `register`，本 spec 不断文案。
+      clientWithTransport(host, [
+        ...provideRenderer(),
+        ConfigFormsInMemory,
+        ...provideLocale(),
+        ...providers,
+      ]),
   });
   if (two.client === undefined) throw new Error("client 没装上");
   return two.client;

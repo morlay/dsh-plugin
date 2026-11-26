@@ -10,7 +10,7 @@ import { AppEnv } from "@morlay/zephyr-app";
 import { createTestingAppEnv } from "@morlay/zephyr-app/testing";
 import { describe, expect, test } from "@morlay/zephyr/testing";
 import { onTestFinished } from "vitest";
-import { FakePolicy } from "./support/fake-policy.ts";
+import { policyOf } from "./support/policy.ts";
 import { fakeSandboxFileOf } from "./support/fake-sandbox-file.ts";
 
 interface Dirs {
@@ -32,7 +32,6 @@ async function dirs(): Promise<Dirs> {
 }
 
 async function boot(access: Dirs): Promise<App> {
-  FakePolicy.root = access.workspace;
   // 规则层的缺省 cwd 来自 AppEnv（不读进程 cwd）：起始目录就指到本用例的 workspace。
   const rules = `access = [${[`rw ${access.rw}`, `r- ${access.ro}`, `-- ${access.deny}`]
     .map((entry) => JSON.stringify(entry))
@@ -42,7 +41,8 @@ async function boot(access: Dirs): Promise<App> {
       { provide: AppEnv, useValue: createTestingAppEnv({ root: access.workspace }) },
       fakeSandboxFileOf(rules),
       SandboxRulesDefault,
-      FakePolicy,
+      // 真策略（以前是 FakePolicy：可写根 / 会话覆盖那两段语义全被短路）。
+      ...policyOf(access.workspace),
       ConfigurableFsSandbox,
     ],
     timeoutMs: 10_000,

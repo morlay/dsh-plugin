@@ -24,7 +24,7 @@ import { AppEnv } from "@morlay/zephyr-app";
 import { createTestingAppEnv } from "@morlay/zephyr-app/testing";
 import { describe, expect, test } from "@morlay/zephyr/testing";
 import { onTestFinished } from "vitest";
-import { FakePolicy } from "./support/fake-policy.ts";
+import { policyOf } from "./support/policy.ts";
 import { fakeSandboxFileOf } from "./support/fake-sandbox-file.ts";
 
 async function workspaceRoot(): Promise<string> {
@@ -43,8 +43,7 @@ async function boot(
 
 describe("装配面", () => {
   test("对照组：官方两行在位时两个令牌是官方实现", async () => {
-    FakePolicy.root = await workspaceRoot();
-    const app = await boot([FakePolicy, ...provide([SandboxDefault, FsSandbox])()]);
+    const app = await boot([...policyOf(await workspaceRoot()), ...provide([SandboxDefault, FsSandbox])()]);
 
     expect(app.get(Sandbox)).toBeInstanceOf(LocalSandboxProvider);
     expect(app.get(FileSystem)).toBeInstanceOf(LocalFileSystem);
@@ -52,9 +51,8 @@ describe("装配面", () => {
 
   test("剔除官方两行 + 装本包：两个令牌换成本包的实现", async () => {
     const root = await workspaceRoot();
-    FakePolicy.root = root;
     const app = await boot([
-      FakePolicy,
+      ...policyOf(root),
       { provide: AppEnv, useValue: createTestingAppEnv({ root }) },
       ...provide([SandboxDefault, FsSandbox])(without(SandboxDefault), without(FsSandbox)),
       fakeSandboxFileOf(undefined),
@@ -67,9 +65,8 @@ describe("装配面", () => {
 
   test("只剔一个：另一个仍由官方兑现（without 按实现类定位）", async () => {
     const root = await workspaceRoot();
-    FakePolicy.root = root;
     const app = await boot([
-      FakePolicy,
+      ...policyOf(root),
       { provide: AppEnv, useValue: createTestingAppEnv({ root }) },
       ...provide([SandboxDefault, FsSandbox])(without(SandboxDefault)),
       fakeSandboxFileOf(undefined),
@@ -82,13 +79,12 @@ describe("装配面", () => {
 
   test("不带 feature 的 provideConfigurableSandbox() 也起得来（默认读面写 DSH_HOME）", async () => {
     const dir = await workspaceRoot();
-    FakePolicy.root = dir;
     // `SandboxFileDefault` 读 `{DSH_HOME}/sandbox.toml`：把这台机器的 home 指到临时目录，用例不依赖开发机配置。
     const previous = process.env["DSH_HOME"];
     process.env["DSH_HOME"] = dir;
     try {
       const app = await boot([
-        FakePolicy,
+        ...policyOf(dir),
         { provide: AppEnv, useValue: createTestingAppEnv({ root: dir }) },
         ...provide([SandboxDefault, FsSandbox])(without(SandboxDefault), without(FsSandbox)),
         ...provideConfigurableSandbox(),

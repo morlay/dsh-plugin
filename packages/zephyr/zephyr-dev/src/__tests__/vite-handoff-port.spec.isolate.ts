@@ -49,9 +49,15 @@ class FakeWebServer extends WebServerDefault {
   }
 }
 
-/** 联邦契约的替身：这条判据不碰产物，只借 `depsUrl` 的形状。 */
+/**
+ * 联邦契约的替身：这条判据不碰产物，只借 `depsUrl` 的形状。
+ *
+ * **白名单**（边界外 + 代价巨大）：真实现要真 esbuild 产物（分钟级）。
+ * **代价 / 待办**：这个 spec 判的是「handoff 用哪个端口」，联邦产物根本不在判据里——
+ * 真正该问的不是「替身该不该」，而是「**这条用例该在哪个包里测**」（待单独一票）。
+ */
 @Injectable()
-class FakeFederation extends Federation {
+class FederationInMemory extends Federation {
   readonly config = { dev: { include: [] } };
 
   async serve(): Promise<boolean> {
@@ -77,13 +83,13 @@ describe("vite handoff 的 HMR 端口", () => {
         ),
         FakeStartup,
         FakeWebServer,
-        FakeFederation,
+        FederationInMemory,
         ViteHandoffDefault,
       ],
       timeoutMs: 10_000,
     });
     try {
-      expect(app.get(Federation)).toBeInstanceOf(FakeFederation);
+      expect(app.get(Federation)).toBeInstanceOf(FederationInMemory);
       expect(app.get(WebServer).port, "假 WebServer 的端口就是实际监听值").toBe(3081);
       expect(app.get(WebStartup).values.port, "期望端口仍是 3080").toBe(3080);
       expect(received, "startViteDev 必须被调一次").toHaveLength(1);
@@ -107,7 +113,7 @@ describe("vite handoff 的 HMR 端口", () => {
         ),
         FakeStartup,
         FakeWebServer,
-        FakeFederation,
+        FederationInMemory,
         ...provideViteHandoff(configure(ViteHandoffDefault, { hmr: false })),
       ],
       timeoutMs: 10_000,
