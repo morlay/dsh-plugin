@@ -7,7 +7,11 @@
 //
 // 所以：挂载点存在 ⇒ 必须有写清「谁在读」的消费方；新加挂载点时同时补这一行，否则这条红。
 import { readdir, readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+/// 仓库根：**绝对路径**（`isolate: false` 时别的 spec 可能改过 cwd，相对路径会扫空）。
+const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..", "..");
 import { describe, expect, test } from "@morlay/zephyr/testing";
 
 /** 组名 → 谁在读 `remote.<组名>`（人工核过的合同，每项都能指名道姓）。 */
@@ -37,7 +41,7 @@ async function walkSources(onFile: (file: string, text: string) => void): Promis
       else if (entry.name.endsWith(".ts")) onFile(file, await readFile(file, "utf8"));
     }
   };
-  await walk("packages");
+  await walk(join(REPO_ROOT, "packages"));
 }
 
 /** 契约类名 → 组名（从契约文件上的 `@RemoteGroup({ name })` 读）。 */

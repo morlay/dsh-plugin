@@ -2,17 +2,8 @@
 //
 // 上游 UI 行按**它服务的领域**放在各自包里（会话界面在 `dsh-session`、设置面板在 `dsh-setting`、
 // 命令弹层在 `dsh-command/ui`…），这里只决定**装哪些、按什么顺序装**。
-import { without, type ProviderEntry, type ProviderFeature } from "@morlay/zephyr";
-import {
-  ClientConnectionDefault,
-  MuxTransportDefault,
-  RemoteDefault,
-  provideClientChain,
-  provideClientConnection,
-  provideClientRemote,
-  provideLayout,
-  provideTheme,
-} from "@morlay/zephyr-app/client";
+import { type ProviderEntry, type ProviderFeature } from "@morlay/zephyr";
+import { provideClientChain, provideLayout, provideTheme } from "@morlay/zephyr-app/client";
 import { provideSettingHost, provideSettingUi } from "@morlay/dsh-conversation/ui";
 import {
   providePermissionUi,
@@ -51,27 +42,15 @@ import { provideDesktopPanelUi } from "@morlay/zephyr-desktop-panel/ui";
  */
 export function appClientProviders(...features: ProviderFeature[]): ProviderEntry[] {
   return [
-    // 连接行单独先挂（链里的同名行用 `without` 剔掉，避免注册两次）：`Remote` 注入 `Connection`、
-    // 设置入口行注入 `Remote`，先后由拓扑排序保证。反序的代价：`SettingsDescribeMirror` 在 apply 期
-    // 就调 `remote.describe`，拿不到 `Connection` 时那次调用会退回 `location.origin` 建 mux
-    // （非浏览器宿主直接连错地址，症状是"数据永远是空的"）。
-    ...provideClientConnection(...features),
-    ...provideClientRemote(),
-    // ↑ `provideClientRemote()` 是**两行**（传输 + `Remote`）：链里要把它**两行都剔掉**（见下），
-    // 只剔 `Remote` 会留下传输行 -> 同名再注册 -> `service "remote-transport" has been registered`。
+    // framework 链**一次装全**（连接 / 传输 / `Remote` / 渲染面 / locale …）。
+    // **不要在这里再单独装链里的任何块**：`provide` 严格（同名再注册直接抛），
+    // 而「链 + 补块 + `without(...)` 剔除」这套组合是重复注册的源头（`remote-transport` 就撞过）。
+    // app 要改链里的某一行，用 `features` 传进来（`configure(ClientConnectionDefault, { origin })` 这类）。
+    ...provideClientChain(...features),
 
     // 设置面的**入口行**（`configForms` / `settingsSchema` 的真实现）：链内 `Locale` / `Theme` 都
-    // `inject(ConfigForms)`，拓扑排序会把本行排到它们之前。放在链前只是同层基准（读起来顺），
-    // 不是硬约束；本行自己 `inject(Remote)`，同样由排序保证在 remote 之后。
+    // `inject(ConfigForms)`，拓扑排序会把本行排到它们之前（`Remote` 注入 `Connection` 同理）。
     ...provideSettingHost(),
-
-    // framework 链的其余行（slots / locale / 渲染面 …）：连接与 remote 已单独装过，按实现类剔除。
-    ...provideClientChain(
-      // `without()` 一次只剔一个实现类：连接行与 remote 那两行上面单独装过（要带 app 给的 features），链里剔掉。
-      without(ClientConnectionDefault),
-      without(MuxTransportDefault),
-      without(RemoteDefault),
-    ),
 
     // 渲染面（`Theme` 注入 `configForms`、`Layout` 注入 `theme`：同一条边，由排序保证提供者在消费者前）：
     // - `provideTheme()`：主题服务；

@@ -7,7 +7,16 @@
 //   - dispose 时收敛 scope 与 manager 的静默期。
 // 手写这套（本文件的历史）漏一条就是一类 bug，且只能靠"点某个按钮没反应"发现。
 import { ClientSessions } from "@deepseek-ai/dsh-api-session-controller/src/client/sessions/service.ts";
-import { inject, Injectable, type Context, type OnDispose, type OnInit } from "@morlay/zephyr";
+import {
+  inject,
+  Injectable,
+  kAdapted,
+  kFace,
+  kMounted,
+  type Context,
+  type OnDispose,
+  type OnInit,
+} from "@morlay/zephyr";
 import { CommandRunner } from "@morlay/dsh-command/contract";
 import { ClientConnection, Remote } from "@morlay/zephyr-app/client";
 import {
@@ -48,6 +57,18 @@ type ControlFrame = Parameters<ClientSessions["handleControlFrame"]>[0];
 
 @Injectable()
 export class SessionControllerDefault extends SessionController implements OnInit, OnDispose {
+  // 契约面由上游 `ClientSessions` 发布（服务名 `sessions`，与令牌名同一字符串）：本行**不再自己注册**，
+  // 否则 `store.provide("sessions")` 与上游构造里那句 `reflect.provide("sessions", this)` 撞车
+  // （`service "sessions" has been registered at <root>`）。装配器按 `kAdapted`/`kFace` 在 `onInit` 之后
+  // 把上游实例采纳成这个令牌的值（`bootstrap.ts` 的 `bindFace`）。
+  readonly [kAdapted] = true;
+
+  /** 上游实例是否已经挂上（`bindFace` 用它区分「忘了 mount」与「上游本来就不发布」）。 */
+  [kMounted] = false;
+
+  /** 采纳进令牌表的契约面：`onInit` 里拿到上游 `ClientSessions` 之后填。 */
+  [kFace]: unknown;
+
   private readonly remote = inject(Remote);
 
   /** `session` 组的客户端形态：一元方法与 `control` 流都走它（组名与帧形状的 home 在契约类上）。 */
@@ -67,8 +88,8 @@ export class SessionControllerDefault extends SessionController implements OnIni
 
   onInit(ctx: Context): void {
     // 上游 `ClientSessions` 要一个真 cordis ctx 来挂 scope fiber（`createScope`）与收尾 effect；
-    // 行 ctx 就是它。它自己那句 `reflect.provide('sessions', this)` 落在 cordis store 上：
-    // 服务名是上游自己的，我们的契约令牌另有身份（`session-controller`），两者不抢同一条目。
+    // 行 ctx 就是它。它自己那句 `reflect.provide("sessions", this)` 是这个名字的**唯一**所有者，
+    // 本行只把接出来的那一份登记成契约面（见类头 `kAdapted`）。
     this.inner = new ClientSessions(
       asUpstreamContext(ctx),
       new LiveSessionRemotes(
@@ -83,6 +104,9 @@ export class SessionControllerDefault extends SessionController implements OnIni
         () => this.connection,
       ),
     );
+    // 契约面 = 上游那一份（装配器 `bindFace` 在 `onInit` 之后采进令牌表）。
+    this[kMounted] = true;
+    this[kFace] = this.inner;
     // **必须拉一次目录**：上游 `ClientSessions` 的构造只装 `list` 快照（`phase: 'pending'`），
     // 目录要 `refreshList()` 才有行；而 `retain(id)` 的 `resolveTarget` 会校验
     // `summaries` 里有没有这个 id（`sessions.retain: unknown session …`）。

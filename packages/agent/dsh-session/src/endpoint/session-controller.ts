@@ -3,10 +3,10 @@
 // home 在会话域的端点面：它引用上游 api 层的 `ISessions`，而端点面依赖 api 层是正当的。
 // 从对话域搬来的原因：`dsh-workspace` 的 UI 要 `inject` 它，而对话域反向依赖 workspace，
 // 直接 import 就是包级环；本文件自包含（引用类型都在文件内或中立面），整文件搬过来最省。
-// 令牌名是派生名 `session-controller`，**不能**写成 `sessions`：浏览器树的 `sessions` 由上游
-// `ClientSessions` 自己在构造里 `rootCtx.reflect.provide('sessions', this)` 占住（`service.ts`），
-// 本行的契约名若也占 `sessions`，cordis 会拒绝（`service "sessions" has been registered at <root>`）。
-// 「对齐上游面」在这里靠**令牌身份**：别的域 `inject(SessionController)` 拿到的就是上游 `ClientSessions` 的实例。
+// 令牌名**显式对齐上游服务名** `sessions`（上游 `ClientSessions` 在构造里 `rootCtx.reflect.provide('sessions', this)`
+// 发布它）。不写 `name` 就派生成 `session-controller`：形状对齐了、名字没对齐——bundle 在宿主里解析不到
+// （宿主只发布 `sessions`，预检报「没有提供者：session-controller」），而报错会把人引去补这个名字。
+// 「对齐上游面」靠**令牌身份 + 令牌名**两件事，缺一条就只在单机装配里成立。
 //
 // 每个成员的**签名**都取上游 `ISessions`（`Parameters` / `ReturnType` / 直接别名），不手抄形状：手抄过的
 // `list`（`{ ids, byId }` 对上游 `{ items }`）就是这么漂开的（wire 契约那侧同源的问题见
@@ -55,7 +55,7 @@ export type SessionCatalog = ISessions["list"];
  */
 export type SessionRetainHandle = ReturnType<ISessions["retain"]>;
 
-@Injectable()
+@Injectable({ name: "sessions" })
 export abstract class SessionController implements ISessions {
   abstract readonly list: ISessions["list"];
 

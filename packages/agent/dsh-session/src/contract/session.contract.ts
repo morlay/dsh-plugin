@@ -29,7 +29,14 @@ export { SessionLogOffset } from "@deepseek-ai/dsh-session";
 /** 会话格式版本号：读出旧日志时按它判断要不要迁移。 */
 export { SESSION_FORMAT_VERSION } from "@deepseek-ai/dsh-session";
 
-/** 会话存储：建立 / 读取 / 分叉 / 落盘。 */
+/**
+ * 会话存储：建立 / 读取 / 分叉 / 落盘。
+ *
+ * **服务名 `sessions` 与浏览器半的 `SessionController`（`endpoint/session-controller.ts`）同名，但不同树**：
+ * 这一条只装在 Node 树（`server/session.provide.ts`），上游 `SessionStore` 是它的服务名主人；
+ * 浏览器树上的 `sessions` 由上游 `ClientSessions` 发布、`SessionController` 对上。两条不会出现在同一个 ctx 上，
+ * 所以「同名」不会互相顶替——改动任一侧的名字前先确认这一点（先例：`Jobs` 与宿主侧 `JobRegistry`）。
+ */
 @Injectable({ name: "sessions" })
 export abstract class SessionStore {
   abstract readonly create: SessionStoreService["create"];

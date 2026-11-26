@@ -18,7 +18,21 @@ export const clientProviders = (): readonly ProviderEntry[] => [
 
 export const name = "ui-session-mode";
 
-export const inject: readonly string[] = [];
+// `inject` 手写：浏览器上下文里能等到的只有**上游 client 行发布的服务**（宿主装了哪些行只有运行时知道，
+// 这里推不出来）。两件事不要混：`package.json` 的 `dsh.client.inject` 是包名与模块加载顺序，
+// 这一份是 cordis 服务注入、fiber 的激活顺序——留空就会在宿主的上游行之前 apply，预检报「没有提供者」。
+// 只列**本 bundle 之外**的服务：`clientProviders()` 自己装的那些（`client-connection` / `remote-transport`）
+// 写进来 = 等自己，永远不会激活。
+export const inject: readonly string[] = [
+  // 上游 `dsh-client-locale`：`ctx.provide("locale", …)`（`client/locale/src/client/index.ts`）——字典面要它。
+  "locale",
+  // 上游 gateway 的 client 半：`super(ctx, "remote")`（`api/gateway/src/client/index.ts`）——端点客户端的转发目标。
+  "remote",
+  // 上游 `ui-sidebar-right`：`ctx.reflect.provide("sidebarRightTabs", tabs)`（`client/index.ts`）——tab 注册表。
+  "sidebarRightTabs",
+  // 上游 `ui-renderer` 的槽注册表：`super(ctx, "slots")`（`client/registry.ts`）。
+  "slots",
+];
 
 export async function apply(ctx: Context): Promise<() => Promise<void>> {
   const app = await bootstrapApplication({ providers: clientProviders(), ctx: ctx as never });
