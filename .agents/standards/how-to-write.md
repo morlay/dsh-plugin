@@ -165,6 +165,10 @@
   实例：`ipcMain.handle` 的事件是 `IpcMainInvokeEvent`（`frameId` / `processId` / `sender` / `senderFrame`，
   electron@45 的 d.ts 里 `senderId` 一次都不出现），我们标成 `{ senderId?: number }`——准入判据读的字段
   恒 `undefined`，于是每个浏览器面板请求都被回「不是本窗口的请求」，而调用方不读返回值，界面上只是「点了没反应」。
+- **装配入口的类型断言是双刃**：`ctx as never` / `as unknown` 用在 `bootstrapApplication({ ctx })` 这类装配边界上，
+  `ProvidersCoverage` 的「清单是否自足」会从编译期消失，缺行只以「运行期拿到 undefined / 拿到别人的服务」出现
+  （[债](../../packages/zephyr/zephyr/.agents/debts/20261126-hosted把宿主同名服务当成我们那份.md) 里发布线 `remote` 那条就是这么静默的）。
+  判据：装配入口不出现拿 `as never` 传 `ctx`；确有必要时在同一行上方写明「上游类型与运行期形状不同」+ 一条运行期判据（谁在 boot 时断言、断言什么）。
 - **跨边界 id 用 branded 类型，不做裸 `string`**；跨包契约由契约包显式导出，消费方只引用。
 - **`import type {} from "<上游包>"` 只用于把上游的 `declare module` 扩展带进 program**；用的时候必须在
   同一行上方写明这一点（`// 空导入只为把上游的 declare module 扩展带进 program（上游没导出该面类型）；运行期零边。`）。
@@ -193,6 +197,16 @@
   三条都写在同文件注释里；现状唯一实例是
   [`remote.service.ts`](../../packages/zephyr/zephyr-app/src/client/remote/remote.service.ts) 读
   `client-scope-resolver`。
+- **写上游名（alias）的前提是「上游那份与我们的面等价」**：`@Injectable({ name })` 同时管两件事——
+  **adopt**（宿主已有同名服务就用它，我们的行被 `hosted()` 跳过）与 **publish**（让上游按驼峰名读到我们）。
+  等价不是「看起来一样」，而是**可执行的反例**：把我们的 provider 从清单里拿掉再跑一遍，扩展还能跑且行为不变。
+  对不上就别写 alias，否则「少装一行」会变成「装了别人的」且不报错（[债](../../packages/zephyr/zephyr/.agents/debts/20261126-hosted把宿主同名服务当成我们那份.md)、能力对照见 [扩展必须能在两套装配里跑](../../packages/zephyr/zephyr-app/.agents/designs/20261126-扩展必须能在两套装配里跑.md)）。
+  判据：`rg '@Injectable\(\{ name:'` 的每一处，实现若不是 `fromCordis(...)` 适配行，就必须能列出与上游面的逐成员对应；列不出就用派生名自带实现。
+- **发布线的装配清单要自足**：bundle / 应用的 `apply` 不许靠宿主提供它消费的服务——`inject(X)` 必须在
+  「只有本清单的 providers」下能解析。两种坏法要分开看：**解析不到**（宿主缺这条，B 里会挂，响亮）；
+  **解析到但不是我们的实现**（更危险，B 里静默用错，优先处理）。
+  判据：同一份清单用 `bootstrapApplication({ providers })`（不传宿主 `ctx`）boot 一遍，每个 `inject` 都指向我们清单里的那一行；
+  传宿主 `ctx` 时不许用 `ctx as never` 之类的断言绕过 `ProvidersCoverage`。
 
 ## 代码约定
 
