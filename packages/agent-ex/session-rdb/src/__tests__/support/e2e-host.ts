@@ -3,7 +3,7 @@
 //
 // 两处替身都属于**别的域**：模型 / agent 环的响应（`AgentDirectoryStub`：替身实现上游 `AgentRegistry` 的
 // 最小子集 `get` / `list`，编辑编排的「先停 agent、再把用户输入排进重放队列」要一个目录面），与工作区
-// 记录（`FakeWorkspaceRegistry`：成员归属是 workspace 域的事，跨工作区复制只组合它的 `attach`）。
+// 记录（`FakeWorkspaceRegistry`：成员归属是 workspace 域的事，本包只经 `SessionWorkspace` 端口用它）。
 // 本包自己的数据面与装配全是真的。
 //
 // 装 `apiSession: true`（上游会话端点那一整块）时有两个坑，都是踩过的：
@@ -31,11 +31,7 @@ import {
 import { SessionTurnOutline } from "@morlay/dsh-session";
 import { WorkspaceRegistry } from "@morlay/dsh-workspace";
 import { FakeWorkspaceRegistry } from "@morlay/dsh-workspace/testing";
-import {
-  SessionWorkspaceCopyHost,
-  SessionWorkspaceHost,
-  WorkspaceBroadcaster,
-} from "@morlay/dsh-workspace/server";
+import { SessionWorkspaceHost, WorkspaceBroadcaster } from "@morlay/dsh-workspace/server";
 import { provideAttachment } from "@morlay/dsh-attachment";
 import { provideCommand } from "@morlay/dsh-command/server";
 import { provideApiSession } from "@morlay/dsh-conversation/server";
@@ -220,7 +216,7 @@ export interface Host {
   readonly agentDirectory: AgentDirectoryStub;
   /** 本包的控制面：它的目录来自**契约令牌**注入（不是按服务名现读）。 */
   readonly control: SessionAgentControl;
-  /** `workspaceRegistry` 替身：工作区记录不归本包，跨工作区复制只调它的 `attach`。 */
+  /** `workspaceRegistry` 替身：工作区记录不归本包。 */
   readonly workspaces: FakeWorkspaceRegistry;
   /** 库里读一份日志（读库，不读内存）。 */
   eventsOf(id: string): Promise<readonly SessionEvent[]>;
@@ -263,8 +259,7 @@ export async function startHost(options: HostOptions = {}): Promise<Host> {
   // 真 turnOutline 投影：撤回 / 分叉用例要看检查点水位，没有注册的投影就没有可折的单元。
   await ctx.plugin(SessionTurnOutline);
   // 工作区域：注册表是**值条目**（工作区记录不在这里造，用例要哪几个目录就在注册表上 `create` 哪几个），
-  // 上面三行是 workspace 域的宿主行——跨工作区复制现在走编排层（`SessionWorkspaceCopy`：先 `SessionWorkspace`
-  // 认目标与 attach，再让数据面 fork），端点只转发。所以这条链路在用例里也是真的。
+  // 上面这几行是 workspace 域的宿主行（成员归属与 attach 都由 workspace 域自己给）。
   const workspaces = new FakeWorkspaceRegistry();
   const fiber = await mountOnto(ctx, {
     root,
@@ -272,11 +267,7 @@ export async function startHost(options: HostOptions = {}): Promise<Host> {
     services: [{ provide: WorkspaceRegistry, useValue: workspaces }],
   });
   const workspaceRows = await mountRows(
-    [
-      WorkspaceBroadcaster as RowEntry,
-      SessionWorkspaceHost as RowEntry,
-      SessionWorkspaceCopyHost as RowEntry,
-    ],
+    [WorkspaceBroadcaster as RowEntry, SessionWorkspaceHost as RowEntry],
     { dataDir: root, ctx },
   );
 

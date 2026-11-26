@@ -1,14 +1,10 @@
 // 对话管理页的 L3 装配：宿主半（`startHost`：真 wire + 真库 + mock 模型目录）+
 // 浏览器半（真端点客户端 + 真 controller）。页面由用例直接渲染，`face` 从这里拿。
 //
-// 替身只剩两件：工作区列表的客户端快照（工作区记录的 owner 在 workspace 域，跨工作区复制只读它的列表）
-// 与上游 composer 的刷新面。**归档不在这里造假**：`archiveSession` 走 storage 接管那条真写穿
-// （workspace 域的 global → `syncSessionFlags` → 会话行的 `f_archived_at`），与生产同一条路。
-import { mkdir } from "node:fs/promises";
-import { join } from "node:path";
+// 替身只剩一件：上游 composer 的刷新面。**归档不在这里造假**：`archiveSession` 走 storage 接管
+// 那条真写穿（workspace 域的 global → `syncSessionFlags` → 会话行的 `f_archived_at`），与生产同一条路。
 import { asRdbStore } from "@morlay/session-rdb";
 import { SessionController } from "@morlay/dsh-conversation/contract";
-import { WorkspaceController } from "@morlay/dsh-workspace/endpoint";
 import type { WorkspaceDomainState } from "@morlay/dsh-workspace/contract";
 import { clientWithTransport } from "@morlay/zephyr-app/testing";
 import { UiWorkspace } from "@morlay/dsh-conversation/contract";
@@ -22,24 +18,14 @@ import { ConversationManagerController } from "../../ui/conversation-manager/con
 import type { ConversationManagerFace } from "../../ui/conversation-manager/conversation-manager.controller.ts";
 import { SessionAdminEndpointClient } from "../../ui/conversation-manager/session-admin-endpoint.client.ts";
 
-/** 跨工作区复制的目标工作区：真实目录 + 工作区域里的一行（页面从注入列表里看到同一行）。 */
-export interface ManagerTargetWorkspace {
-  readonly id: string;
-  readonly title: string;
-  readonly path: string;
-}
-
 /** 对话管理页的一份全链路装配。 */
 export interface ManagerFlow {
   readonly host: Host;
   readonly face: ConversationManagerFace;
-  readonly targetWorkspace: ManagerTargetWorkspace;
   /** 库里已归档的会话 id：经 storage 接管读 workspace 域（与页面过滤读的是同一份标记）。 */
   archivedSessionIds(): Promise<readonly string[]>;
   dispose(): Promise<void>;
 }
-
-const TARGET_WORKSPACE_TITLE = "目标工作区";
 
 // 归档集合的初值：workspace 域第一次落 global 时的那份空状态（`initialized` 是域的既有字段）。
 const EMPTY_WORKSPACE_STATE: WorkspaceDomainState = {
@@ -110,46 +96,12 @@ const sessionControllerStub = {
  * @returns 宿主面、页面动作面与卸载函数。
  */
 export async function startManagerFlow(): Promise<ManagerFlow> {
-  // 跨工作区复制要走上游 `session/fork`：宿主装配得带 `provideApiSession()` 那一整块，
-  // 否则 `SessionBranchingRdb.fork` 拿不到 `sessionController`（复制会静默失败，列表看起来是空的）。
-  const host = await startHost({ apiSession: true });
-  // 目标工作区：真实目录（workspace 的 attach 会校验 cwd 与目录），并在工作区域里登记一行。
-  // 目录名就是工作区标题（工作区的行按目录名造标题），页面上的选择项因此是可读的那一个。
-  const targetPath = join(host.root, TARGET_WORKSPACE_TITLE);
-  await mkdir(targetPath);
-  const target = await host.workspaces.create(targetPath);
-  const targetWorkspace: ManagerTargetWorkspace = {
-    id: String(target.id),
-    title: TARGET_WORKSPACE_TITLE,
-    path: targetPath,
-  };
-  // 工作区列表的客户端快照替身：返回工作区域里的那几行（页面只读 id 与标题）。
-  const workspaceListStub = {
-    list: {
-      getSnapshot: () => ({
-        items: host.workspaces.rows.map((row) => ({
-          workspaceId: row.id,
-          path: row.path,
-          title: row.title,
-          sessionIds: row.sessionIds,
-          createdAt: row.createdAt,
-          updatedAt: row.updatedAt,
-        })),
-        archivedSessionIds: [],
-        pinnedSessionIds: [],
-        state: "idle" as const,
-        phase: "ready" as const,
-        error: null,
-      }),
-      subscribe: () => () => undefined,
-    },
-  };
+  const host = await startHost();
   // 前端装配：不持有 host 的 `RemoteHandlers`（那是另一个 ctx 的东西），
   // 传输由 `clientWithTransport(host.app, …)` 接到宿主的执行面上。
   const rows: readonly RowEntry[] = [
     { provide: SessionController, useValue: sessionControllerStub },
     { provide: UiWorkspace, useValue: archiveFace(host) },
-    { provide: WorkspaceController, useValue: workspaceListStub },
     SessionAdminEndpointClient,
     ConversationManagerController,
   ];
@@ -158,7 +110,6 @@ export async function startManagerFlow(): Promise<ManagerFlow> {
   return {
     host,
     face: controller.face,
-    targetWorkspace,
     archivedSessionIds: async () => (await workspaceState(host)).archivedSessionIds.map(String),
     async dispose() {
       await app.dispose();

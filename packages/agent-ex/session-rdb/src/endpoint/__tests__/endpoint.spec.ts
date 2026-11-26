@@ -95,28 +95,45 @@ function withModelConfig(log: readonly SessionEvent[]): SessionEvent[] {
 }
 
 describe("sessionEditor 组", () => {
-  test("没有重放入口时 edit 不截断日志：显式失败带码（不允许「截断了却没写回」）", async () => {
+  // edit 现在走「派生」：不再就地截断，父会话的日志在任何失败下都不被动。
+  test("edit 派生失败时父会话日志一条都不动（不再就地截断）", async () => {
     const entry = await start();
-    await seed(entry, "edit-target", withModelConfig(twoTurnLog()));
+    await seed(entry, "edit-target", oneTurnLogStepFirst());
+    const before = (
+      await (async () => {
+        const reader = await entry.persistence.open(SessionId("edit-target"), "read");
+        try {
+          return (await reader.read()).events;
+        } finally {
+          await reader.close();
+        }
+      })()
+    ).map((event) => event.seq);
 
     const result = await entry.handlers.invoke("sessionEditor/edit", {
       request: {
         sessionId: "edit-target",
-        eventSeq: 8,
+        eventSeq: 2,
         blockIndex: 0,
         text: "改过的输入",
-        cascade: "truncate",
+        cascade: "drop",
       },
     });
 
-    // 改过的正文没有落库路径（会话不在运行中）：整条动作失败，日志保持原样。
-    expect(errorCodeOf(result)).toBe("SESSION_EDITOR_REPLAY_UNAVAILABLE");
-
-    const reader = await entry.persistence.open(SessionId("edit-target"), "read");
-    const events = (await reader.read()).events;
-    await reader.close();
-    expect(events).toHaveLength(13);
-    expect(events.some((event) => event.type === "turn/start" && event.data.turn === 2)).toBe(true);
+    // 派生在本装配里起不来（替身 controller 不建真会话）：显式失败，而不是「截断了却没写回」。
+    expect(errorCodeOf(result), "派生失败要带域码").toBeDefined();
+    const after = await (async () => {
+      const reader = await entry.persistence.open(SessionId("edit-target"), "read");
+      try {
+        return (await reader.read()).events;
+      } finally {
+        await reader.close();
+      }
+    })();
+    expect(
+      after.map((event) => event.seq),
+      "父会话日志必须一条不动",
+    ).toEqual(before);
   });
 
   test("rewind 截断到指定边界，响应里没有排队条数", async () => {

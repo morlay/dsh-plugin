@@ -5,7 +5,6 @@
 ## 用法
 
 - 导出：`WorkspaceRegistry` / `DirectoryPickerBackend` 契约与 `WorkspaceControllerRow` / `DirectoryPickerControllerRow` / `SessionWorkspaceHost` 三个 host 行；浏览器半在 `./ui`。
-- 跨域编排：`SessionWorkspaceCopyHost` 实现 `@morlay/dsh-session` 的 `SessionWorkspaceCopy` 端口（把一条会话复制到目标工作区 = `SessionWorkspace` 认目标并 attach + `SessionBranching` 派生/撤销）。它住在这一侧，因为持久化行不许反向依赖 workspace 域。
 - 契约面还出 `WorkspaceId` 品牌铸造（值）与 `WorkspaceRegistryCovered` 覆盖守卫；浏览器侧的数据面契约
   `WorkspaceController`（服务名 `workspaces`）在 `./endpoint`，实现是 `./ui` 的 `WorkspaceControllerDefault`。
 - 装配函数：宿主 `provideWorkspace()` / `provideWorkspaceFiles()`（`./server`）、浏览器半 `provideWorkspaceUi()`（`./ui`，数据面 + 上下文菜单 + 目录选择器）；本包不拥有装配清单。

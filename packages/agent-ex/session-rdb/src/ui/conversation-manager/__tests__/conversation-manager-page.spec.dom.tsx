@@ -104,11 +104,6 @@ async function renderPage(options: {
       total: 0,
       window: { fromSeq: 0, toSeq: 0 },
     })),
-    listWorkspaces: vi.fn(async () => [{ workspaceId: "w-target", title: "目标工作区" }]),
-    copyToWorkspace: vi.fn(async (sessionId: string, workspaceId: string) => ({
-      sessionId: "copy-of-" + sessionId,
-      workspaceId,
-    })),
     organizeData: vi.fn(async () => ({
       stoppedAgents: 0,
       orphanSessions: 0,

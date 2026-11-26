@@ -6,7 +6,6 @@
 import { bootstrapApplication } from "@morlay/zephyr";
 import { provideRenderer, Slots } from "@morlay/zephyr-app/client";
 import { SessionController } from "@morlay/dsh-conversation/contract";
-import { WorkspaceController } from "@morlay/dsh-workspace/endpoint";
 import { UiWorkspace } from "@morlay/dsh-conversation/contract";
 import { Locale, Remote, RemoteTransport } from "@morlay/zephyr-app/client";
 import { describe, expect, test } from "@morlay/session-rdb/testing";
@@ -25,11 +24,6 @@ const sessionsStub = {
 const workspaceStub = {
   archiveSession: async () => undefined,
   unarchiveSession: async () => undefined,
-};
-
-// 工作区列表的客户端快照（管理页的「复制到工作区」选择项读它；owner 在 workspace 域）。
-const workspaceListStub = {
-  list: { getSnapshot: () => ({ items: [] }), subscribe: () => () => {} },
 };
 
 // 字典面：本包在视图 `onInit` 里注册两份字典，这里只记下注册过的 namespace。
@@ -54,7 +48,6 @@ describe("浏览器半的装配面", () => {
         { provide: RemoteTransport, useValue: remoteStub },
         { provide: SessionController, useValue: sessionsStub },
         { provide: UiWorkspace, useValue: workspaceStub },
-        { provide: WorkspaceController, useValue: workspaceListStub },
         { provide: Locale, useValue: localeStub },
         ...provideBetterSessionUi(),
       ],

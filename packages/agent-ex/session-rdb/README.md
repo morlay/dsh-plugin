@@ -29,9 +29,9 @@
   `onBranch`）。两个动作经 `sessionEditor` 组打到宿主；成功后重建该会话的窗口，不整页重载。
 - **对话管理页**：`sidebar.panellist` 的 nav 行与 `main` 的 `conversations` key 成对注册——视图 chip
   （会话 / 统计）切换会话视图（搜索 / 分页 / 子代理、时间与归档筛选 / 归档 / 取消归档 / 批量归档 / 导出 /
-  导出筛选结果 / 覆盖导入 / 复制到工作区 / 单条与批量删除 / 导入为会话 / 批量导入 / 事件定位 / 整理数据 /
+  导出筛选结果 / 覆盖导入 / 单条与批量删除 / 导入为会话 / 批量导入 / 事件定位 / 整理数据 /
   数据体检 / 单会话修复）与用量统计视图。
-  列表、删除（含批量）、导入、导出（含按筛选结果批量导出）、复制到工作区、整理、体检、修复与用量走
+  列表、删除（含批量）、导入、导出（含按筛选结果批量导出）、整理、体检、修复与用量走
   `sessionAdmin` 组；归档、取消归档与批量归档仍委托 `uiWorkspace`（批量归档是页面逐条调用再聚合结果，
   本包不加第二个归档入口）。
   标题行的「数据体检」（`data-action="consistency"`）把报告落到面板上（不一致项逐条 `data-issue`，只报不修）；
@@ -80,13 +80,6 @@
     批量导入的页面入口是同一个文件输入（`multiple`）：选一个文件仍走单条导入（「导入为会话」/ 覆盖导入，
     带 `reading` → `committing` 阶段提示），选多个 zip 一次走 `sessionAdmin/importMany`，好包各落成一条新会话、
     坏包按**选中的文件名**给原因（聚合提示「已导入 N 个会话，M 个失败」）——整批不回滚。
-  - `sessionAdmin/copyToWorkspace`：**编排层的动作，本包只转发**。复制 = `fork`（本包的分支原语
-    `SessionBranching`）+ workspace 域的 `attach`（`SessionWorkspace`），两件事的组合住在
-    `@morlay/dsh-workspace`（`SessionWorkspaceCopy`）：持久化行不认识 workspace，跨域动作不上数据面。
-    子会话的 `cwd` 换成目标工作区路径，源会话原样保留（复制不是移动）；工作区不在注册表给
-    `SESSION_COPY_WORKSPACE_NOT_FOUND`，attach 失败撤掉刚派生的子会话并给 `SESSION_COPY_ATTACH_FAILED`
-    （码由本包端点按端口给的原因映射，文案仍是本域词汇）。行上入口是「复制到工作区」
-    （`data-action="copy"`）：先读工作区快照列表，确认弹窗里选目标工作区（`data-action="copy-confirm"`）再复制。
   - 失败文案只认码（`failure.ts` 的 `failureText`）：`SESSION_NOT_ARCHIVED` / `SESSION_LIVE` /
     `SESSION_CONCURRENT_WRITER` / `SESSION_NOT_FOUND` / `SESSION_IMPORT_*` 各有专属文案，其余码显示宿主原文。
     并发写者折成「该会话正在别处运行；请先停掉那个实例，再重试这次操作。」，不显示库里的位点细节。

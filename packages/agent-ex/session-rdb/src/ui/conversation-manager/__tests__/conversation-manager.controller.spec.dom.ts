@@ -2,7 +2,6 @@
 // 归档与取消归档仍委托 `uiWorkspace`；成功路径刷新会话列表，失败路径带出宿主错误码。
 import { bootstrapApplication } from "@morlay/zephyr";
 import { SessionController } from "@morlay/dsh-conversation/contract";
-import { WorkspaceController } from "@morlay/dsh-workspace/endpoint";
 import { UiWorkspace } from "@morlay/dsh-conversation/contract";
 import { Remote, RemoteTransport } from "@morlay/zephyr-app/client";
 import { describe, expect, test } from "@morlay/session-rdb/testing";
@@ -18,14 +17,9 @@ interface Invocation {
   args: Readonly<Record<string, unknown>>;
 }
 
-// 工作区列表的客户端快照替身：只给 id 与标题（工作区记录的 owner 在 workspace 域）。
-function workspaceListStub(items: readonly { workspaceId: string; title: string }[] = []): unknown {
-  return { list: { getSnapshot: () => ({ items }), subscribe: () => () => undefined } };
-}
-
 async function controllerWith(
   outcome: (endpoint: string) => Promise<unknown>,
-  options: { workspace?: unknown; sessions?: unknown; workspaces?: unknown } = {},
+  options: { workspace?: unknown; sessions?: unknown } = {},
 ): Promise<{
   face: ConversationManagerController["face"];
   calls: Invocation[];
@@ -61,10 +55,6 @@ async function controllerWith(
       {
         provide: SessionController,
         useValue: options.sessions ?? { refresh: async () => undefined },
-      },
-      {
-        provide: WorkspaceController,
-        useValue: options.workspaces ?? workspaceListStub(),
       },
       SessionAdminEndpointClient,
       ConversationManagerController,
@@ -435,33 +425,6 @@ describe("对话管理动作面", () => {
       ]);
       expect(value.window).toEqual({ fromSeq: 0, toSeq: 7 });
       expect(value.items[0]?.snippet).toContain("read");
-    } finally {
-      await dispose();
-    }
-  });
-
-  test("复制到工作区：列表项来自 workspace 域的快照，复制打 sessionAdmin/copyToWorkspace 并刷新", async () => {
-    const sessions = { refresh: vi.fn(async () => undefined) };
-    const { face, calls, dispose } = await controllerWith(
-      async () => ({ ok: true, value: { sessionId: "copy-child", workspaceId: "w-target" } }),
-      {
-        sessions,
-        workspaces: workspaceListStub([{ workspaceId: "w-target", title: "目标工作区" }]),
-      },
-    );
-    try {
-      expect(await face.listWorkspaces()).toEqual([
-        { workspaceId: "w-target", title: "目标工作区" },
-      ]);
-      const copied = await face.copyToWorkspace("s1", "w-target");
-      expect(copied).toEqual({ sessionId: "copy-child", workspaceId: "w-target" });
-      expect(calls).toEqual([
-        {
-          endpoint: "sessionAdmin/copyToWorkspace",
-          args: { request: { sessionId: "s1", workspaceId: "w-target" } },
-        },
-      ]);
-      expect(sessions.refresh).toHaveBeenCalledTimes(1);
     } finally {
       await dispose();
     }

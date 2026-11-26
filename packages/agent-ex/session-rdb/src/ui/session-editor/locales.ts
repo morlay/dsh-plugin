@@ -21,6 +21,8 @@ export const zh = {
   "retry.confirm": "确认重试",
   cancel: "取消",
   "action.failed": "操作失败：会话编辑没有生效，请重试。",
+  // 派生已经成功、只是源会话没归档：不能报成「整个失败」，否则用户会重做一遍、派生出孤儿会话。
+  "action.parentArchiveFailed": "新会话已经派生好了，但旧会话没能归档：列表里它还在。",
 } satisfies Record<string, string>;
 
 // 消息动作字典的 key 集合。
@@ -40,6 +42,8 @@ export const en = {
   "retry.confirm": "Retry",
   cancel: "Cancel",
   "action.failed": "The edit was not applied. Please try again.",
+  "action.parentArchiveFailed":
+    "The new session was forked, but the old one could not be archived; it is still listed.",
 } satisfies Record<SessionEditorKey, string>;
 
 /** 本包字典绑定后的翻译座：键集合就是字典的键集合。 */

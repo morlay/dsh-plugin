@@ -23,7 +23,6 @@ import { bootstrapApplication } from "@morlay/zephyr";
 import type { App, Context, ProviderEntry, TokenClass } from "@morlay/zephyr";
 import {
   SessionBranchRdb,
-  SessionBranchingRdb,
   SessionPersistenceRdb,
   SessionProjectionCacheRdb,
   SessionQueryRdb,
@@ -264,7 +263,6 @@ export async function mountOnto(
       ? []
       : [SessionProjectionCacheRdb as RowEntry]),
     SessionBranchRdb as RowEntry,
-    SessionBranchingRdb as RowEntry,
     SessionQueryRdb as RowEntry,
   ];
 

@@ -13,6 +13,13 @@ import {
 } from "../../../__tests__/support/manager-flow.ts";
 import { renderManagerPage } from "../../../__tests__/support/manager-render.tsx";
 
+// 时间基准固定在**今天本地中午**：自然日窗口的边界距它 12 小时，
+// 这样「滚动 7×24h」与「本地零点算起」的差不会被跨零点/临界 24h 抖掉（那些会造成整包并行下 flaky）。
+const ANCHOR = ((): number => {
+  const at = new Date();
+  at.setHours(12, 0, 0, 0);
+  return at.getTime();
+})();
 async function start(): Promise<ManagerFlow> {
   const flow = await startManagerFlow();
   onTestFinished(() => flow.dispose());
@@ -26,7 +33,7 @@ describe("L3 对话管理页：时间筛选", () => {
     const lower = new Date();
     lower.setHours(0, 0, 0, 0);
     lower.setDate(lower.getDate() - 6);
-    const rollingStart = Date.now() - 7 * 86_400_000;
+    const rollingStart = ANCHOR - 7 * 86_400_000;
     // 滚动窗口包含、自然日窗口不包含的一段：两个下界之间。
     const gap = Math.floor(rollingStart + (lower.getTime() - rollingStart) / 2);
     await seedSessionAt(flow.host, "edge-in", "窗口内的会话", lower.getTime() + 60_000);

@@ -5,7 +5,6 @@
 import { inject, Injectable } from "@morlay/zephyr";
 import { SessionController } from "@morlay/dsh-conversation/contract";
 import { SessionId } from "@morlay/dsh-session/endpoint";
-import { WorkspaceController } from "@morlay/dsh-workspace/endpoint";
 import { UiWorkspace } from "@morlay/dsh-conversation/contract";
 import type {
   SessionBulkDeleteValue,
@@ -41,12 +40,6 @@ export interface ConversationManagerRowsPage {
   readonly pageSize: number;
 }
 
-// 工作区选择项（复制到工作区用）：id 与标题都取 workspace 域自己的列表。
-export interface ConversationWorkspaceOption {
-  readonly workspaceId: string;
-  readonly title: string;
-}
-
 // 导入的阶段：读文件（浏览器侧编码成 base64）→ 写会话（宿主侧新建或整段替换）。
 // 页面按阶段给提示；长任务没有取消面，阶段只是让用户知道走到了哪一步。
 export type ConversationImportStage = "reading" | "committing";
@@ -73,12 +66,6 @@ export interface ConversationManagerFace {
   importMany: (files: readonly File[]) => Promise<SessionImportManyValue>;
   // 事件定位（只读）：条件下推到宿主，回 seq 窗口与命中片段。
   locateEvents: (sessionId: string, query: ConversationLocateQuery) => Promise<SessionLocateValue>;
-  // 工作区选择项与跨工作区复制（复制 = fork + workspace 的 attach，源会话保留）。
-  listWorkspaces: () => Promise<readonly ConversationWorkspaceOption[]>;
-  copyToWorkspace: (
-    sessionId: string,
-    workspaceId: string,
-  ) => Promise<{ readonly sessionId: string; readonly workspaceId: string }>;
   organizeData: () => Promise<SessionOrganizeValue>;
   loadUsage: (range: SessionUsageRange) => Promise<SessionUsageValue>;
   // 体检（只报不修）与坏会话的三个修法。
@@ -168,9 +155,6 @@ export class ConversationManagerController {
 
   private readonly workspace = inject(UiWorkspace);
 
-  // 工作区列表的 owner 是 workspace 域（本包不反查会话库里的投影）。
-  private readonly workspaces = inject(WorkspaceController);
-
   private readonly sessions = inject(SessionController);
 
   readonly face: ConversationManagerFace = {
@@ -188,8 +172,6 @@ export class ConversationManagerController {
     importZip: (file, options) => this.importZip(file, options),
     importMany: (files) => this.importMany(files),
     locateEvents: (sessionId, query) => this.locateEvents(sessionId, query),
-    listWorkspaces: () => this.listWorkspaces(),
-    copyToWorkspace: (sessionId, workspaceId) => this.copyToWorkspace(sessionId, workspaceId),
     organizeData: () => this.organizeData(),
     loadUsage: (range) => this.loadUsage(range),
     checkConsistency: () => this.checkConsistency(),
@@ -309,28 +291,6 @@ export class ConversationManagerController {
     );
     await this.refresh();
     return value.sessionId;
-  }
-
-  // 工作区列表：浏览器侧的快照（workspace 域维护），只取 id 与标题给选择项。
-  private async listWorkspaces(): Promise<readonly ConversationWorkspaceOption[]> {
-    return this.workspaces.list.getSnapshot().items.map((workspace) => ({
-      workspaceId: String(workspace.workspaceId),
-      title: workspace.title,
-    }));
-  }
-
-  private async copyToWorkspace(
-    sessionId: string,
-    workspaceId: string,
-  ): Promise<{ readonly sessionId: string; readonly workspaceId: string }> {
-    const value = unwrap<{ sessionId: string; workspaceId: string }>(
-      await this.endpoint.copyToWorkspace({ sessionId, workspaceId }),
-    );
-    if (typeof value.sessionId !== "string") {
-      throw new ConversationManagerRequestError("复制响应不可用", undefined);
-    }
-    await this.refresh();
-    return value;
   }
 
   private async organizeData(): Promise<SessionOrganizeValue> {

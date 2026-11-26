@@ -166,46 +166,6 @@ describe("L3 对话管理页：按筛选结果批量导出", () => {
   });
 });
 
-describe("L3 对话管理页：跨工作区复制", () => {
-  test("确认并从列表里选目标工作区后，复制出的会话挂在那个工作区上", async () => {
-    const flow = await start();
-    await seedTitledSession(flow.host, "copy-source", "要复制的会话");
-    const container = renderPage(flow);
-
-    await screen.findByText("要复制的会话");
-    fireEvent.click(
-      within(container).getByRole("button", {
-        name: zh["copyNamed"].replace("{title}", "要复制的会话"),
-      }),
-    );
-
-    const dialog = await screen.findByRole("dialog");
-    // 目标工作区来自注入面（工作区列表的 owner 在 workspace 域，页面不直连库）。
-    const options = await within(dialog).findAllByRole("option");
-    expect(options.map((option) => option.textContent)).toContain(flow.targetWorkspace.title);
-    fireEvent.change(within(dialog).getByRole("combobox", { name: zh["copy.workspace"] }), {
-      target: { value: flow.targetWorkspace.id },
-    });
-    fireEvent.click(within(dialog).getByRole("button", { name: zh["copy.confirm"] }));
-
-    // 成员归属由 workspace 域做：attach 收到复制出来的那一条，参数是目标工作区。
-    await waitFor(() => {
-      expect(flow.host.workspaces.attached).toHaveLength(1);
-    });
-    const attached = flow.host.workspaces.attached[0];
-    expect(attached?.workspaceId).toBe(flow.targetWorkspace.id);
-    // 真库断言：子会话在库里、cwd 是目标目录；源会话还在（复制不是移动）。
-    // 不判 `parentSession`：上游 `session/fork` 不往 header 写父引用（血缘只落成继承前缀长度）。
-    expect(await flow.host.headerOf(attached?.sessionId ?? "")).toMatchObject({
-      cwd: flow.targetWorkspace.path,
-    });
-    expect(await flow.host.headerOf("copy-source")).toBeDefined();
-    expect(
-      await screen.findByText(zh["copy.done"].replace("{workspace}", flow.targetWorkspace.title)),
-    ).toBeTruthy();
-  });
-});
-
 describe("L3 对话管理页：体检与修复", () => {
   test("体检把不一致项列在页面上（真库里的漂移，页面可见）", async () => {
     const flow = await start();

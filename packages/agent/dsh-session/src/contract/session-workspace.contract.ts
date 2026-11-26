@@ -26,8 +26,8 @@ export interface SessionWorkspaceTarget {
 /**
  * 目标工作区不在注册表里：`resolve` 的**可判定失败**。
  *
- * 为什么要一个类：编排（复制到工作区）要按原因给不同的 wire 域码，「没这个工作区」与「解析失败」
- * 不能混成一条；调用方按 `instanceof` 判，不解析文案。
+ * 为什么要一个类：「这个工作区不存在」与「解析本身失败」不能混成一条——建会话的调用方要能
+ * 按 `instanceof` 分开处理（前者是用户可选的输入问题，后者是装配问题），不解析文案。
  */
 export class SessionWorkspaceNotFoundError extends Error {
   constructor(message: string) {

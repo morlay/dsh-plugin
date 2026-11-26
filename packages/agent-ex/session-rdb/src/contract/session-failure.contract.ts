@@ -5,7 +5,7 @@
 // 由 `./endpoint` 转出一份（那里是「两端共用的值/类型」面）。
 //
 // 按能力分组：读（QUERY_*）、导入（IMPORT_*）、编辑（EDITOR_*）、落盘（CONCURRENT_WRITER / EVENT_REJECTED）、
-// 管理面（NOT_FOUND / LIVE / NOT_ARCHIVED / 整理 / 修法 / 列表与用量的入参 / 跨工作区复制）、
+// 管理面（NOT_FOUND / LIVE / NOT_ARCHIVED / 整理 / 修法 / 列表与用量的入参）、
 // 库层（STORAGE_INCOMPATIBLE）。
 export type SessionStoreFailure =
   // 读面：目标不存在 / 查询参数不合法 / 搜索没开。
@@ -37,9 +37,6 @@ export type SessionStoreFailure =
   | "SESSION_REPAIR_INVALID_ACTION"
   | "SESSION_ROWS_INVALID_PAGE"
   | "SESSION_USAGE_INVALID_RANGE"
-  // 跨工作区复制：目标工作区不在注册表 / workspace 域拒绝了 attach。
-  | "SESSION_COPY_WORKSPACE_NOT_FOUND"
-  | "SESSION_COPY_ATTACH_FAILED"
   // 库层：版本或身份对不上（这份库不是本构建认识的会话库）。
   | "SESSION_STORAGE_INCOMPATIBLE"
   // 编辑面：重放面不可用。

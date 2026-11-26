@@ -3,6 +3,9 @@ import type { AssistantMessage, UserMessage } from "@morlay/dsh-agent/contract";
 import { SessionId, SessionSeq } from "@morlay/dsh-session/contract";
 import type { Session, SessionEvent } from "@morlay/dsh-session/contract";
 import { SessionControllerService } from "@morlay/dsh-conversation/contract";
+import { deriveSessionAt } from "./derive.ts";
+import { AgentDirectory } from "@morlay/dsh-agent/contract";
+import { WorkspaceRegistry } from "@morlay/dsh-workspace";
 import { SessionPersistence } from "@morlay/dsh-session-persistence";
 import { SessionStore } from "@morlay/dsh-session";
 import { inject, Injectable, Logger, type Context, type OnInit } from "@morlay/zephyr";
@@ -85,8 +88,39 @@ export class SessionEditorDefault extends SessionEditor implements OnInit {
     await this.branch.rewind(id, toBoundary, signal);
   }
 
+  // 编辑 = 派生：锚点换算留在这里（`atSeq` 一个数字），派生 + 追加 + 归档归编排层的函数。
   edit(request: SessionEditRequest, signal?: AbortSignal): Promise<SessionEditorValue> {
-    return this.branchOperation(request, signal);
+    return this.deriveOperation(request, signal);
+  }
+
+  // 五个动作接进派生之后，这里只做「消息 / 轮次 → 切点 seq」的换算，不碰存储、不碰轮配对。
+  private async deriveOperation(
+    request: SessionEditRequest,
+    signal?: AbortSignal,
+  ): Promise<SessionEditorValue> {
+    signal?.throwIfAborted();
+    const sessionId = toSessionId(request.sessionId);
+    const events = await this.readEvents(sessionId, signal);
+    const plan = editPlan(request, closedTurns(events));
+    const row = this.row;
+    const derived = await deriveSessionAt(
+      {
+        controller: row?.get("sessionController", false) as SessionControllerService | undefined,
+        agents: row?.get("agent-directory", false) as AgentDirectory | undefined,
+        workspaces: row?.get("workspaceRegistry", false) as WorkspaceRegistry | undefined,
+        warn: (message) => this.logger.warn(message),
+      },
+      sessionId,
+      // 切点是「被编辑那条之前」：`atSeq` 是含边界的，`targetSeq` 是那条消息自己的 seq。
+      // 它是会话第一条时没有可保留的前缀，交给上游 `session/create`（空前缀）。
+      plan.targetSeq === 0 ? undefined : plan.targetSeq - 1,
+      plan.queuedUsers,
+    );
+    return {
+      sessionId: derived.sessionId,
+      queuedTurns: plan.queuedUsers.length,
+      live: true,
+    };
   }
 
   reroll(request: SessionRerollRequest, signal?: AbortSignal): Promise<SessionEditorValue> {

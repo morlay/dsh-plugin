@@ -62,8 +62,10 @@
   不是「我们的实现内部调上游」（后者仍是一层要跟的壳）。
   判据：逐个成员问「它承载了什么上游没有的语义」——答不出就删，答得出就只留那一句。
   实例（同一次改动里两侧的结论不同，别按文件一刀切）：`SessionBranch.forkFrom` 的**实现**答不出（剪）；
-  `SessionBranching.fork` 里「fork 时换 cwd」那一句答得出（留，且只留那一句）——`Workspace.attachSession`
+  当时的 `SessionBranching.fork` 里「fork 时换 cwd」那一句答得出（留，且只留那一句）——`Workspace.attachSession`
   校验的是**存储 header 的 cwd**，而上游 `session/fork` 固定用源会话的 cwd 且没有改 cwd 的面。
+  注意「答得出」只说明它不是空壳，**不说明产品要它**：那一句最终随端口一起删掉（产品决定不做那个动作，
+  见[不做跨工作区复制](../adrs/20261126-不做跨工作区复制.md)）。
 - **换上游抽象时逐参数比对语义，不只比对签名**：签名一样 ≠ 语义一样。
   `atSeq: number` 两边都是 number，但「吸附到下一个 `turn/end`」与上游的「精确 inclusive」决定切在哪一条
   事件上；省略时的默认边界也不同（我们取最后一个 `turn/end`，上游还取它之后的独立事件）。
@@ -215,10 +217,14 @@
   服务若可能挂在**后一段清单**里、或可能被 `without` 剔除，就改成**调用时读**：`onInit(ctx)` 存 ctx，
   用 `ctx.get("<契约派生名>", false)` 取，并把「它为什么是晚挂载的」写进同文件注释。
   **判不出「必然就绪」就用调用时读** —— 装配期求值的错只在后挂载时暴露，而那是最难查的一类。
+  **跨包消费 + 提供方各自 `apply`（app 清单 vs bundle）→ 不用判，直接调用时读**：bundle 形态下两段是常态，
+  形状就能判。实例：[`editor/service.ts`](../../packages/agent-ex/session-rdb/src/editor/service.ts) 里同一行的两侧结论不同——
+  上游会话端点行在**另一段清单**里，所以按名字在**调用时**读；目录面（`SessionAgentControl`）由同一份清单的
+  拓扑排序保证，可以 `inject.optional`。
   正例：[`branch/index.ts`](../../packages/agent-ex/session-rdb/src/data/store/branch/index.ts) 的 `lookup`
-  （三条理由逐条写明，其中一条正是「晚挂载」）；反例：`session-rdb/src/server/session-branching.service.ts`
-  的 `inject.optional(SessionControllerService)` —— 会话端点行在另一段清单里，装配期读到 `undefined`，
-  症状是「派生报『装配里没有 sessionController』」，改成 `onInit` 存 ctx + 调用时读才通。
+  （三条理由逐条写明，其中一条正是「晚挂载」）；**踩过的形状**：对另一段清单里的服务写
+  `inject.optional(SessionControllerService)`，装配期读到 `undefined`，症状是「派生报『装配里没有 sessionController』」，
+  改成 `onInit` 存 ctx + 调用时读才通（那条派生链已删，形状仍成立）。
   判据：`rg -n 'inject.optional' <包>/src` 的每一处都要能说出「它装配期为什么必然就绪」；说不出就改。
 - **写上游名（alias）的前提是「上游那份与我们的面等价」**：`@Injectable({ name })` 同时管两件事——
   **adopt**（宿主已有同名服务就用它，我们的行被 `hosted()` 跳过）与 **publish**（让上游按驼峰名读到我们）。

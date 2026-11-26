@@ -115,18 +115,6 @@ export interface SessionImportManyValue {
   readonly items: readonly SessionImportManyItem[];
 }
 
-// 跨工作区复制：在目标工作区里派生一个新会话（源会话保留）。
-export interface SessionCopyWorkspaceRequest {
-  readonly sessionId: string;
-  readonly workspaceId: string;
-}
-
-export interface SessionCopyWorkspaceValue {
-  // 新派生的子会话。
-  readonly sessionId: string;
-  readonly workspaceId: string;
-}
-
 export interface SessionOrganizeValue {
   readonly stoppedAgents: number;
   readonly orphanSessions: number;
@@ -282,13 +270,6 @@ export class SessionAdminEndpoint {
   @RemoteMethod()
   async export(_request: SessionExportRequest): Promise<RemoteResultWire<SessionExportValue>> {
     throw new Error("sessionAdmin/export：契约类未实现（宿主侧要在子类里实现它）");
-  }
-
-  @RemoteMethod()
-  async copyToWorkspace(
-    _request: SessionCopyWorkspaceRequest,
-  ): Promise<RemoteResultWire<SessionCopyWorkspaceValue>> {
-    throw new Error("sessionAdmin/copyToWorkspace：契约类未实现（宿主侧要在子类里实现它）");
   }
 
   @RemoteMethod()

@@ -167,10 +167,7 @@ export class SessionEndpoint {
    * @returns 基线快照与后续事件帧。
    */
   @RemoteMethod({ mode: "stream", parameters: ["request"] })
-  follow(
-    _request: SessionFollowRequest,
-    _signal: AbortSignal,
-  ): AsyncIterable<SessionFollowFrame> {
+  follow(_request: SessionFollowRequest, _signal: AbortSignal): AsyncIterable<SessionFollowFrame> {
     throw new Error("session/follow：契约类未实现（宿主侧要在子类里实现它）");
   }
 
@@ -374,10 +371,7 @@ export class SessionEndpoint {
    * @returns 逐帧的状态。
    */
   @RemoteMethod({ mode: "stream", parameters: ["request"] })
-  observeState(
-    _request: SessionStateRequest,
-    _signal: AbortSignal,
-  ): AsyncIterable<SessionState> {
+  observeState(_request: SessionStateRequest, _signal: AbortSignal): AsyncIterable<SessionState> {
     throw new Error("session/observeState：契约类未实现（宿主侧要在子类里实现它）");
   }
 
@@ -389,7 +383,8 @@ export class SessionEndpoint {
   @RemoteMethod({ parameters: ["request"] })
   async wait(_request: SessionWaitRequest): Promise<SessionWaitValue> {
     throw new Error("session/wait：契约类未实现（宿主侧要在子类里实现它）");
-  }}
+  }
+}
 /** 本组覆盖的 **unary** 端点（显式列出：按 `keyof` 取会放过「契约掉了一个端点」）。 */
 type UnaryEndpoints =
   | "list"
@@ -414,7 +409,12 @@ type UnaryEndpoints =
   | "wait";
 
 /** 本组覆盖的**流式**端点。 */
-type StreamEndpoints = "follow" | "control" | "observeEvent" | "observeProjections" | "observeState";
+type StreamEndpoints =
+  | "follow"
+  | "control"
+  | "observeEvent"
+  | "observeProjections"
+  | "observeState";
 
 /**
  * 上游 `session` 的 **wire 面**：宿主类 `SessionController` 的三步投影（规则与出处见

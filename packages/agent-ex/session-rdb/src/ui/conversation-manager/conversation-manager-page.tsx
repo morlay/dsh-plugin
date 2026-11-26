@@ -34,7 +34,6 @@ import { ConversationManagerRequestError } from "./conversation-manager.controll
 import type {
   ConversationImportStage,
   ConversationManagerFace,
-  ConversationWorkspaceOption,
 } from "./conversation-manager.controller.ts";
 import { ConsistencyPanel } from "./consistency-panel.tsx";
 import { LocateModal } from "./locate-modal.tsx";
@@ -138,8 +137,6 @@ export function ConversationManagerPage({
   importZip,
   importMany,
   locateEvents,
-  listWorkspaces,
-  copyToWorkspace,
   organizeData,
   loadUsage,
   checkConsistency,
@@ -169,12 +166,6 @@ export function ConversationManagerPage({
   const [repairing, setRepairing] = useState<ConversationRow | null>(null);
   // 正在定位事件的会话（只读入口，条件是弹窗里的事）。
   const [locating, setLocating] = useState<ConversationRow | null>(null);
-  // 正在等确认的跨工作区复制：源会话、可选的目标工作区（null 表示还在读）、当前选择。
-  const [copySource, setCopySource] = useState<ConversationRow | null>(null);
-  const [copyWorkspaces, setCopyWorkspaces] = useState<
-    readonly ConversationWorkspaceOption[] | null
-  >(null);
-  const [copyWorkspaceId, setCopyWorkspaceId] = useState("");
   const [importStage, setImportStage] = useState<ConversationImportStage | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const fileIntent = useRef<FileIntent>({ kind: "new" });
@@ -365,40 +356,6 @@ export function ConversationManagerPage({
     feedback.run(action, {
       onSettled: () => {
         setImportStage(null);
-      },
-      onSuccess: () => {
-        reloadRows();
-        focusHeading();
-      },
-    });
-  };
-
-  // 跨工作区复制：先读工作区列表（owner 在 workspace 域），确认后由宿主的 fork + attach 组合完成。
-  const openCopy = (row: ConversationRow): void => {
-    setCopySource(row);
-    setCopyWorkspaces(null);
-    setCopyWorkspaceId("");
-    feedback.clear();
-    void listWorkspaces().then(
-      (options) => {
-        setCopyWorkspaces(options);
-      },
-      (error: unknown) => {
-        setCopySource(null);
-        feedback.reject(describeFailure(error));
-      },
-    );
-  };
-
-  const runCopy = (row: ConversationRow, workspaceId: string): void => {
-    const workspace = copyWorkspaces?.find((option) => option.workspaceId === workspaceId);
-    const copied = copyToWorkspace(row.id, workspaceId).then((value) => {
-      feedback.notify(t("copy.done", { workspace: workspace?.title ?? workspaceId }));
-      return value;
-    });
-    feedback.run(copied, {
-      onSettled: () => {
-        setCopySource(null);
       },
       onSuccess: () => {
         reloadRows();
@@ -962,18 +919,6 @@ export function ConversationManagerPage({
                           <Button
                             variant="outline"
                             size="sm"
-                            data-action="copy"
-                            disabled={feedback.busy}
-                            aria-label={t("copyNamed", { title: row.title })}
-                            onClick={() => {
-                              openCopy(row);
-                            }}
-                          >
-                            {t("copyWorkspace")}
-                          </Button>
-                          <Button
-                            variant="outline"
-                            size="sm"
                             data-action="replace"
                             disabled={feedback.busy || importStage !== null}
                             aria-label={t("importReplaceNamed", { title: row.title })}
@@ -1201,68 +1146,6 @@ export function ConversationManagerPage({
           </>
         }
       />
-      <Modal
-        open={copySource !== null}
-        onClose={() => {
-          setCopySource(null);
-        }}
-        title={t("copy.title")}
-        closeLabel={t("close")}
-        description={t("copy.description")}
-        footer={
-          <>
-            <Button
-              variant="ghost"
-              disabled={feedback.busy}
-              onClick={() => {
-                setCopySource(null);
-              }}
-            >
-              {t("confirmCancel")}
-            </Button>
-            <Button
-              variant="primary"
-              data-action="copy-confirm"
-              disabled={feedback.busy || copyWorkspaceId === ""}
-              aria-busy={feedback.busy}
-              onClick={() => {
-                const source = copySource;
-                if (source === null || copyWorkspaceId === "") return;
-                runCopy(source, copyWorkspaceId);
-              }}
-            >
-              {t("copy.confirm")}
-            </Button>
-          </>
-        }
-      >
-        {copyWorkspaces === null ? (
-          <Text as="p" size="sm" tone="tertiary">
-            {t("copy.loading")}
-          </Text>
-        ) : (
-          <label className={frameCss.copyField}>
-            <Text size="sm" tone="tertiary">
-              {t("copy.workspace")}
-            </Text>
-            <select
-              data-copy-workspace=""
-              aria-label={t("copy.workspace")}
-              value={copyWorkspaceId}
-              onChange={(event) => {
-                setCopyWorkspaceId(event.currentTarget.value);
-              }}
-            >
-              <option value="">{t("copy.placeholder")}</option>
-              {copyWorkspaces.map((workspace) => (
-                <option key={workspace.workspaceId} value={workspace.workspaceId}>
-                  {workspace.title}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-      </Modal>
       <RepairModal
         title={repairing === null ? null : repairing.title}
         busy={feedback.busy}

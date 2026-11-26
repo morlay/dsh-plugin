@@ -8,16 +8,13 @@
 // 「可能没有提供者」，不是「可以不按依赖序」）。代价是**提供者必须排在会话行之前**——手动
 // `ctx.plugin(...)` 晚挂载的宿主拿不到它，各调用点都有退化路径（见 archivedSessionIds）。
 //
-// **本行不认识 workspace 域**：跨域动作（把一条会话复制到目标工作区）不在持久化行上——它要同时用
-// `SessionBranching`（本域的分支原语）与 `SessionWorkspace`（workspace 域的 attach），那是编排职责，
-// 住在 `@morlay/dsh-workspace`（见 `SessionWorkspaceCopy` 端口）。本行只留本域能力：读写日志、
-// 建会话、派生原语与它的补偿删除。
+// **本行不认识 workspace 域**：跨域动作（挂工作区、认目录）不在持久化行上——那是编排职责，住在
+// `@morlay/dsh-workspace`（见 `SessionWorkspace` 端口）。本行只留本域能力：读写日志、建会话、
+// 派生原语与它的补偿删除。
 //
 // **装配期错误的约定**（本文件与 query.ts 一致）：清单里缺本包依赖的服务是装配错误，抛裸 `Error` 并以
 // `session-rdb: ` 开头（它不是域失败，不该占一个 wire 域码）；只有运行期失败才带 `SessionStoreError` 的域码。
-import { randomUUID } from "node:crypto";
-import { SessionId, SessionLogOffset, type SessionHeader } from "@morlay/dsh-session/contract";
-import { rowToMeta } from "../data/store/log/rows.ts";
+import { SessionId, SessionLogOffset } from "@morlay/dsh-session/contract";
 import type { SessionPersistenceCreateOptions } from "@morlay/dsh-session-persistence/contract";
 import { inject, Injectable, type Context, type OnInit, type OnDispose } from "@morlay/zephyr";
 import { SessionAgentControl } from "../contract/session-agent-control.contract.ts";
@@ -264,37 +261,6 @@ export class SessionPersistenceRdb
     this.liveRouting?.forget(id);
     const referenced = await this.backendOf().transaction((tx) => tx.deleteSession(id));
     await this.ops.repairDeletedSession(id, referenced);
-  }
-
-  /**
-   * 把一条会话的 **cwd** 挪到目标目录（跨工作区复制用：上游 `session/fork` 固定继承源会话的 cwd）。
-   *
-   * 上游没有「改已存在会话的 cwd」的面，所以这一处是本包独有的语义。四处必须一起改，少一处就会漂：
-   * ① 存储行的 `f_cwd`——工作区 attach 校验读的是它；
-   * ② 活 `Session` 的内存 header——`live-routing` 的「已落库 cwd 与内存不一致」校验读它；
-   * ③ 写句柄的 header——`appendBatch` 每次都 `upsertSession(handle.header)`，不改就会把旧 cwd 写回去；
-   * ④ 调用方负责把子会话从**源**工作区 detach（工作区归属是 workspace 域的事，本行不认识它）。
-   * @param id - 会话身份。
-   * @param cwd - 目标目录（绝对路径）。
-   */
-  async rehomeSession(id: string, cwd: string): Promise<void> {
-    await this.opened;
-    const sessionId = SessionId(id);
-    const nextHeader = (header: SessionHeader): SessionHeader => ({ ...header, cwd });
-    const live = this.sessions.get(sessionId);
-    if (live !== undefined) Reflect.set(live, "header", nextHeader(live.header));
-    const writer = this.tracker.writerOf(sessionId);
-    if (writer !== undefined) Reflect.set(writer, "header", nextHeader(writer.header));
-    const row = await this.backendOf().reads.getSession(sessionId);
-    if (row === undefined) return;
-    const inheritedEventCount = SessionLogOffset(row.fSeedLength ?? 0);
-    await this.backendOf().transaction(async (tx) => {
-      await tx.upsertSession(
-        { meta: nextHeader(rowToMeta(row)), inheritedEventCount },
-        randomUUID(),
-      );
-      await tx.bumpRevision(sessionId);
-    });
   }
 
   private async stopAgent(id: SessionId): Promise<void> {
