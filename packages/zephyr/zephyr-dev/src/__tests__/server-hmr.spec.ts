@@ -18,7 +18,11 @@ const POLL_MS = 5;
 function hmrWith(inFlight: () => number): ServerHmr {
   const hmr = new ServerHmr({ pollMs: POLL_MS });
   Object.assign(hmr, {
-    mux: { inFlight },
+    // 传输层的判据在**调用时**按名读（`ctx.get("mux-server", false)`，理由见那个字段的注释）：
+    // 这里给一份同形的最小 ctx 面，`get` 的语义与真的那一份一致（没有这条服务就是 `undefined`）。
+    rowCtx: {
+      get: (name: string) => (name === "mux-server" ? { inFlight } : undefined),
+    },
     logger: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} },
     clientAssets: { onServerSourceChange: () => () => {} },
     // 各域的忙碌判据：本文件在需要时自己塞实现（默认一条都没有 = 空闲）。
@@ -152,7 +156,8 @@ describe("ServerHmr", () => {
     "装配面不装 MuxServer 时换树行照样装得上，按各域 IdleGuard 判空闲",
     { timeout: 5_000 },
     async () => {
-      // 应用清单的 wire 载体交回上游之后不再装 MuxServer：传输层那条判据跟着消失，
+      // 这份装配只装换树行、没有 wire 载体（`MuxServer` 由应用清单提供，见
+      // `apps/zephyr-custom/src/zephyr.provide.ts` 的 `provideMuxServer()`）：传输层那条判据缺席，
       // 剩下的空闲判据是各域登记的 IdleGuard。
       const app = await bootstrapApplication({
         providers: [...provideServerHmr()],

@@ -23,12 +23,15 @@ interface LocalDescriptor {
   readonly method?: string;
   /** `"stream"` 表示逐帧产出（`workspace/follow` 这类）。 */
   readonly mode?: string;
+  /** 声明了取消参数（`signal`）的 unary 方法：宿主会读 `signal.aborted`，面必须给一个。 */
+  readonly cancellation?: unknown;
 }
 
 /** 一条端点的执行面（`(endpoint, payload) => 结果`）：host 装配里的 `RemoteHandlers.invoke`。 */
 export type EndpointInvoker = (
   endpoint: string,
   payload: Readonly<Record<string, unknown>>,
+  signal?: AbortSignal,
 ) => Promise<unknown>;
 
 /**
@@ -133,7 +136,16 @@ export class LocalRemote extends Remote implements OnInit {
         descriptor.mode === "stream"
           ? (request?: unknown, signal?: AbortSignal): unknown =>
               this.streamHandle(endpoint, { request }, signal)
-          : (request?: unknown): Promise<unknown> => this.unary(endpoint, { request });
+          : (request?: unknown, signal?: AbortSignal): Promise<unknown> =>
+              // 上游 unary 方法声明了 `cancellation` 时宿主会读 `signal.aborted`：
+              // 调用方没给就铸一个「永不 abort」的（**不补超时**，与 `remote.service.ts` 同一条规则）。
+              this.unary(
+                endpoint,
+                { request },
+                descriptor.cancellation === undefined
+                  ? undefined
+                  : (signal ?? new AbortController().signal),
+              );
       Reflect.set(this, namespace, face);
       added.push(namespace);
       this.namespaceLive.add(namespace);
@@ -245,9 +257,10 @@ export class LocalRemote extends Remote implements OnInit {
   private async unary(
     endpoint: string,
     payload: Readonly<Record<string, unknown>>,
+    signal?: AbortSignal,
   ): Promise<unknown> {
     try {
-      const value = await this.call(endpoint, payload);
+      const value = await this.call(endpoint, payload, signal);
       if (value !== null && typeof value === "object" && "ok" in value) return value;
       return { ok: true, value };
     } catch (error) {

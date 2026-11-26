@@ -9,8 +9,7 @@
 // `ctx.plugin(...)` 晚挂载的宿主拿不到它，各调用点都有退化路径（见 archivedSessionIds）。
 //
 // **本行不认识 workspace 域**：跨域动作（挂工作区、认目录）不在持久化行上——那是编排职责，住在
-// `@morlay/dsh-workspace`（见 `SessionWorkspace` 端口）。本行只留本域能力：读写日志、建会话、
-// 派生原语与它的补偿删除。
+// `@morlay/dsh-workspace`（见 `SessionWorkspace` 端口）。本行只留本域能力：读写日志、建会话、派生原语。
 //
 // **装配期错误的约定**（本文件与 query.ts 一致）：清单里缺本包依赖的服务是装配错误，抛裸 `Error` 并以
 // `session-rdb: ` 开头（它不是域失败，不该占一个 wire 域码）；只有运行期失败才带 `SessionStoreError` 的域码。
@@ -242,25 +241,6 @@ export class SessionPersistenceRdb
   // 覆盖导入等整段替换内存 log 的路径复用 rewind 的失效钩子；钩子的实现在分支行（它读投影与 token-meter）。
   resetLiveDerivedState(session: unknown): void {
     derivedStateResetter(this.branchRow)?.(session);
-  }
-
-  // 补偿删除：派生已经完成但后续步骤（attach）失败时用（不是「已归档才能删」的用户删除，那条守卫不适用）。
-  //
-  // 上游 `session/fork` 派出来的子会话是**活**会话，只删行会留下僵尸：它下一次 append 会把行写回来。
-  // 所以顺序是「先停产出者（cancel + whenIdle）→ 再关写入点（写句柄）→ 最后清记账并删行」。
-  // 停会话不靠 disposer：上游 `AgentHandle.dispose()` 只给创建者，`agents.get(id)` 只回裸 `Agent`。
-  async discardDerivedSession(id: string): Promise<void> {
-    return await this.dropDerivedSession(SessionId(id));
-  }
-
-  private async dropDerivedSession(id: SessionId): Promise<void> {
-    await this.stopAgent(id);
-    const writer = this.tracker.writerOf(id);
-    if (writer !== undefined) await writer.close();
-    // fork 给子会话登记过「复用父会话的事件行」：删掉它时一并清掉，免得同 id 之后再落写去复用。
-    this.liveRouting?.forget(id);
-    const referenced = await this.backendOf().transaction((tx) => tx.deleteSession(id));
-    await this.ops.repairDeletedSession(id, referenced);
   }
 
   private async stopAgent(id: SessionId): Promise<void> {

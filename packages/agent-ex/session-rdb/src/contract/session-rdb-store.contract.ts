@@ -180,10 +180,6 @@ export interface SessionRdbStore {
   // 批量导入：逐条把 zip 落成新会话，逐条结算（坏包不影响其它包）。
   importMany(zips: readonly Uint8Array[]): Promise<SessionImportBatchResult>;
 
-  // 撤掉一条**派生出来**的会话（派生失败时的补偿）：不走「已归档才能删」那条用户删除守卫，
-  // 派生账目（复用的事件行登记与派生统计）一起清。
-  discardDerivedSession(id: string): Promise<void>;
-
   // 回收孤儿会话与事件行，重算派生统计，再 VACUUM。
   organize(): Promise<SessionOrganizeReport>;
 

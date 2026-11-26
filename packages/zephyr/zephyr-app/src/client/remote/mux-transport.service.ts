@@ -25,8 +25,8 @@ export class MuxTransportDefault extends RemoteTransport {
     this.face = face;
   }
 
-  async invoke(endpoint: string, payload: object): Promise<unknown> {
-    return await this.face.invoke(endpoint, payload);
+  async invoke(endpoint: string, payload: object, signal?: AbortSignal): Promise<unknown> {
+    return await this.face.invoke(endpoint, payload, signal);
   }
 
   openStream(endpoint: string, payload: object, signal: AbortSignal): RemoteStreamFace {

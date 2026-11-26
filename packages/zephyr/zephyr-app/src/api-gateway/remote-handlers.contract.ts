@@ -9,7 +9,10 @@
 import { Injectable } from "@morlay/zephyr";
 
 /** 一个 Remote 方法的处理器。 */
-export type RemoteHandler = (args: Readonly<Record<string, unknown>>) => Promise<unknown>;
+export type RemoteHandler = (
+  args: Readonly<Record<string, unknown>>,
+  signal?: AbortSignal,
+) => Promise<unknown>;
 
 /**
  * 一个流式 Remote 方法的处理器：逐帧产出，`signal` 被取消时应当结束。
@@ -74,7 +77,11 @@ export abstract class RemoteHandlers {
    * @param args - 命名参数。
    * @returns 处理器结果。
    */
-  abstract invoke(endpoint: string, args: Readonly<Record<string, unknown>>): Promise<unknown>;
+  abstract invoke(
+    endpoint: string,
+    args: Readonly<Record<string, unknown>>,
+    signal?: AbortSignal,
+  ): Promise<unknown>;
 
   /**
    * 订阅一条事件频道。

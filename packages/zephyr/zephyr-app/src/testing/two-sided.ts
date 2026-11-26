@@ -42,14 +42,22 @@ export interface TwoSided {
 export function hostInvokerOf(host: App) {
   const handlers = host.get(RemoteHandlers);
   const gateway = host.tryGet(TypertGateway);
-  return async (endpoint: string, payload: Readonly<Record<string, unknown>>) => {
+  return async (endpoint: string, payload: Readonly<Record<string, unknown>>, signal?: AbortSignal) => {
     // 路由与线上同一口径：自研 `@RemoteGroup` 在 `RemoteHandlers` 里，上游 `@Remote` 服务
     // （`terminal/*`、`settings/*` 这些适配行）在 typert 网关上。少了后一条，全链路用例只能看见自研组。
-    if (handlers.has(endpoint)) return handlers.invoke(endpoint, payload);
-    if (gateway === undefined) return handlers.invoke(endpoint, payload);
-    const result = await gateway.dispatchWire(endpoint, { args: payload }, AbortSignal.timeout(30_000), {
+    if (handlers.has(endpoint)) return handlers.invoke(endpoint, payload, signal);
+    if (gateway === undefined) return handlers.invoke(endpoint, payload, signal);
+    // 上游 unary 方法在 descriptor 上声明 `cancellation` 时要读 `signal.aborted`：
+    // 调用方没给就铸一个「永不 abort」的（**不是超时**——上游没要求超时）。
+    // peer 是上游的 `PeerScope`：`assertPeerLive` 读它的 `signal`（`gateway/src/index.ts:1284`），
+    // remote 事件那条路读 `principal`。缺一个就会报 `reading 'signal'` / `reading 'principal'`——
+    // 那不是逻辑错，是替身缺字段。
+    const peer = {
       kind: "host",
-    } as never);
+      signal: signal ?? new AbortController().signal,
+      principal: { kind: "owner" },
+    } as never;
+    const result = await gateway.dispatchWire(endpoint, { args: payload }, signal ?? new AbortController().signal, peer);
     if (result.ok) return result.value;
     throw new Error(`[remote] ${endpoint} 失败：${result.error.code}：${result.error.message}`);
   };

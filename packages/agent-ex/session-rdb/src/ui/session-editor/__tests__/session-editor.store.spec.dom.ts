@@ -15,7 +15,11 @@ interface Invocation {
 }
 // 假 remote：只实现转发要用的 `invoke`，记录每一次端点调用。
 function fakeRemote(outcome: () => Promise<unknown>): {
-  remote: { invoke(endpoint: string, args: Readonly<Record<string, unknown>>): Promise<unknown> };
+  remote: {
+    invoke(endpoint: string, args: Readonly<Record<string, unknown>>): Promise<unknown>;
+    /** 上游 `session` 面：分叉直接调它。 */
+    session: { fork(request: Readonly<Record<string, unknown>>): Promise<unknown> };
+  };
   calls: Invocation[];
 } {
   const calls: Invocation[] = [];
@@ -26,6 +30,14 @@ function fakeRemote(outcome: () => Promise<unknown>): {
         calls.push({ endpoint, args });
         return outcome();
       },
+      // `remote.session` 那一面：分叉是**上游能力**，转发行不再走 `sessionEditor/fork` 端点。
+      session: {
+        fork: async (request: Readonly<Record<string, unknown>>) => {
+          calls.push({ endpoint: "session/fork", args: request });
+          return outcome();
+        },
+      },
+      // 其余动作（retry / recall）暂时仍走端点。
     },
   };
 }
@@ -185,7 +197,7 @@ describe("SessionEditorStore 的动作闭环", () => {
       await dispose();
     }
   });
-  test("fork 打到 sessionEditor/fork 并带会话与消息位置，成功后重建窗口", async () => {
+  test("fork 打到上游 session/fork 并带会话与消息位置，成功后重建窗口", async () => {
     const { sessions, counts } = fakeSessions();
     const { store, calls, dispose } = await storeWith(
       async () => ({ ok: true, value: { sessionId: "child", queuedTurns: 0 } }),
@@ -193,9 +205,7 @@ describe("SessionEditorStore 的动作闭环", () => {
     );
     try {
       expect(await store.faceOf("s1").fork(8)).toBe(true);
-      expect(calls).toEqual([
-        { endpoint: "sessionEditor/fork", args: { request: { sessionId: "s1", atSeq: 8 } } },
-      ]);
+      expect(calls).toEqual([{ endpoint: "session/fork", args: { sessionId: "s1", atSeq: 8 } }]);
       expect(counts.resyncs).toBe(1);
     } finally {
       await dispose();

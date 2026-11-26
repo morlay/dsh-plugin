@@ -199,6 +199,9 @@ export class RemoteDefault extends Remote {
       const declared = (descriptor as { parameters?: readonly RemoteParameter[] }).parameters ?? [];
       this.descriptors.set(endpointKey, declared);
       if (descriptor.mode === "stream") this.streams.add(endpointKey);
+      if ((descriptor as { readonly cancellation?: unknown }).cancellation !== undefined) {
+        this.cancellations.add(endpointKey);
+      }
       const methods = this.namespaces.get(descriptor.namespace) ?? new Set<string>();
       methods.add(descriptor.method);
       this.namespaces.set(descriptor.namespace, methods);
@@ -237,6 +240,9 @@ export class RemoteDefault extends Remote {
   whenMounted(): Promise<void> {
     return this.mounted;
   }
+
+  /** 声明了 `cancellation` 的端点（`<组>/<方法>`）：unary 面要给它一个 signal。 */
+  private readonly cancellations = new Set<string>();
 
   /** 已经登记过方法的 namespace。 */
   private readonly namespaceLive = new Set<string>();
@@ -495,7 +501,12 @@ export class RemoteDefault extends Remote {
       // 再崩在下一行。我们的消费方用 `asRemoteResult` 包，对两种形状都成立。
       face[method] = async (...args: never[]): Promise<unknown> => {
         try {
-          const value = await this.transport.invoke(endpoint, { args: namedArgsOf(args) });
+          // 上游 unary 方法在 descriptor 上声明了 `cancellation` 时，宿主 handler 会读 `signal.aborted`；
+          // 调用方给了就用它的，没给就铸一个「永不 abort」的（**不补超时**：上游没要求，超时会误杀长跑调用）。
+          const needsSignal = this.cancellations.has(endpoint);
+          const callerSignal = needsSignal ? (args[declared.length] as AbortSignal | undefined) : undefined;
+          const signal = needsSignal ? (callerSignal ?? new AbortController().signal) : undefined;
+          const value = await this.transport.invoke(endpoint, { args: namedArgsOf(args) }, signal);
           // 幂等：传输实现（测试替身、本地直连）可能已经给了 `RemoteResult`，别包第二层。
           if (value !== null && typeof value === "object" && "ok" in value) return value;
           return { ok: true, value };

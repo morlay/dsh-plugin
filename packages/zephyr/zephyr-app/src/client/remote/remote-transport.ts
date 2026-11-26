@@ -14,7 +14,7 @@ export interface RemoteTransportFace {
    * @param payload - wire 载荷（上游要求 `{ args: <plain object> }`）。
    * @returns 宿主的返回值。
    */
-  invoke(endpoint: string, payload: object): Promise<unknown>;
+  invoke(endpoint: string, payload: object, signal?: AbortSignal): Promise<unknown>;
 
   /**
    * 打开一个**流式** remote 方法（`workspace/follow` 这类，宿主逐帧回 `item`）。

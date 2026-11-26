@@ -54,12 +54,16 @@ export class RemoteHandlersDefault extends RemoteHandlers {
     return this.streams.get(endpoint)?.(args, signal, uplink);
   }
 
-  async invoke(endpoint: string, args: Readonly<Record<string, unknown>>): Promise<unknown> {
+  async invoke(
+    endpoint: string,
+    args: Readonly<Record<string, unknown>>,
+    signal?: AbortSignal,
+  ): Promise<unknown> {
     const handler = this.handlers.get(endpoint);
     if (handler === undefined) {
       throw new Error(`[remote] ${endpoint} 没有实现：检查对应的服务有没有注册它`);
     }
-    return handler(args);
+    return handler(args, signal);
   }
 
   subscribe(channel: string, listener: RemoteEventListener): () => void {

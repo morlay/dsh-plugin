@@ -13,8 +13,21 @@
 //
 // 变更**来源**不在这里：谁服务前端资产（dev 的 vite）谁知道哪些文件该触发换树，
 // 所以订阅的是 `ClientAssets.onServerSourceChange`，本行只负责"等空闲、换树"。
-import { inject, Injectable, Logger, type OnDispose } from "@morlay/zephyr";
-import { ClientAssets, DevHmr, IdleGuard, MuxServer, type DevHmrHooks } from "@morlay/zephyr-app";
+import {
+  inject,
+  Injectable,
+  Logger,
+  type Context,
+  type OnInit,
+  type OnDispose,
+} from "@morlay/zephyr";
+import {
+  ClientAssets,
+  DevHmr,
+  IdleGuard,
+  type MuxServer,
+  type DevHmrHooks,
+} from "@morlay/zephyr-app";
 
 /** 调度参数（装配面经 `configure` 或构造参数给）。 */
 export interface ServerHmrOptions {
@@ -30,12 +43,18 @@ export interface ServerHmrOptions {
  * 多次变化合并成一次重载：等空闲期间又变了，只延长等待，不排队。
  */
 @Injectable()
-export class ServerHmr extends DevHmr implements OnDispose {
+export class ServerHmr extends DevHmr implements OnInit, OnDispose {
   /**
-   * 传输层的忙碌判据：wire 载体交回上游之后应用清单不再装 `MuxServer`，这条判据就缺席，
-   * 此时只剩各域登记的 `IdleGuard`（见 {@link isBusy}）。
+   * 行 ctx（`onInit` 记下）：传输层的忙碌判据要**调用时**读 `muxServer`。
+   *
+   * 为什么不 `inject.optional(MuxServer)`：本行由 `devProviders()` 挂，`zephyr dev` 把它**叠在
+   * 应用清单之前**，而 wire 载体在应用清单里（`apps/zephyr-custom/src/zephyr.provide.ts` 的
+   * `provideMuxServer()`）——两段 apply。装配期求值只会读到 `undefined` 且不再更新，症状是
+   * 「传输层忙碌判据静默缺席」：mux 有在途调用时照样换树。
+   * 判据见 `.agents/standards/how-to-write.md` 的 `inject.optional` 一节：跨包消费 + 提供方各自 apply
+   * → 不用判，直接调用时读。
    */
-  private readonly mux = inject.optional(MuxServer);
+  private rowCtx: Context | undefined;
 
   private readonly logger = inject(Logger);
 
@@ -71,6 +90,14 @@ export class ServerHmr extends DevHmr implements OnDispose {
    */
   constructor(private readonly options: ServerHmrOptions = {}) {
     super();
+  }
+
+  /**
+   * 记下本行的 ctx：传输层的忙碌判据在**调用时**才读（见 {@link rowCtx}）。
+   * @param ctx - 本行的行 ctx。
+   */
+  onInit(ctx: Context): void {
+    this.rowCtx = ctx;
   }
 
   /**
@@ -151,10 +178,21 @@ export class ServerHmr extends DevHmr implements OnDispose {
    * @returns 忙为 `true`。
    */
   private isBusy(): boolean {
-    const mux = this.mux;
+    const mux = this.muxServer();
     if (mux !== undefined && typeof mux.inFlight === "function" && mux.inFlight() > 0) return true;
     const guards = this.guards;
     return Array.isArray(guards) && guards.some((guard) => guard.isIdle() === false);
+  }
+
+  /**
+   * wire 载体（传输层）：**调用时**按名字读，见 {@link rowCtx}。
+   *
+   * 判 `function` 而不只判 `undefined`：`ctx.get` 拿到的是发布时的值，装配里给替身（`useValue`）时
+   * 不保证有这个方法，只判空会在 `isBusy` 当场抛。
+   * @returns 载体或 `undefined`（这份装配没有传输层）。
+   */
+  private muxServer(): MuxServer | undefined {
+    return this.rowCtx?.get("mux-server", false) as MuxServer | undefined;
   }
 
   /**

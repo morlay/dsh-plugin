@@ -19,11 +19,16 @@ import type {
 export abstract class RemoteTransport {
   /**
    * 调用一个 remote 方法。
+   *
+   * `signal` 是**取消通道**，不是超时：上游 unary 方法在 descriptor 上声明了 `cancellation` 时，
+   * 宿主 handler 会读它的 `aborted`。调用方没给就由面铸一个 `new AbortController().signal`
+   * （永不 abort = 不取消）。**不要在这里补超时**——上游没要求，加了会误杀长跑的 unary。
    * @param endpoint - `<组>/<方法>`。
    * @param payload - wire 载荷：`{ args: <命名参数对象> }`。
+   * @param signal - 取消信号（可省；省了等于「不取消」）。
    * @returns 宿主的返回值（原样，不包 `RemoteResult`）。
    */
-  abstract invoke(endpoint: string, payload: object): Promise<unknown>;
+  abstract invoke(endpoint: string, payload: object, signal?: AbortSignal): Promise<unknown>;
 
   /**
    * 打开一个流式方法。

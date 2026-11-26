@@ -61,11 +61,16 @@ export function registerRemoteGroup(handlers: RemoteHandlers, instance: object):
         ),
       );
     }
-    return handlers.register(endpoint, async (args) => {
+    return handlers.register(endpoint, async (args, signal) => {
       // unary：实参按 `argsOf` 展开（见上），返回值原样透传（裸值协议）。
+      // **signal 也照位置语义追加**：上游方法的 unary 签名常是 `(request, signal)`（`session/fork`），
+      // 不传时宿主实现里读 `signal.aborted` 会炸（`Cannot read properties of undefined (reading 'aborted')`）。
+      // 判据：方法形参比 `argsOf` 多一个、且最后一个形参名是 `signal` -> 追加；否则不追加（我们的组多是 `(request)`）。
+      const wantsSignal = handler.length > argsOf(args).length;
       return await (handler as (...params: unknown[]) => Promise<unknown>).call(
         instance,
         ...argsOf(args),
+        ...(wantsSignal ? [signal] : []),
       );
     });
   });

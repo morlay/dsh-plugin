@@ -4,7 +4,8 @@
 import { inject, Injectable, Logger } from "@morlay/zephyr";
 import { SessionController } from "@morlay/dsh-conversation/contract";
 import { SessionId } from "@morlay/dsh-session/endpoint";
-import { Locale } from "@morlay/zephyr-app/client";
+import { Locale, Remote } from "@morlay/zephyr-app/client";
+import { remoteNamespaceOf } from "@morlay/zephyr-app/client/remote";
 import type { EditableMessageBlock, SessionEditorFace } from "./session-editor.face.ts";
 import { SessionEditorEndpointClient } from "./session-editor-endpoint.client.ts";
 import { NS, type SessionEditorTranslate } from "./locales.ts";
@@ -41,6 +42,9 @@ export class SessionEditorStore {
 
   private readonly sessions = inject(SessionController);
 
+  /** 上游 `remote`：我们自己的组转发走 `transport`，分叉这类**上游能力**走它的 namespace 面。 */
+  private readonly remote = inject(Remote);
+
   private readonly logger = inject(Logger);
 
   private readonly locale = inject(Locale) as unknown as Dictionaries;
@@ -60,6 +64,7 @@ export class SessionEditorStore {
     return new SessionEditorController(
       this.endpoint,
       this.sessions,
+      this.remote,
       this.logger,
       this.locale.bind(NS),
       SessionId(sessionId),
@@ -75,6 +80,7 @@ class SessionEditorController {
   constructor(
     private readonly endpoint: SessionEditorEndpointClient,
     private readonly sessions: SessionController,
+    private readonly remote: Remote,
     private readonly logger: Logger,
     private readonly t: SessionEditorTranslate,
     private readonly sessionId: SessionId,
@@ -83,9 +89,39 @@ class SessionEditorController {
       retry: (turn, cascade) =>
         this.mutate(() => this.endpoint.retry({ sessionId, turn, cascade })),
       recall: (message, texts) => this.recallAndEdit(message, texts),
-      fork: (atSeq) => this.mutate(() => this.endpoint.fork({ sessionId, atSeq })),
+      // 单跳：直接调上游 `session/fork`（`fork` 是三跳里唯一不需要 `prompt` 的那个）。
+      fork: (atSeq) =>
+        this.mutate(async () => {
+          const result = await this.sessionFace().fork({
+            sessionId,
+            ...(atSeq === undefined ? {} : { atSeq }),
+          });
+          // 上游组方法返回 `RemoteResult`（`{ ok, value }`）：失败要抛，成功取 `value`。
+          const outcome = result as { ok?: boolean; value?: { sessionId?: unknown }; error?: { message?: string } };
+          if (outcome?.ok === false) throw new Error(outcome.error?.message ?? "分叉失败");
+          return outcome?.value?.sessionId;
+        }),
       editorT: this.t,
     };
+  }
+
+  /**
+   * `remote.session` 那一面（上游 controller）。
+   *
+   * `fork` 直接调它：分叉是**上游能力**，不必绕 `sessionEditor/fork` 端点（那是 D2 要删的孤儿）。
+   * 缺了**不静默**——面没挂上就抛在调用处。
+   * @returns 上游 `session` namespace 的调用面。
+   */
+  private sessionFace(): {
+    fork(request: { sessionId: SessionId; atSeq?: number }): Promise<unknown>;
+  } {
+    const face = remoteNamespaceOf(this.remote, "session") as
+      | { fork(request: { sessionId: SessionId; atSeq?: number }): Promise<unknown> }
+      | undefined;
+    if (face === undefined) {
+      throw new Error('remote.session 还没有挂载：装配里要装 `SessionEndpointClient`（它 $mount 上游那份）');
+    }
+    return face;
   }
 
   private async recallAndEdit(

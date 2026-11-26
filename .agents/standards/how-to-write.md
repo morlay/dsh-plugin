@@ -225,7 +225,16 @@
   （三条理由逐条写明，其中一条正是「晚挂载」）；**踩过的形状**：对另一段清单里的服务写
   `inject.optional(SessionControllerService)`，装配期读到 `undefined`，症状是「派生报『装配里没有 sessionController』」，
   改成 `onInit` 存 ctx + 调用时读才通（那条派生链已删，形状仍成立）。
-  判据：`rg -n 'inject.optional' <包>/src` 的每一处都要能说出「它装配期为什么必然就绪」；说不出就改。
+  **第二实例（跨包 + 两段 apply，且有实测症状）**：
+  [`server-hmr.ts`](../../packages/zephyr/zephyr-dev/src/internal/server-hmr.ts) 的 `ServerHmr` 读 `MuxServer`。
+  **现象**：dev 形态下「传输层忙碌判据」**静默缺席** —— 有在途调用照样换树（不是装配报错，是行为错）。
+  **为什么以前没抓到**：判据把 `MuxServer` 与 `ServerHmr` 塞进**同一份** `providers`，而真装配是两段
+  （`devProviders()` 叠在前、应用清单在后）—— 夹具按「我们以为的装配」写，缺陷被夹具盖住。
+  **修法**：`onInit(ctx)` 存 ctx + 调用时 `ctx.get("mux-server", false)`。
+  判据（本节）：`rg -n 'inject.optional' <包>/src` 的每一处都要能说出「它装配期为什么必然就绪」；说不出就改。
+  改成调用时读的那一处，判据要给**能反向变红的证据**：装配形状按真的两段写（不塞一份）、先钉形状
+  （后段挂了才有那条服务）、轮询周期压到与断言等待同量级 —— 本实例第一次就是假绿（默认 200ms 时
+  「忙的时候没换树」是空断言），压到 5ms 后临时改回装配期求值才红在正确的那条断言上。
 - **写上游名（alias）的前提是「上游那份与我们的面等价」**：`@Injectable({ name })` 同时管两件事——
   **adopt**（宿主已有同名服务就用它，我们的行被 `hosted()` 跳过）与 **publish**（让上游按驼峰名读到我们）。
   等价不是「看起来一样」，而是**可执行的反例**：把我们的 provider 从清单里拿掉再跑一遍，扩展还能跑且行为不变。

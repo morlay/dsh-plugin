@@ -20,7 +20,7 @@ import type { LocalRemoteFaces, StreamOpener } from "./local-remote.ts";
 function faceOf(faces: LocalRemoteFaces): RemoteTransportFace {
   const openStream: StreamOpener | undefined = faces.openStream;
   return {
-    invoke: async (endpoint, payload) => await faces.call(endpoint, argsOf(payload)),
+    invoke: async (endpoint, payload, signal) => await faces.call(endpoint, argsOf(payload), signal),
     openStream: (endpoint, payload, signal): RemoteStreamFace => {
       if (openStream === undefined) throw new Error(`[transport] ${endpoint} 没有接流式执行面`);
       const source = openStream(endpoint, argsOf(payload), signal);
@@ -56,8 +56,8 @@ export class LocalTransportDefault extends RemoteTransport {
     this.face = face;
   }
 
-  async invoke(endpoint: string, payload: object): Promise<unknown> {
-    return await this.face.invoke(endpoint, payload);
+  async invoke(endpoint: string, payload: object, signal?: AbortSignal): Promise<unknown> {
+    return await this.face.invoke(endpoint, payload, signal);
   }
 
   openStream(endpoint: string, payload: object, signal: AbortSignal): RemoteStreamFace {

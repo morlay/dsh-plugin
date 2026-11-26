@@ -9,6 +9,8 @@ import { Session, SessionId } from "@morlay/dsh-session/contract";
 import type { SessionEvent } from "@morlay/dsh-session/contract";
 import { TokenMeter } from "@morlay/dsh-session/server";
 import { balanceRewindPrefix } from "@morlay/session-rdb/endpoint";
+import { Remote } from "@morlay/zephyr-app/client";
+import { remoteNamespaceOf } from "@morlay/zephyr-app/client/remote";
 import { describe, expect, test } from "@morlay/session-rdb/testing";
 import { onTestFinished } from "vitest";
 import { startClient } from "../../../__tests__/support/e2e-client.ts";
@@ -53,8 +55,26 @@ describe("分叉：从某条消息 fork", () => {
       0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18,
     ]);
 
+    // **先观测面在不在**（不改生产代码）：分叉直连上游 `session/fork`，面没挂就无从下手。
+    const remote = client.app.get(Remote);
+    expect(
+      remoteNamespaceOf(remote, "session"),
+      "`remote.session` 没挂上：`SessionEndpointClient` 的 `$mount` 没把上游 descriptor 发布出来",
+    ).toBeDefined();
+
+    // **先夹逼「为什么被拒」**：直接调上游 `session/fork`，把 `ok/error` 原样断言出来。
+    const face = remoteNamespaceOf(remote, "session") as {
+      fork(request: { sessionId: unknown; atSeq?: number }): Promise<unknown>;
+    };
+    const outcome = (await face.fork({ sessionId: SessionId(id), atSeq: 8 })) as {
+      ok?: boolean;
+      error?: { message?: string; code?: string };
+    };
+    expect(outcome, `上游 session/fork 的原样结果：${JSON.stringify(outcome)}`).toMatchObject({ ok: true });
+
     // 从第二个回合的边界分叉：直接调动作面（真 wire），不经 DOM。
-    await client.store.faceOf(id).fork(8);
+    // 返回值是判据：`false` = mutate 把失败吞成了「没生效」（面在、wire 或语义不对）。
+    expect(await client.store.faceOf(id).fork(8), "fork 动作必须报「已生效」").toBe(true);
 
     // 新会话由服务端铸 id：从库里找出来（排除父会话）。
     const childId = await waitFor(
