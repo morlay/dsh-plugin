@@ -94,7 +94,14 @@ describe("面板正文（假桥）", () => {
     render(<DesktopPanelBody bridge={bridge} />);
     bridge.push({
       id: PANEL_ID,
-      state: { url: "https://example.com/", title: "示例站", canGoBack: false, loading: false },
+      state: {
+        url: "https://example.com/",
+        title: "示例站",
+        canGoBack: false,
+        canGoForward: false,
+        loading: false,
+        error: undefined,
+      },
     });
     await waitFor(() => {
       expect(screen.getByDisplayValue("https://example.com/")).toBeDefined();

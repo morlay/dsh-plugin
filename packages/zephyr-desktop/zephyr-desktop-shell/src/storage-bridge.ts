@@ -48,7 +48,5 @@ export function storageBridgeOf(ipc: StorageIpcLike): StorageBridge {
 function stringEntriesOf(value: unknown): Record<string, string> {
   if (typeof value !== "object" || value === null) return {};
   // `Object.fromEntries` 走 CreateDataProperty（键是外部输入：`__proto__` 之类不会改原型）。
-  return Object.fromEntries(
-    Object.entries(value).filter(([, entry]) => typeof entry === "string"),
-  );
+  return Object.fromEntries(Object.entries(value).filter(([, entry]) => typeof entry === "string"));
 }

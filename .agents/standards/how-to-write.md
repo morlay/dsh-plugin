@@ -106,6 +106,13 @@
   从 `exports` 推导——**没有第二份入口清单**（包内不挂 `tsdown.config.ts` 与 `build` 脚本）。
   清单由构建写回，手改无效。
   判据：`just build` 后产物目录里有同名文件，且包内测试按包名解析得到。
+- **同一个包不能有两份构建入口清单**：两条链的入口集不同就会**慢慢分叉**（一份配置列了 `src/preload.ts`、
+  `exports` 没列），而分叉的后果是「一条路径好、另一条**静默坏**」——坏的那条还常是天天用的 dev。
+  判据：`rg -n 'tsdown|rollup|esbuild|webpack' <包目录>` 里若出现第二份配置，**要么删，要么让它从同一份
+  `exports` 推导**；跨包的第二条链（如 `desktop bundle` 自己先构建壳）也必须调同一个 `devkit build`。
+  实例：`zephyr-desktop-shell` 的 preload 只写在不参与构建的 `tsdown.config.ts` 里，于是 `desktop bundle`
+  有 `dist/preload.mjs`、`desktop dev` 没有——壳的四张桥与 `<html data-platform>` 全缺，表现是
+  「界面能开、桌面能力全无」（真机证据：渲染进程控制台一句 `Unable to load preload script`）。
 - **浏览器半只有两种出口**：`./ui` 是**纯 ESM** 面（zephyr 前端装配用）；`./client` 只给 dsh 插件
   （`dsh.bundle` 且有前端的包），发布态按「库 + 工厂」两条条件。两者并存，不互相替代；node 专属实现
   与宿主 service 留在包根——包根只出宿主面时，浏览器半只引它的 `./contract` / `./endpoint`（见[面边界](#面边界)）。
@@ -121,8 +128,8 @@
   patch 是构建产物（实际发布物是 `dist/cordis.patch.yml`，发布态另有 `./cordis.patch.yml` 出口指同一文件），
   不是包根下的源文件；行清单声明在包的 `src/dsh-bundle.ts` 的 `rows`（首行「由 … 生成，请勿手工编辑」）。
   判据：`just build` 后 `dist/cordis.patch.yml` 存在，清单里的 `dsh.bundle.patch` 指向它。
-- **发布包带 `prepublishOnly`，内容调 `devkit build`**：写成 `"prepublishOnly": "pnpm exec devkit build --filter <包名>"`
-  （`zephyr-desktop-shell` 另接 `pnpm exec tsdown` 补 `preload.mjs`）。发布时忘了先构建，发出去的就是旧产物或
+- **发布包带 `prepublishOnly`，内容调 `devkit build`**：写成 `"prepublishOnly": "pnpm exec devkit build --filter <包名>"`。
+  发布时忘了先构建，发出去的就是旧产物或
   根本没有 `dist`；`devkit` 的 bin 在根上，包目录里 `pnpm exec devkit` 解析得到。判据：`just audit` 的
   「发布包带 prepublishOnly 且调 devkit build」。
 - **`publishConfig.exports` 只在 `private: false` 的包上有意义**：它是**整体替换**，键集合必须覆盖顶层
@@ -149,6 +156,15 @@
   [`@local/dts-prepare`](../../devpackages/dts-prepare/src/dts.ts) 的 `ensureWorkspaceDts` 生成，是
   [typert-generator](../../devpackages/typert-generator/src/index.ts) 的输入；各包 `dist/*.d.mts` 由
   `devkit build` 从这棵树按入口聚合（不再有第二个出声明的地方）。`tsc -b` 只在需要类型图时手动跑。
+- **外部 API 的形状以 d.ts 为准，不以我们写的注解为准**：Electron / DOM / node 的事件与回调参数，
+  **先去 d.ts 读一眼**再写注解——注解是我们自己写的，运行时是别人给的，两者不一致时编译器不会说话。
+  这类错最隐蔽：代码看着对、类型看着也对、运行时不生效（兜底还会把它藏起来）。
+  判据：写外部事件/回调类型时先
+  `grep -n 'interface IpcMainInvokeEvent' -A 16 node_modules/.pnpm/electron@*/node_modules/electron/electron.d.ts`
+  看一眼字段表；**注解里出现 d.ts 里没有的字段就是 bug**。
+  实例：`ipcMain.handle` 的事件是 `IpcMainInvokeEvent`（`frameId` / `processId` / `sender` / `senderFrame`，
+  electron@45 的 d.ts 里 `senderId` 一次都不出现），我们标成 `{ senderId?: number }`——准入判据读的字段
+  恒 `undefined`，于是每个浏览器面板请求都被回「不是本窗口的请求」，而调用方不读返回值，界面上只是「点了没反应」。
 - **跨边界 id 用 branded 类型，不做裸 `string`**；跨包契约由契约包显式导出，消费方只引用。
 - **`import type {} from "<上游包>"` 只用于把上游的 `declare module` 扩展带进 program**；用的时候必须在
   同一行上方写明这一点（`// 空导入只为把上游的 declare module 扩展带进 program（上游没导出该面类型）；运行期零边。`）。
@@ -195,6 +211,10 @@
   以及 `dispose` 已实现但无人调用（HMR 重跑入口时旧内存表被覆盖、数据静默丢失）。
   判据：**写 `dispose` 的同时写下调用它的那一行**；生命周期归容器（`bootstrapClient` / `onInit` 的 `ctx.effect` /
   `onDispose`），不归「谁想得起来谁调」。自查：`rg -n 'dispose|release' <本包 src>` 里每个定义都能指到一处调用。
+- **兜底要「让缺失可见」，不是「让缺失不崩」**：一个「没坏透就继续」的兜底会把故障藏进日常使用——
+  看着能开、能用，缺的是能力。上面三条（`getVersion: () => 0`、`dispose` 无调用点、preload 缺）都是这一类：
+  系统不崩，缺失静默。判据：写兜底前问「缺了它，谁会知道？」——若答案是「没人」，兜底就换成**启动期硬判 +
+  一行可定位日志**（壳的做法：`openWindow` 缺 `dist/preload.mjs` 就不开窗并记 `加载 preload`）。
 - **oxlint 的 `no-sync` 规则全开、无豁免**（[`.oxlintrc.json`](../../.oxlintrc.json) 的 `error`）：运行时、测试与
   脚本一律用异步 node API。仅 `node:sqlite` / better-sqlite3 这类驱动语义例外。
 - **注释里的「为什么」要比「是什么」更经得起追问**：代码写错了会红，「为什么」写错了**没人会发现**——下一个人会照它做决定。

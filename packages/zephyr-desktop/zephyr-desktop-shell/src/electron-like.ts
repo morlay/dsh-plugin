@@ -35,6 +35,11 @@ export interface ElectronWindow {
   readonly webContents: ElectronWebContents;
 }
 
+/** `ipcMain.handle` 的事件面：`IpcMainInvokeEvent` 的子集（发起方是 `sender`，不是 `senderId`）。 */
+export interface ElectronInvokeEvent {
+  readonly sender: { readonly id: number };
+}
+
 /** 窗口里的渲染进程（壳只用到这几处）。 */
 export interface ElectronWebContents {
   readonly id: number;
@@ -80,10 +85,14 @@ export interface ElectronLike {
     ): Promise<{ readonly canceled: boolean; readonly filePaths: readonly string[] }>;
   };
   readonly ipcMain: {
-    /** 渲染进程的 invoke：`event.senderId` 是发起方的 webContents id（IPC 的准入判据）。 */
+    /**
+     * 渲染进程的 invoke：发起方在 `event.sender`（`WebContents`）上，**没有 `senderId`**
+     * （`IpcMainInvokeEvent` 的字段是 `frameId` / `processId` / `sender` / `senderFrame`），
+     * 所以准入判据读 `event.sender.id`。
+     */
     handle(
       channel: string,
-      listener: (event: { readonly senderId?: number }, ...args: unknown[]) => Promise<unknown>,
+      listener: (event: ElectronInvokeEvent, ...args: unknown[]) => Promise<unknown>,
     ): void;
   };
   /** 显示器：只用主屏的可用区域（窗口状态要在启动时夹回可见范围）。 */

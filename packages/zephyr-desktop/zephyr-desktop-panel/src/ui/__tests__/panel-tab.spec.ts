@@ -47,6 +47,10 @@ async function mountRegistry() {
 }
 
 describe("桌面浏览器面板的注册", { timeout: 60_000 }, () => {
+  test("kind/key 是上游那个 `browser`：换成包名就继承不到 ⌘T / guide 文案 / locale", () => {
+    expect(PANEL_ID).toBe("browser");
+  });
+
   test("没有桥（非桌面宿主）：这一页不注册", async () => {
     const app = await mountRegistry();
     try {

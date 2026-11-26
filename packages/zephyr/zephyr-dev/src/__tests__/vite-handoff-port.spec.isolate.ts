@@ -50,11 +50,10 @@ class FakeWebServer extends WebServerDefault {
 }
 
 /**
- * 联邦契约的替身：这条判据不碰产物，只借 `depsUrl` 的形状。
+ * 联邦契约的**内存实现**：`serve()` 恒 `false`、`depsUrl()` 恒 `undefined`，就是这条判据需要的真行为。
  *
- * **白名单**（边界外 + 代价巨大）：真实现要真 esbuild 产物（分钟级）。
- * **代价 / 待办**：这个 spec 判的是「handoff 用哪个端口」，联邦产物根本不在判据里——
- * 真正该问的不是「替身该不该」，而是「**这条用例该在哪个包里测**」（待单独一票）。
+ * 真实现要真 esbuild 产物（分钟级），属「代价巨大」那一类；而这个 spec 判的是「handoff 用哪个端口」，
+ * 联邦产物根本不在判据里——所以它留在这里是**对的**，只需要不叫 `Fake*`（名字在暗示「假的」，可它是真的）。
  */
 @Injectable()
 class FederationInMemory extends Federation {

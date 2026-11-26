@@ -9,7 +9,7 @@
 //    `node_modules/electron`（导出可执行文件路径字符串）或干脆 `Cannot find module 'electron'`，
 //    两种结果都会让 `electron.app` 不可用。
 import * as electronBuiltin from "electron";
-import { readFile } from "node:fs/promises";
+import { access, readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -34,6 +34,7 @@ import {
   type BrowserPaneElectronLike,
 } from "./browser-pane-view.ts";
 import { DESKTOP_IPC } from "./ipc.ts";
+import { senderIdOf, type InvokeEventLike } from "./ipc-owner.ts";
 import { menuTemplateOf } from "./menu.ts";
 import { navigationPlanOf } from "./navigation.ts";
 import { inheritShellEnv, loginShellEnv } from "./shell-env.ts";
@@ -302,27 +303,30 @@ function installBrowserPane(window: ShellWindow): void {
   closeBrowserPanes = async (): Promise<void> => {
     await Promise.all(port.opened.map((id) => routes.close(id)));
   };
-  const owned = (senderId: number | undefined): boolean =>
-    senderId !== undefined && window.owns(senderId);
+  // 发起方读的是 `event.sender.id`（`IpcMainInvokeEvent` 没有 `senderId`，见 `ipc-owner.ts`）。
+  const owned = (event: InvokeEventLike): boolean => {
+    const senderId = senderIdOf(event);
+    return senderId !== undefined && window.owns(senderId);
+  };
   electron.ipcMain.handle(DESKTOP_IPC.browserOpen, async (event, ...args: unknown[]) =>
-    owned(event.senderId)
+    owned(event)
       ? routes.open(args[0] as PaneOpenInput)
       : { ok: false, reason: "不是本窗口的请求" },
   );
   electron.ipcMain.handle(DESKTOP_IPC.browserBounds, async (event, ...args: unknown[]) =>
-    owned(event.senderId) ? routes.setBounds(args[0] as string, args[1] as PaneRect) : false,
+    owned(event) ? routes.setBounds(args[0] as string, args[1] as PaneRect) : false,
   );
   electron.ipcMain.handle(DESKTOP_IPC.browserNavigate, async (event, ...args: unknown[]) =>
-    owned(event.senderId)
+    owned(event)
       ? routes.navigate(args[0] as string, args[1] as string)
       : { ok: false, reason: "不是本窗口的请求" },
   );
   electron.ipcMain.handle(DESKTOP_IPC.browserClose, async (event, ...args: unknown[]) => {
-    if (!owned(event.senderId)) return;
+    if (!owned(event)) return;
     await routes.close(args[0] as string);
   });
   electron.ipcMain.handle(DESKTOP_IPC.browserState, async (event, ...args: unknown[]) =>
-    owned(event.senderId) ? routes.state(args[0] as string) : undefined,
+    owned(event) ? routes.state(args[0] as string) : undefined,
   );
 }
 
@@ -332,11 +336,12 @@ function installBrowserPane(window: ShellWindow): void {
  * 三条判据与参考实现一致：只认**拥有窗口**的 renderer、同一窗口的选择去重、窗口最小化时先恢复再弹。
  */
 function installDirectoryPicker(): void {
-  electron.ipcMain.handle(DESKTOP_IPC.directoryPick, async (event: { senderId?: number }) => {
+  electron.ipcMain.handle(DESKTOP_IPC.directoryPick, async (event) => {
     const window = primaryWindow;
     if (window === undefined || window.isDestroyed()) return null;
-    // 不认野 renderer：只有我们自己那个窗口能弹原生对话框。
-    if (event.senderId !== undefined && !window.owns(event.senderId)) return null;
+    // 不认野 renderer：只有我们自己那个窗口能弹原生对话框（发起方在 `event.sender` 上）。
+    const senderId = senderIdOf(event);
+    if (senderId !== undefined && !window.owns(senderId)) return null;
     if (pendingPick !== undefined) return pendingPick;
     if (window.isMinimized()) window.restore();
     window.show();
@@ -352,16 +357,49 @@ function installDirectoryPicker(): void {
 }
 
 /**
+ * preload 的产物名：与 `main.mjs` 并排躺在 `dist/` 里。
+ *
+ * **它必须是包的一个出口**（`package.json` 的 `"./preload"`）：`devkit build` 只从 `exports` 推导入口
+ * （`devpackages/devkit/src/build/compile.ts` 的 `planOf`），没进出口的源文件不会被构建，而缺了它窗口
+ * 照开（见 `openWindow`）。
+ */
+const PRELOAD_FILE = "preload.mjs";
+
+/**
+ * 文件在不在。
+ * @param path - 绝对路径。
+ * @returns 在不在。
+ */
+async function existsOf(path: string): Promise<boolean> {
+  return access(path).then(
+    () => true,
+    () => false,
+  );
+}
+
+/**
  * 开窗口并加载一个地址。
  * @param desktop - 配置里的 `desktop` 段（第一次启动的窗口尺寸）。
  * @param url - 页面地址（它的源就是「本源」，其余跳转按 `navigation.ts` 的判据处理）。
  * @returns 加载完成（失败只记录，不退出：窗口还在，能看错误页）。
  */
 async function openWindow(desktop: ZephyrDesktopConfig | undefined, url: string): Promise<void> {
-  // preload 与 main 同目录（构建产物并排）。
+  const preload = join(import.meta.dirname, PRELOAD_FILE);
+  // **产物不齐就不开窗**：缺 preload 时 Electron 只在渲染进程控制台说一句
+  // "Unable to load preload script"，窗口照常显示——壳的桥（`__DSH_BROWSER_PANE__` / `dshDesktop` /
+  // `__DSH_STORAGE__` / `__DSH_DIRECTORY_PICKER__`）与 `<html data-platform>` 却全都不在，
+  // 症状是"桌面能用，但桌面能力全没了"（浏览器面板不注册、macOS 拖不动窗口、darwin 样式不生效）。
+  // 装配错误要在启动那一步就说出来，不能留给界面上的空白。
+  if (!(await existsOf(preload))) {
+    const error = new Error(
+      `没有 preload 产物：${preload}（构建入口漏了 \`./preload\` 出口？见 ${PRELOAD_FILE} 的注释）`,
+    );
+    await reportFailure("加载 preload", error);
+    throw error;
+  }
   const created = new electron.BrowserWindow(
     windowOptionsOf(desktop, process.platform, {
-      preload: join(import.meta.dirname, "preload.mjs"),
+      preload,
       ...(windowState === undefined ? {} : { state: windowState }),
     }),
   );
@@ -379,6 +417,12 @@ async function openWindow(desktop: ZephyrDesktopConfig | undefined, url: string)
   });
   installNavigationGuards(window, new URL(url).origin);
   installBrowserPane(window);
+  // preload **在**但没跑起来（语法 / 顶层 await / 依赖解析）：与「文件不存在」同样致命，
+  // 而现场同样只有渲染进程控制台那一句——这条落文件（`reportFailure` 不受开发者模式开关影响）。
+  window.webContents.on("preload-error", (...args: never[]) => {
+    const [path, error] = args as unknown as [string, { message?: string }];
+    void reportFailure("执行 preload", new Error(`${path}: ${error.message ?? ""}`));
+  });
   // 渲染进程的 console：白屏的唯一现场（模块 404 / 语法错 / CSP 都只在这里说）。
   // **同时落 `shell-entry.log`**：打包形态的 stderr 没人看得到，而白屏正是「双击没反应」的那一类。
   if (debug.enabled) {

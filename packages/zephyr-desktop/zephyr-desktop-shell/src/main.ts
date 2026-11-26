@@ -24,7 +24,7 @@ process.env.DSH_SOURCE_LOADER ??= import.meta.resolve(loaderPackage);
 // 解析。上游为防身份外泄会滤掉这个变量，所以只在显式开关下由补丁透传（见 `patches/source-loader.patch`）。
 process.env.DSH_PTC_ELECTRON_RUN_AS_NODE ??= "1";
 
-// 业务入口（动态：必须在 loader 之后）。源码里写 `.ts`，产物里 tsdown 会改写成 `app.mjs`。
+// 业务入口（动态：必须在 loader 之后）。源码里写 `.ts`，构建（`devkit build`）把它打成 `dist/` 里的 chunk。
 await import("./app.ts").catch(async (error: unknown) => {
   await reportFailure("加载入口", error);
   throw error;

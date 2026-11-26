@@ -24,6 +24,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./main": "./src/main.ts",
+    "./preload": "./src/preload.ts",
     "./storage-backend": "./src/storage-backend.ts",
     "./package.json": "./package.json"
   },
@@ -38,6 +39,10 @@
         "types": "./dist/main.d.mts",
         "default": "./dist/main.mjs"
       },
+      "./preload": {
+        "types": "./dist/preload.d.mts",
+        "default": "./dist/preload.mjs"
+      },
       "./storage-backend": {
         "types": "./dist/storage-backend.d.mts",
         "default": "./dist/storage-backend.mjs"
@@ -46,8 +51,7 @@
     }
   },
   "scripts": {
-    "build": "pnpm exec tsdown",
-    "prepublishOnly": "pnpm exec devkit build --filter @morlay/zephyr-desktop-shell && pnpm exec tsdown"
+    "prepublishOnly": "pnpm exec devkit build --filter @morlay/zephyr-desktop-shell"
   },
   "dependencies": {
     "@morlay/dsh-oxc-node": "workspace:^",

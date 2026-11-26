@@ -17,8 +17,12 @@ interface FakeView {
   title: string;
   loading: boolean;
   back: boolean;
+  forward: boolean;
   windowOpen?: (details: { readonly url: string }) => { readonly action: string };
-  readonly listeners: Map<string, (...args: never[]) => void>;
+  /** 每个事件挂的监听（真 Electron 允许一条事件挂多个监听，这里也照做）。 */
+  readonly listeners: Map<string, ((...args: never[]) => void)[]>;
+  /** 触发一次事件（把参数原样递给所有监听）。 */
+  readonly emit: (event: string, ...args: unknown[]) => void;
 }
 
 /** 假 electron：只记调用。 */
@@ -33,10 +37,11 @@ function fakeElectron(): BrowserPaneElectronLike & {
   class View {
     readonly webPreferences: Record<string, unknown>;
     readonly record = { url: "", bounds: RECT, closed: false };
-    readonly listeners = new Map<string, (...args: never[]) => void>();
+    readonly listeners = new Map<string, ((...args: never[]) => void)[]>();
     title = "";
     loading = false;
     back = false;
+    forward = false;
     windowOpen?: (details: { readonly url: string }) => { readonly action: string };
     readonly webContents = {
       loadURL: async (url: string): Promise<void> => {
@@ -49,9 +54,12 @@ function fakeElectron(): BrowserPaneElectronLike & {
       getURL: (): string => this.record.url,
       getTitle: (): string => this.title,
       canGoBack: (): boolean => this.back,
+      canGoForward: (): boolean => this.forward,
       isLoading: (): boolean => this.loading,
       on: (event: string, listener: (...args: never[]) => void): void => {
-        this.listeners.set(event, listener);
+        const list = this.listeners.get(event) ?? [];
+        list.push(listener);
+        this.listeners.set(event, list);
       },
       setWindowOpenHandler: (
         handler: (details: { readonly url: string }) => { readonly action: string },
@@ -67,6 +75,10 @@ function fakeElectron(): BrowserPaneElectronLike & {
 
     setBounds(bounds: PaneRect): void {
       this.record.bounds = bounds;
+    }
+
+    emit(event: string, ...args: unknown[]): void {
+      for (const listener of this.listeners.get(event) ?? []) listener(...(args as never[]));
     }
   }
   return {
@@ -178,7 +190,7 @@ describe("面板适配器（假 electron）", () => {
     });
   });
 
-  test("状态变化只从主进程推（onChange），四条事件都接上", async () => {
+  test("状态变化只从主进程推（onChange），五条事件都接上", async () => {
     const electron = fakeElectron();
     const changed: string[] = [];
     const port = webContentsPaneViewOf({
@@ -189,16 +201,51 @@ describe("面板适配器（假 electron）", () => {
     await port.open({ id: "browser", url: "https://example.com/", bounds: RECT });
     const listeners = electron.views[0]?.listeners;
     expect([...(listeners?.keys() ?? [])].sort()).toEqual([
+      "did-fail-load",
       "did-navigate",
       "did-start-loading",
       "did-stop-loading",
       "page-title-updated",
     ]);
-    listeners?.get("did-navigate")?.();
-    listeners?.get("page-title-updated")?.();
+    electron.views[0]?.emit("did-navigate");
+    electron.views[0]?.emit("page-title-updated");
     expect(changed).toEqual(["browser", "browser"]);
   });
 
+  test("状态带前进位与加载失败：只有主框架、且不是我们自己的打断才算失败", async () => {
+    const electron = fakeElectron();
+    const port = webContentsPaneViewOf({
+      electron,
+      host: { add: () => undefined, remove: () => undefined },
+    });
+    await port.open({ id: "browser", url: "https://example.com/", bounds: RECT });
+    const view = electron.views[0];
+    if (view === undefined) throw new Error("假 electron 没建出 view");
+    view.forward = true;
+    expect(port.state("browser")?.canGoForward).toBe(true);
+    expect(port.state("browser")?.error).toBeUndefined();
+
+    // (event, errorCode, errorDescription, validatedURL, isMainFrame)
+    view.emit("did-fail-load", undefined, -105, "ERR_NAME_NOT_RESOLVED", "https://x.test/", true);
+    expect(port.state("browser")?.error).toEqual({
+      code: -105,
+      description: "ERR_NAME_NOT_RESOLVED",
+    });
+
+    // 子框架失败不算：面板画的是主文档。
+    view.emit("did-start-loading");
+    view.emit("did-fail-load", undefined, -105, "ERR_NAME_NOT_RESOLVED", "https://x.test/", false);
+    expect(port.state("browser")?.error).toBeUndefined();
+
+    // ERR_ABORTED（-3）不算：那是我们自己换地址把这次加载打断的。
+    view.emit("did-fail-load", undefined, -3, "ERR_ABORTED", "https://x.test/", true);
+    expect(port.state("browser")?.error).toBeUndefined();
+
+    // 导航开始/成功都清掉上一轮的失败。
+    view.emit("did-fail-load", undefined, -105, "ERR_NAME_NOT_RESOLVED", "https://x.test/", true);
+    view.emit("did-navigate");
+    expect(port.state("browser")?.error).toBeUndefined();
+  });
   test("页面要开新窗口：http(s) 交系统浏览器，然后仍拒；非法协议不外抛", async () => {
     const electron = fakeElectron();
     const opened: string[] = [];

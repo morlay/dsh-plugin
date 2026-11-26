@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { onTestFinished } from "vitest";
 import { describe, expect, test } from "@morlay/zephyr/testing";
-import type { ElectronLike } from "../electron-like.ts";
+import type { ElectronInvokeEvent, ElectronLike } from "../electron-like.ts";
 import { DESKTOP_IPC } from "../ipc.ts";
 import { installStorage, STORAGE_FILE } from "../storage.ts";
 
@@ -24,11 +24,13 @@ const APP = "ai.deepseek.zephyr.custom";
  */
 function fakeIpc(): {
   readonly ipcMain: ElectronLike["ipcMain"];
-  call(channel: string, ...args: unknown[]): Promise<unknown>;
+  // 属性而不是方法签名：用例要解构它（方法签名会让 `unbound-method` 报一次）。
+  readonly call: (channel: string, ...args: unknown[]) => Promise<unknown>;
 } {
+  // 事件形状照 `IpcMainInvokeEvent`：发起方是 `sender`（`senderId` 不是字段，见 `ipc-owner.ts`）。
   const handlers = new Map<
     string,
-    (event: { readonly senderId?: number }, ...args: unknown[]) => Promise<unknown>
+    (event: ElectronInvokeEvent, ...args: unknown[]) => Promise<unknown>
   >();
   return {
     ipcMain: {
@@ -39,7 +41,7 @@ function fakeIpc(): {
     call: async (channel, ...args) => {
       const handler = handlers.get(channel);
       if (handler === undefined) throw new Error(`没有 handler：${channel}`);
-      return await handler({ senderId: 1 }, ...args);
+      return await handler({ sender: { id: 1 } }, ...args);
     },
   };
 }
@@ -97,12 +99,20 @@ describe("主进程存储（按 appId 的真源）", () => {
   test("② 不同 appId：同一个 store、同一个键各写各的，谁也读不到谁", async () => {
     const userData = await tempUserData();
     const a = fakeIpc();
-    const hostA = await installStorage({ electron: { ipcMain: a.ipcMain }, userData, appId: "app-a" });
+    const hostA = await installStorage({
+      electron: { ipcMain: a.ipcMain },
+      userData,
+      appId: "app-a",
+    });
     await a.call(DESKTOP_IPC.storageWrite, "local", "theme", "dark");
     // 先让 A 落盘：B 之后读的是**同一份文件**，隔离只能来自键里的 appId。
     await hostA.flush();
     const b = fakeIpc();
-    const hostB = await installStorage({ electron: { ipcMain: b.ipcMain }, userData, appId: "app-b" });
+    const hostB = await installStorage({
+      electron: { ipcMain: b.ipcMain },
+      userData,
+      appId: "app-b",
+    });
     expect(
       await b.call(DESKTOP_IPC.storageRead, "local"),
       "B 读到了 A 的数据：键里没有 appId（换端口照样会串）",
@@ -125,7 +135,12 @@ describe("主进程存储（按 appId 的真源）", () => {
     const userData = await tempUserData();
     const { ipcMain, call } = fakeIpc();
     // 去抖给得足够长：这条用例里它不会到期，所以读到的只能是内存。
-    const host = await installStorage({ electron: { ipcMain }, userData, appId: APP, debounceMs: 60_000 });
+    const host = await installStorage({
+      electron: { ipcMain },
+      userData,
+      appId: APP,
+      debounceMs: 60_000,
+    });
     await call(DESKTOP_IPC.storageWrite, "local", "k", "v");
     expect(await call(DESKTOP_IPC.storageRead, "local")).toEqual({ k: "v" });
     expect(
@@ -145,7 +160,7 @@ describe("主进程存储（按 appId 的真源）", () => {
       appId: APP,
       debounceMs: 5,
     });
-    await first.call(DESKTOP_IPC.storageWrite, "local", "dsh.theme.v1", "{\"mode\":\"dark\"}");
+    await first.call(DESKTOP_IPC.storageWrite, "local", "dsh.theme.v1", '{"mode":"dark"}');
     // 不调 flush：这里判的是「去抖到期**自己**写下去」。
     await waitFor(async () => {
       const raw = await readFile(file, "utf8").catch(() => "");
@@ -153,9 +168,13 @@ describe("主进程存储（按 appId 的真源）", () => {
     }, 1000);
     // 重启（换端口时页面换个 origin，但主进程与这份文件不变）：新实例预载读得到。
     const second = fakeIpc();
-    const restarted = await installStorage({ electron: { ipcMain: second.ipcMain }, userData, appId: APP });
+    const restarted = await installStorage({
+      electron: { ipcMain: second.ipcMain },
+      userData,
+      appId: APP,
+    });
     expect(await second.call(DESKTOP_IPC.storageRead, "local"), "重启后读不到：没有预载").toEqual({
-      "dsh.theme.v1": "{\"mode\":\"dark\"}",
+      "dsh.theme.v1": '{"mode":"dark"}',
     });
     await restarted.dispose();
     await host.dispose();

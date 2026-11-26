@@ -12,6 +12,7 @@ import type {
   ShortcutRevision,
 } from "@deepseek-ai/dsh-client-shortcuts/protocol";
 import { DESKTOP_IPC } from "./ipc.ts";
+import { senderIdOf } from "./ipc-owner.ts";
 import type { ElectronLike } from "./electron-like.ts";
 
 /** 一个窗口实例（类型从 `ElectronLike` 派生）。 */
@@ -78,7 +79,8 @@ export function installShortcuts(options: ShortcutsHostOptions): ShortcutsHost {
 
   const { ipcMain } = options.electron;
   ipcMain.handle(DESKTOP_IPC.shortcutsGet, async (event) => {
-    if (!owns(options, event.senderId)) return persistence.readCurrent();
+    // 发起方在 `event.sender` 上（`IpcMainInvokeEvent` 没有 `senderId`，见 `ipc-owner.ts`）。
+    if (!owns(options, senderIdOf(event))) return persistence.readCurrent();
     return persistence.readCurrent();
   });
   ipcMain.handle(DESKTOP_IPC.shortcutsEdit, async (_event, edit: unknown, revision: unknown) => {
@@ -110,7 +112,7 @@ export function installShortcuts(options: ShortcutsHostOptions): ShortcutsHost {
 /**
  * 这个请求是不是我们自己那个窗口发来的。
  * @param options - 宿主选项（取当前窗口）。
- * @param senderId - `event.senderId`。
+ * @param senderId - 发起方的 `webContents.id`（`senderIdOf(event)`）。
  * @returns 判断结果（没有 senderId 时按「无法确认」放行给持久化读）。
  */
 function owns(options: ShortcutsHostOptions, senderId: number | undefined): boolean {

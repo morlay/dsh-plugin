@@ -66,6 +66,32 @@ Chrome DevTools）；打不开（端口全占）就标灰并记一行，不弹�
 `packaged` 是 `ZEPHYR_DESKTOP_PACKAGED=1` 的判定结果。这一行只说壳算出的值，不改解析。
 实现在 [`src/deployment-line.ts`](./src/deployment-line.ts)。
 
+## 构建与装配：preload 是包的一个出口
+
+窗口的桥全在 `dist/preload.mjs` 里：[preload](./src/preload.ts) 往页面暴露 `__DSH_DIRECTORY_PICKER__` /
+`__DSH_BROWSER_PANE__` / `__DSH_STORAGE__` / `dshDesktop`，并把平台标到 `<html data-platform data-titlebar>`
+（[document-marks](./src/document-marks.ts)）——**没有它，桌面形态就是"界面能开、桌面能力全无"**：
+
+- 没有 `__DSH_BROWSER_PANE__` → 右栏的浏览器页不注册（`DesktopPanelTab` 无桥即退）；
+- 没有 `data-platform="darwin"` → `isDarwinDesktop()` 为假、`base.css` 的 `[data-window-drag]` 不命中：
+  侧栏顶部的红绿灯条（`topStrip`，自带 `data-window-drag`）不渲染、窗口拖不动，darwin 的留白与 vibrancy 全失效。
+
+**所以它是一个出口**（`package.json` 的 `"./preload"`）：`devkit build` 只从 `exports` 推导 `dist/` 入口
+（`devpackages/devkit/src/build/compile.ts` 的 `planOf`），没进出口的源文件不会被构建——而窗口照开。
+产物由 `just build` 与 `desktop bundle` 的**同一条链**产出（同一个包不挂第二份入口清单）。
+
+判据（两条路径一样，窗口一开就能看）：
+
+| 形态                           | 产物位置                                                     | 应该看到                                                                       |
+| ------------------------------ | ------------------------------------------------------------ | ------------------------------------------------------------------------------ |
+| `zephyr desktop dev`          | 工作区的 `node_modules/@morlay/zephyr-desktop-shell/dist/` | `dist/preload.mjs` 存在；页面里 `__DSH_BROWSER_PANE__` 与 `dshDesktop` 都在 |
+| `zephyr desktop bundle`       | `<app>/Contents/Resources/app.asar` 内的 `dist/preload.mjs` | 同上（打包期还有一步硬判：缺 `dist/preload.mjs` 直接失败）                     |
+
+缺产物时窗口**不开**（兜底让缺失可见，不让缺失不崩）：`openWindow` 先判文件在不在，缺了记 `加载 preload` 到
+`<日志目录>/shell-entry.log`（macOS：`~/Library/Logs/zephyr-desktop/`）然后按启动失败退出；preload 在但
+执行错（语法 / 顶层 await / 依赖解析）由 WebContents 的 `preload-error` 记 `执行 preload`。判据见
+[`src/__tests__/build-entries.spec.ts`](./src/__tests__/build-entries.spec.ts)。
+
 ## 纯逻辑出口
 
 `windowOptionsOf` / `windowStateOf` / `menuTemplateOf` / `navigationPlanOf` / `focusWindowOf` 都可以单独引用
@@ -74,12 +100,34 @@ Chrome DevTools）；打不开（端口全占）就标灰并记一行，不弹�
 
 ## 用户数据
 
-窗口位置与尺寸、快捷键配置都在 Electron 的 `userData` 下（`window-state.json` / `shortcuts.json`）：
-配置只回答「第一次打开时多大」，之后由用户拖动决定。
+窗口位置与尺寸、快捷键配置、页面侧 storage 的落盘都在 Electron 的 `userData` 下
+（`window-state.json` / `shortcuts.json` / `storage.json`）：配置只回答「第一次打开时多大」，之后由用户拖动决定。
 
 `userData` 的**位置不归壳算**：它由 [`@morlay/zephyr-desktop-bundle`](../zephyr-desktop-bundle/README.md)
 一处算出，经 `ZEPHYR_DESKTOP_USER_DATA` 递进来；壳只 `app.setPath("userData", 值)`，缺了就启动失败
 （不自己拼 appData、不读第二个变量兜底）。
+
+## 页面侧 storage 的后端（主进程）
+
+页面侧的 `localStorage` / `sessionStorage` 代理（`@morlay/zephyr-app/client` 的 `installStorageShim`）把落盘
+交给**主进程**。三个文件，各管一段：
+
+| 文件                                                 | 拥有                                                                            |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------- |
+| [`src/storage.ts`](./src/storage.ts)                 | 真源：内存表 + `<userData>/storage.json`；`write` 立即改内存、落盘去抖（100ms） |
+| [`src/storage-bridge.ts`](./src/storage-bridge.ts)   | preload 转发（`window.__DSH_STORAGE__`），不带任何决策                          |
+| [`src/storage-backend.ts`](./src/storage-backend.ts) | 页面侧后端工厂 `desktopStorageBackend()`（浏览器半，`./storage-backend` 出口）  |
+
+**为什么要搬到主进程**：`localStorage` 按 origin 隔离，桌面壳换端口（dev server 重启、多窗口不同 origin）
+就读不到同一份偏好。数据住在主进程、按 `appId`（配置里的 `desktop.id`）分桶——**键里不含 origin**，
+所以从哪个端口进页面读到的都是同一份。
+
+**当前状态**：主进程这一侧与 preload 桥已就位，但**装配还没接**——桌面入口还没把
+`desktopStorageBackend()` 递给 `installStorageShim`，那之前页面仍用 IndexedDB 后端（同样按 origin 隔离）。
+
+判据在主进程侧：[`src/__tests__/storage.spec.ts`](./src/__tests__/storage.spec.ts)（同 appId 往返 / 不同
+appId 隔离 / `write` 同步返回 / 落盘后新实例预载）。跨端口本身要两个真 origin（真机），但「落盘 + 预载」
+通过就满足了它的数据前提，剩下的只是装配。
 
 ## 设计
 

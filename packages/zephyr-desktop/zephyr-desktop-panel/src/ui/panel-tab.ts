@@ -3,11 +3,9 @@
 //
 // 两段式是上游的固定形状：类型（这里是） + 正文（`DesktopPanelView`），两者用同一个 `id`/`key` 配对。
 //
-// **与上游 `ui-sidebar-browser` 不是同一件事**（两个 kind 可以共存）：
-// - 上游：`kind: 'browser'`，网页在**渲染进程**里画（React 组件）；
-// - 本包：`kind: '@morlay/zephyr-desktop-panel'`，网页容器是**壳主进程**的 `WebContentsView`，
-//   浏览器半只经 `__DSH_BROWSER_PANE__` 发意图（非桌面宿主没有桥，正文退化成占位矩形）。
-// 所以标题要能区分（两个都叫「浏览器」时 guide 上是两个同名入口）。
+// **kind/key 沿用上游 `ui-sidebar-browser` 的 `browser`**（见 `panel-slots.ts`）：差别只在载体——
+// 上游把网页画在渲染进程里（`<webview>` / iframe），本包把容器放在壳主进程（`WebContentsView`），
+// 浏览器半只经 `__DSH_BROWSER_PANE__` 发意图。用户看到的是同一个「浏览器」入口。
 import { Injectable, inject, type OnInit } from "@morlay/zephyr";
 import { SidebarRightTabs } from "@morlay/zephyr-app/client";
 import { browserPaneOf } from "./panel-bridge.ts";
@@ -36,7 +34,8 @@ export class DesktopPanelTab implements OnInit {
       guide: [
         {
           id: "panel",
-          order: 50,
+          // 与上游浏览器页同档（上游的几档是 files 10 / terminal 20 / browser 30；session-mode 是 40）。
+          order: 30,
           title: () => "桌面浏览器",
           description: () => "在壳的主进程里打开的浏览器：网页由原生 view 承载，只有桌面形态可用。",
         },

@@ -36,7 +36,14 @@ function fakePort(): BrowserPanePort & {
       calls.push(`open:${input.id}:${input.url ?? ""}`);
       panes.set(input.id, {
         bounds: input.bounds,
-        state: { url: input.url ?? "", title: "", canGoBack: false, loading: false },
+        state: {
+          url: input.url ?? "",
+          title: "",
+          canGoBack: false,
+          canGoForward: false,
+          loading: false,
+          error: undefined,
+        },
       });
     },
     setBounds(id, bounds) {

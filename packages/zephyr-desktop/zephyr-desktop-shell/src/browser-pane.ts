@@ -14,12 +14,23 @@ export interface PaneRect {
   readonly height: number;
 }
 
+/** 主框架加载失败（有就画一条失败提示，地址栏照旧可编辑）。 */
+export interface PaneLoadError {
+  /** Chromium 的错误码（`did-fail-load` 的 `errorCode`）。 */
+  readonly code: number | undefined;
+  /** 错误的文字描述（`errorDescription`）。 */
+  readonly description: string | undefined;
+}
+
 /** 面板此刻的样子（回推给渲染进程画地址栏与标题）。 */
 export interface PaneState {
   readonly url: string;
   readonly title: string;
   readonly canGoBack: boolean;
+  readonly canGoForward: boolean;
   readonly loading: boolean;
+  /** 最近一次**主框架**加载失败；导航起止都会清掉它。 */
+  readonly error: PaneLoadError | undefined;
 }
 
 /** 一次打开要的东西。 */
@@ -45,6 +56,9 @@ export interface BrowserPanePort {
 
   /**
    * 摆到哪里（窗口坐标系；页面侧布局变化时调）。
+   *
+   * **隐藏也用这条，用零矩形**（`width` / `height` 为 0）：切 tab、折叠右栏都只是「这一帧不显示」，
+   * 网页与会话要留着。别为了隐藏去调 {@link close}——那会销毁 view 与历史。
    * @param id - pane id。
    * @param bounds - 新矩形。
    */
@@ -59,7 +73,10 @@ export interface BrowserPanePort {
   navigate(id: string, url: string): Promise<void>;
 
   /**
-   * 关掉并销毁（没开着也要能调：退出路径无条件走这里）。
+   * 关掉并**销毁**（没开着也要能调：退出路径无条件走这里）。
+   *
+   * 只给「这一页真的没了」用（关 tab、关窗口）。「暂时不显示」用 {@link setBounds} 的零矩形——
+   * 这里的销毁会连带丢掉网页的历史与登录态。
    * @param id - pane id。
    * @returns 关完。
    */

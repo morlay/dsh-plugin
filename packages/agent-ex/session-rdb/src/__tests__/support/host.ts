@@ -19,7 +19,8 @@ import { StorageTakeoverDefault } from "@morlay/session-rdb";
 import { provideBetterSession } from "@morlay/session-rdb/server";
 import { mountRows, type MountedRows, type RowEntry } from "./base.ts";
 
-const rows = [
+// 导出给「要在整包清单上再加几行」的 spec（`workspace-copy-branching`）：清单仍只有这一处 home。
+export const rows = [
   ...provideSession(),
   ...provideSessionProjection(),
   RemoteHandlersDefault,

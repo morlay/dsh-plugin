@@ -2,6 +2,11 @@
 //
 // 这里**没有任何判据**：协议白名单、单实例、权限、生命周期都在壳的主进程那一侧。本包只做两件事——
 // 把意图发过去（开 / 摆位置 / 导航 / 关），把状态收回来（`subscribe` 是唯一来源，本包不自己推导 url）。
+//
+// **这张面就是"不用 `<webview>`"的那一半**：上游 `ui-sidebar-browser` 的 Electron 路径在渲染进程里建
+// `<webview>` tag（要 `webviewTag: true`），而我们已建的是「主进程 `WebContentsView` + 独立 session 分区
+// + 权限全拒 + 无 preload」。两者是**架构冲突**，不是实现不同——接过去就等于放弃已经做好的隔离面。
+// 取舍见 `../../.agents/designs/20261126-地址栏沿用上游chrome.md`。
 
 /** 面板在窗口坐标系里占的矩形（与壳的 `PaneRect` 同一个形状：两个包不互相依赖，各写一份）。 */
 export interface PaneRect {
@@ -11,12 +16,20 @@ export interface PaneRect {
   readonly height: number;
 }
 
+/** 主框架加载失败（与壳的 `PaneLoadError` 同一个形状）。 */
+export interface PaneLoadError {
+  readonly code: number | undefined;
+  readonly description: string | undefined;
+}
+
 /** 面板此刻的样子（**只有主进程知道**：本包只显示它推来的值）。 */
 export interface PaneState {
   readonly url: string;
   readonly title: string;
   readonly canGoBack: boolean;
+  readonly canGoForward: boolean;
   readonly loading: boolean;
+  readonly error: PaneLoadError | undefined;
 }
 
 /** 一次状态推送。 */

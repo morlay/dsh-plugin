@@ -134,9 +134,15 @@ export class PackagerDefault extends Packager {
       // 壳的 `dist/` 是 deploy 从**壳包自己的 `files`** 里带出来的：源码改了却没 build，打出来的包里
       // 还是旧壳（症状：新加的启动路径不生效，日志里仍是上一条链的报错）。与 `bundle` 无条件先建应用
       // 产物同一个理由——包必须与源码一致；这一步只要几秒。
-      await run("pnpm", ["--filter", SHELL_PACKAGE, "run", "build"], {
-        cwd: await workspaceRootOf(),
-      });
+      //
+      // **与 dev 同一条链**（`devkit build`，入口从 `exports` 推导）：同一个包不能有两份入口清单，
+      // 两条链会分叉（一条有 `src/preload.ts`、另一条没有），后果是「一条路径好、另一条静默坏」。
+      // 壳的 preload 是出口（`./preload`），两条路径都由这一条链出产物。
+      await run(
+        "pnpm",
+        ["exec", "devkit", "build", "--filter", SHELL_PACKAGE],
+        { cwd: await workspaceRootOf() },
+      );
     });
     await this.step(
       input.logFile,
@@ -154,6 +160,18 @@ export class PackagerDefault extends Packager {
         );
       },
     );
+    // deploy 只搬壳的 `files`：桥（`__DSH_BROWSER_PANE__` / `dshDesktop` / `__DSH_STORAGE__` /
+    // `<html data-platform>`）全在 preload 里，它不在 asar 内就等于桌面能力全没了（面板不注册、
+    // 窗口拖不动）。**打包期就判**，别等人打开应用才发现。
+    await this.step(input.logFile, "判壳的 preload 进了应用目录（dist/preload.mjs）", async () => {
+      const preload = join(input.appDir, "dist", "preload.mjs");
+      if (!(await exists(preload))) {
+        throw new CliError(
+          `壳的产物里没有 ${preload}：窗口的桥全在它里面（\`package.json\` 的 \`./preload\` 出口在不在？）`,
+        );
+      }
+      return preload;
+    });
     await this.step(input.logFile, "让 electron-builder 的包遍历在 app 目录停下", async () => {
       // 不写这个，electron-builder 会向上找到工作区、跑一遍 pnpm 收集（几十秒到几分钟，还可能改包）。
       await writeFile(join(input.appDir, "pnpm-workspace.yaml"), "packages: []\n", "utf8");

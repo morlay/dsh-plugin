@@ -74,6 +74,9 @@ export async function installStorage(options: StorageHostOptions): Promise<Stora
       timer = undefined;
     }
     // 先拍快照：写盘期间的新变化留给下一次（它自己会再排一次 flush）。
+    // 整份覆写：一个进程只有一个 `appId`（单实例锁 + userData 按 `desktop.id` 分目录），所以不会丢别人的桶。
+    // 退化形态（两个 app 共用同一份 userData 并同时写）：后写的那份按自己启动时读到的快照覆盖对方的桶——
+    // 这是「一份文件一个真源」的代价，要共享就把 appId 也共享。
     const snapshot = snapshotOf(byApp);
     writing = writing.then(async () => {
       try {
@@ -130,14 +133,15 @@ function tableOf(
 ): Map<string, string> {
   let tables = byApp.get(appId);
   if (tables === undefined) {
-    tables = new Map();
+    // 两张表一起建：落盘形状固定（`{ local, session }`），不随「先写哪个 store」变。
+    tables = new Map([
+      ["local", new Map()],
+      ["session", new Map()],
+    ]);
     byApp.set(appId, tables);
   }
-  let table = tables.get(store);
-  if (table === undefined) {
-    table = new Map();
-    tables.set(store, table);
-  }
+  const table = tables.get(store);
+  if (table === undefined) throw new Error(`storage: 内部表缺失：${appId}/${store}`);
   return table;
 }
 
