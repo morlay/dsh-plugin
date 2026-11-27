@@ -1,7 +1,7 @@
 # 如何写（agent 能力层）
 
 通用部分（接缝、分层、包出口、命名）在[根规范](../../../../.agents/standards/how-to-write.md)与
-[`ui-module.md`](../../../../.agents/standards/ui-module.md)；这里只写 `packages/agent/*` 特有的约束。
+[浏览器半怎么写](../../../../.agents/standards/ui-module.md)；这里只写 `packages/agent/*` 特有的约束。
 
 ## 装一条上游行：`deps` 按上游**代码**核，不按 `static inject`
 

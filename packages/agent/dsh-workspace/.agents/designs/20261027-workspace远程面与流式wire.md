@@ -3,7 +3,7 @@
 状态：已实现——`workspace/follow` 的流式帧、命令的增量广播、两组的客户端形态与 `directoryPicker/*` 的宿主机能都是当前形态
 范围：`remote.workspace` 这一组的 wire 形态与两端归属：宿主行注册哪些端点、增量从哪来、客户端怎么接、目录选择的宿主机能在哪（界面两行不在这里）
 非目标：会话组的 wire（home 在 [`dsh-conversation`](../../../dsh-conversation/.agents/designs/20261109-对话域边界与交付物归属.md)）；框架层的 `Remote` / `$stream` 实现（home 在 `packages/zephyr/zephyr-app`）
-关联：设计 20261029-深层模块审计（`WorkspaceRegistry` / `DirectoryPickerBackend` 两条接缝）· 根 [`ui-module.md`](../../../../../.agents/standards/ui-module.md)（面与出口）
+关联：设计 20261029-深层模块审计（`WorkspaceRegistry` / `DirectoryPickerBackend` 两条接缝）· 根 [浏览器半怎么写](../../../../../.agents/standards/ui-module.md)（面与出口）
 
 ## 一、决定
 
