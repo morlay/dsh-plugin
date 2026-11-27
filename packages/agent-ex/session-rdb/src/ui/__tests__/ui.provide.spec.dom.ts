@@ -26,17 +26,38 @@ const workspaceStub = {
   unarchiveSession: async () => undefined,
 };
 
-// 字典面：本包在视图 `onInit` 里注册两份字典，这里只记下注册过的 namespace。
+// 字典面：本包在视图 `onInit` 里注册两份字典。
+//
+// 替身照上游语义（`client/locale/src/client/index.ts:404-441`）：同一 ns + locale 二次注册抛，
+// 返回的 disposer 摘掉本次注册的那几个 locale——这样「注册了没撤」在卸载之后还看得见。
 const registered: string[] = [];
+const dicts = new Map<string, Set<string>>();
 const localeStub = {
-  register: (ns: string) => {
+  register: (ns: string, entries: Readonly<Record<string, unknown>>) => {
+    const locales = dicts.get(ns) ?? new Set<string>();
+    dicts.set(ns, locales);
+    for (const locale of Object.keys(entries)) {
+      if (locales.has(locale)) {
+        throw new Error(`locale namespace "${ns}" already has locale "${locale}"`);
+      }
+    }
+    for (const locale of Object.keys(entries)) locales.add(locale);
     registered.push(ns);
-    return () => {};
+    return () => {
+      const owner = dicts.get(ns);
+      if (owner === undefined) return;
+      for (const locale of Object.keys(entries)) owner.delete(locale);
+    };
   },
   bind: () => (key: string) => key,
   getSnapshot: () => ({ revision: 0 }),
   subscribe: () => () => {},
 };
+
+/** 在场字典：namespace → 已注册的 locale（上游的 ns map 建了就不删，所以摘空之后仍以空集合在场）。 */
+function liveDictionaries(): Record<string, string[]> {
+  return Object.fromEntries([...dicts].map(([ns, locales]) => [ns, [...locales].sort()]));
+}
 
 describe("浏览器半的装配面", () => {
   test("装出两条 chat-node 注册与一对 main / sidebar.panellist 注册", async () => {
@@ -89,8 +110,15 @@ describe("浏览器半的装配面", () => {
       // 这里是**第二个 i18n namespace**（页面文案 / 消息动作行文案各一份），不是新增 slot 注册：
       // 上面 chat-node 的两条 keyed 注册数与 main / sidebar.panellist 的成对注册都没变。
       expect(registered).toEqual(["conversationManager", "sessionEditor"]);
+      expect(liveDictionaries()).toEqual({
+        conversationManager: ["en", "zh"],
+        sessionEditor: ["en", "zh"],
+      });
     } finally {
       await app.dispose();
     }
+    // ② 卸载归零：行没了，它注册进上游 `locale` 的字典也必须走——留一份就会在重装本面时撞单占规则
+    // （`locale namespace "conversationManager" already has locale "zh"`）。
+    expect(liveDictionaries()).toEqual({ conversationManager: [], sessionEditor: [] });
   });
 });
