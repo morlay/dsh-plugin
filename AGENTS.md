@@ -11,6 +11,7 @@
 - 术语与上下文边界：[`.agents/GLOSSARY-MAP.md`](./.agents/GLOSSARY-MAP.md)
 - 规范（如何写 / 如何验证）：本层 `.agents/standards/`
 - 设计、决策与债：本层 `.agents/{designs,adrs,debts}/`
+- 带队友干活：[`TEAMMATES.md`](./TEAMMATES.md)
 
 ## 域与 owner
 
