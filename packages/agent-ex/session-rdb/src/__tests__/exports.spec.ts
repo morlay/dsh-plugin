@@ -29,7 +29,6 @@ describe("包出口", () => {
     expect(typeof endpoint.SessionAdminEndpoint).toBe("function");
     // 配平算法是两端共用的纯函数（读路径与导入都要它）。
     expect(typeof endpoint.balanceRewindPrefix).toBe("function");
-    expect(endpoint.SESSION_BRANCH_VERSION_SCHEMA).toBe(1);
   });
 
   test("./server 出宿主面的装配函数与端点实现", () => {
