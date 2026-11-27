@@ -126,7 +126,7 @@ export async function generateWorkspaceDts(root: string): Promise<void> {
             incremental: false,
             declaration: true,
             emitDeclarationOnly: true,
-            // 只要声明、不要诊断：这一步是产物生成，不是类型门禁（门禁是两叶 + oxlint）。
+            // 只要声明、不要诊断：这一步是产物生成，不是类型门禁（类型诊断归 `just lint` 的 oxlint）。
             noCheck: true,
             // 源文件之间用 `.ts` 扩展名互相引用（根 tsconfig 的 `allowImportingTsExtensions`），
             // 生成的声明里要把它们改写掉。**只在这一层开**：放在根上会让 lint 的 `tsc` 报 TS2877
@@ -182,7 +182,7 @@ export async function generateWorkspaceDts(root: string): Promise<void> {
     );
     console.log(`[dts] ${face} face -> ${outDir}`);
     // `tsrs` 是 tsc 的 Rust 移植（同版本线：`7.1.0-beta` ↔ `tsrs 7.1.0-beta.tsrs5`），CLI 与 `tsc` 同形。
-    // 声明生成是纯产物步骤（`noCheck`），不需要 JS 版 tsc 的诊断能力。
+    // 声明生成是纯产物步骤（`noCheck`），不需要 JS 版 tsc 的诊断能力（类型诊断归 `just lint` 的 oxlint）。
     await run("pnpm", ["exec", "tsrs", "-p", config], root);
   }
 }

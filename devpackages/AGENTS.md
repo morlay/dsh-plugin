@@ -54,6 +54,6 @@ diff <(sort /tmp/a1) <(sort /tmp/a2)          # 必须无差异：比排序后�
 
 层记录在 [`./.agents/designs/`](./.agents/designs/)：[工具链层的边界原文](./.agents/designs/20261113-工具链层.md)（三块各拥有什么、判据名归谁、与上游只读副本的关系）。
 包级：[`devkit/.agents/`](./devkit/.agents/)（设计[构建与审计](./devkit/.agents/designs/20261118-构建与审计.md)、ADR、债
-[没有类型检查门](./devkit/.agents/debts/20261127-没有类型检查门.md)、规范 `how-to-verify.md`）·
+[没有类型检查门](./devkit/.agents/debts/20261127-没有类型检查门.md)（已销账：oxlint 本就带 `typeCheck`；里面留着两套检查的覆盖差清单）、规范 `how-to-verify.md`）·
 [`typert-generator/.agents/`](./typert-generator/.agents/)（设计[AST 合成 typert 产物](./typert-generator/.agents/designs/20261016-AST合成typert产物.md) 与规范）；
 `dts-prepare` 只有实现，不立记录树。记录格式与 home 规则见[仓库根规则](../AGENTS.md)，这里不重复。
