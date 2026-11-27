@@ -95,9 +95,9 @@ describe("IdleGuard 的装配面", () => {
       providers: [transportOf(transport)],
     });
     try {
-      // 先钉住「两段」这个形状：调度行装配完之后，载体才在 ctx 上（派生名 `mux-server`）。
+      // 先钉住「两段」这个形状：调度行装配完之后，载体才在 ctx 上（派生名 `zephyr-mux-server`）。
       expect(
-        app.ctx.get("mux-server", false),
+        app.ctx.get("zephyr-mux-server", false),
         "`MuxServer` 必须由后一段清单提供（否则这条判据证明不了晚挂载）",
       ).toBeDefined();
       const hmr = app.get(ServerHmr);

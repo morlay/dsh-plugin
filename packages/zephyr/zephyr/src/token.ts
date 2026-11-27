@@ -142,8 +142,9 @@ export function Injectable(options: InjectableOptions = {}): ClassDecorator {
     const meta: TokenMeta = withScope(
       {
         token: inherited?.token ?? target,
-        // 服务名只有一个来源：显式 `name`（上游名）> 继承契约的名字 > 派生名（类名连字符化）。
-        name: options.name ?? inherited?.name ?? hyphenate(target.name),
+        // 服务名只有一个来源：显式 `name`（上游别名）> 继承契约的名字 > 派生名（`zephyr-` + 类名连字符化）。
+        // 三档的语义是**互斥**的：前两档是「指向上游实现」，第三档是「我们自己的服务」——前缀让这条互斥可判定。
+        name: options.name ?? inherited?.name ?? serviceNameOf(target.name),
         label: inherited?.label ?? target.name,
         multi: options.multi === true,
       },
@@ -326,6 +327,9 @@ export function providerOfPlugin(value: unknown): Function | undefined {
 
 /**
  * 行的名字：Provider 实现类的类名连字符化（dsh 行 id 与服务名可以不同）。
+ *
+ * **不加 `zephyr-` 前缀**：行名是 dsh 侧的行 id / Loader entry name（`cordis.patch.yml` 的 `insert`、
+ * `registrant` 诊断、HMR diff 都读它），与「服务名」是两件事。服务名见 {@link serviceNameOf}。
  * @param impl - 实现类。
  * @returns 行名。
  */
@@ -333,10 +337,26 @@ export function rowNameOf(impl: Function): string {
   return hyphenate(impl.name);
 }
 
+/** 派生服务名的前缀：区分「我们自己的服务」与「上游别名」。 */
+const SERVICE_NAME_PREFIX = "zephyr-";
+
 /**
- * `GreeterDefault` → `greeter-default`。
+ * 派生服务名：**`zephyr-` + 类名连字符化**。
+ *
+ * 前缀的作用是**消歧**，不是装饰：显式写了 `@Injectable({ name })` 就是上游别名（只可能是「指向上游实现」），
+ * 不写就是派生名（只可能是「我们自己的服务」）。上游服务名都是驼峰（`slots` / `sessions` / `muxServer`），
+ * 与 `zephyr-*` 永不相撞——于是「这个名字是别名还是派生名撞上了」在运行期不再需要额外字段来表达。
  * @param name - 类名。
- * @returns 服务名。
+ * @returns 服务名（`zephyr-` 前缀 + 连字符化的类名）。
+ */
+export function serviceNameOf(name: string): string {
+  return `${SERVICE_NAME_PREFIX}${hyphenate(name)}`;
+}
+
+/**
+ * `GreeterDefault` → `greeter-default`（**不加前缀**，行名用）。
+ * @param name - 类名。
+ * @returns 连字符化后的名字。
  */
 function hyphenate(name: string): string {
   return name.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase();

@@ -333,7 +333,8 @@ describe("装配的最小闭环", () => {
       const snapshot = app.get(Debugger).diagnostics();
       expect(snapshot.rows.map((row) => row.name)).toContain("greeter-default");
       expect(snapshot.rows.every((row) => row.state === "started")).toBe(true);
-      expect(snapshot.names, "cordis store 里的服务名").toContain("greeter");
+      // 派生名带 `zephyr-` 前缀：它就是「我们自己的服务」（与上游别名互斥）。
+      expect(snapshot.names, "cordis store 里的服务名").toContain("zephyr-greeter");
       expect(snapshot.tokens, "可注入的令牌名").toContain("Greeter");
     } finally {
       await app.dispose();
@@ -431,7 +432,7 @@ describe("装配的最小闭环", () => {
       const row = app.get<Row>(Row);
       expect(row.seen, "onInit 拿到的是行 ctx，不是 app.ctx").not.toBe(app.ctx);
       // 行 ctx 沿 fiber 链向上找：Provider 实例注册在根，行内读得到。
-      const fromRow = row.seen?.get("row");
+      const fromRow = row.seen?.get("zephyr-row");
       expect(fromRow, "行 ctx 能读到同一棵树上注册的 Provider 实例").toBe(row);
     } finally {
       await app.dispose();
@@ -463,8 +464,9 @@ describe("`@Injectable({ name })` 是唯一的服务名", () => {
       // 一个契约一个名字：`name` 是上游名时它就是唯一注册名（不再额外发派生名）。
       expect(store.get("upstreamName"), "上游按这个名字严格读").toBe(app.get(Named));
       expect(store.get("named"), "派生名不再发布").toBeUndefined();
-      // 没写 `name` 的契约用派生名。
-      expect(store.get("plain")).toBe(app.get(Plain));
+      // 没写 `name` 的契约用派生名（`zephyr-` 前缀：这个前缀是「我们自己的服务」的判据）。
+      expect(store.get("zephyr-plain")).toBe(app.get(Plain));
+      expect(store.get("plain"), "不带前缀的裸名不再发布").toBeUndefined();
     } finally {
       await app.dispose();
     }

@@ -18,10 +18,10 @@ const POLL_MS = 5;
 function hmrWith(inFlight: () => number): ServerHmr {
   const hmr = new ServerHmr({ pollMs: POLL_MS });
   Object.assign(hmr, {
-    // 传输层的判据在**调用时**按名读（`ctx.get("mux-server", false)`，理由见那个字段的注释）：
+    // 传输层的判据在**调用时**按名读（`ctx.get("zephyr-mux-server", false)`，理由见那个字段的注释）：
     // 这里给一份同形的最小 ctx 面，`get` 的语义与真的那一份一致（没有这条服务就是 `undefined`）。
     rowCtx: {
-      get: (name: string) => (name === "mux-server" ? { inFlight } : undefined),
+      get: (name: string) => (name === "zephyr-mux-server" ? { inFlight } : undefined),
     },
     logger: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} },
     clientAssets: { onServerSourceChange: () => () => {} },

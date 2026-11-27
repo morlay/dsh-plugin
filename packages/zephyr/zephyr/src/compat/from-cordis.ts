@@ -333,10 +333,23 @@ function hasServiceInit(ctor: unknown): ctor is { readonly init: symbol } {
  * @returns 契约面，或 `undefined`。
  */
 function faceFromStore(ctx: Context, contractName: string): unknown {
-  const camel = contractName.replace(/-([a-z0-9])/g, (_match, char: string) => char.toUpperCase());
+  const camelOf = (name: string): string =>
+    name.replace(/-([a-z0-9])/g, (_match, char: string) => char.toUpperCase());
+  const candidates = [contractName, camelOf(contractName)];
+  // **派生名带 `zephyr-` 前缀**（`token.ts` 的 `serviceNameOf`）：裸契约（没写 `name`）的派生名是
+  // `zephyr-xxx`，而上游注册的是它自己的名字（`child-service` / `childService`）——不查这两档的话，
+  // 「上游把服务放在子插件里」那一类（`ctx.plugin` 建的子 fiber，`provide` 绕过我们的 deps 代理）
+  // 就再也取不到，`kFace` 静默变空壳。
+  //
+  // 只对**带我们前缀**的名字做这层回落：显式别名（`name: "connection"` 这类）仍然只有精确两档，
+  // 不为它多开猜测——上游名字不该被我们的前缀规则牵连。
+  if (contractName.startsWith("zephyr-")) {
+    const bare = contractName.slice("zephyr-".length);
+    candidates.push(bare, camelOf(bare));
+  }
   // 走 `ctx.get`（cordis 的**全局 store**）而不是 `ctx.reflect.get`（沿 fiber 链找）：上游 0.2.3 起
   // 有些服务在 `ctx.inject` 回调的子 fiber 上注册（例如 `connection`），沿链从行 ctx 找不到它。
-  for (const name of [contractName, camel]) {
+  for (const name of candidates) {
     const found = ctx.get(name, false);
     if (found !== undefined) return found;
   }
@@ -410,6 +423,21 @@ async function callApply(upstream: unknown, ctx: CordisContext, config: unknown)
   return await callable.call(upstream, ctx, config);
 }
 
+/** `fromCordis` 的选项。 */
+export interface AdaptedOptions {
+  /**
+   * 上游 `Service` 子类按**调用方 ctx** 构造（跳过我方 `withDeps` 代理）。
+   *
+   * 声明含义不是「给我原始 ctx」，是「**这个 Service 的成员方法是按调用方 ctx 语义设计的**」：
+   * 上游 `SlotRegistry` 的 `register()` 靠 `this.ctx.effect(...)` 把撤销挂到**调用方**的 fiber
+   * （`registry.ts:196-205` 的注释写明这是它 MUST 是原型方法的原因），而 `withDeps` 代理会把方法
+   * `.bind(target)`，使 `this.ctx` 冻在行 ctx 上——撤销就挂错 fiber，`registrant` 也变成行名。
+   *
+   * 缺省 `false`：既有适配行一律走代理（那是它们读子服务 `ctx.a.b` 的既有兼容行为），行为不变。
+   */
+  readonly callerCtx?: boolean;
+}
+
 /** 适配行的 `mount` 面。 */
 export interface AdaptedRow {
   /**
@@ -473,6 +501,7 @@ export type AdaptedClass<K extends TokenClass<unknown> = TokenClass<unknown>, U 
 export function fromCordis<K extends TokenClass<unknown>, U>(
   contract: K,
   upstream: U,
+  options?: AdaptedOptions,
 ): AdaptedClass<K, U>;
 // 单参：参数是契约时是纯实现行，是上游类时是无契约适配行。两者都要带上参数本身的实例类型，
 // 否则 `inject(实现类)` 拿不到上游成员。
@@ -480,6 +509,7 @@ export function fromCordis<U extends object>(upstream: U): AdaptedClass<TokenCla
 export function fromCordis(
   contractOrUpstream: TokenClass<unknown> | object,
   maybeUpstream?: unknown,
+  options?: AdaptedOptions,
 ): AdaptedClass {
   const withContract = maybeUpstream !== undefined || hasTokenMeta(contractOrUpstream);
   const contract = withContract ? (contractOrUpstream as TokenClass<unknown>) : undefined;
@@ -560,6 +590,23 @@ export function fromCordis(
       // 上游是 cordis `Service` 子类：它必须被 `new`（`super(ctx, name)` 里注册自己），
       // 直接当函数调用会报 "Class constructor cannot be invoked without 'new'"。
       if (isServiceClass(upstream)) {
+        // `callerCtx`：这个 Service 的方法按**调用方 ctx** 语义设计（`register()` 靠 `this.ctx.effect`
+        // 把撤销挂到调用方 fiber）。给真 ctx 而不是 deps 代理——代理会把方法 `.bind(target)`，
+        // 让 `this.ctx` 冻在行 ctx 上，撤销就挂错 fiber。
+        if (options?.callerCtx === true) {
+          const instance = new upstream(upstreamCtx, effective);
+          const initSymbol = hasServiceInit(upstream) ? upstream.init : undefined;
+          const init =
+            initSymbol === undefined
+              ? undefined
+              : (instance as Record<symbol, (() => unknown) | undefined>)[initSymbol];
+          if (typeof init === "function") await init.call(instance);
+          this[kFace] = instance;
+          (ctx as unknown as { effect(fn: () => unknown): void }).effect(() => () => {
+            void (instance as { dispose?: () => unknown }).dispose?.();
+          });
+          return instance;
+        }
         // `Service` 子类的注册发生在构造里（`super(ctx, name)`），直接 new 比走 cordis 的
         // 插件调度更确定：后者把构造排到队列里，`mount` 返回时可能还没注册。
         // 构造里读依赖同样要走 deps 替换（否则 `static inject` 的访问检查直接抛）。

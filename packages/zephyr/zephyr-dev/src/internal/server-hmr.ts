@@ -192,7 +192,7 @@ export class ServerHmr extends DevHmr implements OnInit, OnDispose {
    * @returns 载体或 `undefined`（这份装配没有传输层）。
    */
   private muxServer(): MuxServer | undefined {
-    return this.rowCtx?.get("mux-server", false) as MuxServer | undefined;
+    return this.rowCtx?.get("zephyr-mux-server", false) as MuxServer | undefined;
   }
 
   /**

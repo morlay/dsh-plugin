@@ -35,6 +35,7 @@ export {
   kRowOwner,
   providerOfPlugin,
   rowNameOf,
+  serviceNameOf,
   tokenMetaOf,
 } from "./token.ts";
 export {

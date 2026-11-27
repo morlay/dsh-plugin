@@ -18,7 +18,7 @@
 理由不是流程洁癖：这一层是所有上层的地基，一处语义改动会在十几处装配里显形，而它的回归成本最高
 （`packages/zephyr` + `packages/zephyr-desktop` 全量 + 桌面产物）。
 
-## 三条红线
+## 四条红线
 
 **① 不认识域。** 本层不 import 任何上层包：`@morlay/dsh-*` / `@morlay/session-*` /
 `@morlay/agent-*` / `@morlay/better-session` / `@morlay/configurable-sandbox`。
@@ -29,6 +29,27 @@
 这里能加的是**表达方式**，不是运行时。
 
 **③ 不 fork 上游 client 包。** 要改行为就用适配行接管；上游一变只改适配行。
+
+**④ 投影契约：上游的一条不缺、一条不多。** 本层有些契约是上游服务的投影（`Slots` ↔ `SlotRegistry`、
+`WebServer` ↔ 上游 `webServer`…）。两个方向都是硬约束，且**理由不对称**：
+
+- **上游有的成员必须存在，哪怕我们自己从不调用它**（可以有不一样的实现，但 API 面必须在）。
+  理由不是「我们要用它」，是**上游包一旦装进我们的体系就可能调它**——我们不调 ≠ 上游包不调。
+  缺一个的后果不是编译错，是那条上游行在运行期读到 `undefined`（`ui-session` 调
+  `bindStoreScope` 就是这一类：它上游有、我们只有 `private`，A 形态靠 JS 擦除私有性侥幸活到今天）。
+- **我们额外要的能力必须另立独立 `@Injectable` 契约，由适配层桥接 —— 不许往投影契约上加方法。**
+  理由：投影契约与上游同名，dsh 形态下 `inject` 拿到的是**上游实例**，我们多出来的成员在那里就是
+  `undefined`，而类型上看不出来（`registerDynamic is not a function` 就是这么进的真机）。
+
+判据（可执行）：每个投影契约配一条双向守卫，两个方向都要 `true`：
+
+```ts
+export type SlotsCovered = AssertTrue<AssertCoveredStrict<SlotRegistry, Slots>>;  // 上游有、我们缺
+export type SlotsNoExtra = AssertTrue<AssertCoveredStrict<Slots, SlotRegistry>>;  // 我们多、上游没有
+```
+
+多出来的成员不是「删掉就完」：它们是**真实需求**，正确去处是另立契约（`SlotScopes` / `SlotLedger`
+这类）并由装扩展/装配的那一侧提供实现，见 [能力对照](../zephyr-app/.agents/designs/20261126-扩展必须能在两套装配里跑.md)。
 
 ## 判据（可执行的那部分）
 
