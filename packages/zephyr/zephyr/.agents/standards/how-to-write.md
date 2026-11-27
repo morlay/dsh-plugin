@@ -65,6 +65,29 @@ class SessionStatsDefault extends fromCordis(SessionStatsPlugin) {
 - **`onInit` 里必须 `mount`**：忘了 `mount` 的适配行在装配期就报错（契约面为空），不会把空壳漏给消费方。
 - **本仓没有 `toCordis()` 工厂**：行装配一律走 `provideXxx()` / `mountRow`。清单里出现普通 cordis 插件对象时，`assertDslEntry` 只认「带 `kProvider` 标记」的 `PluginProviderEntry`（上游插件先用 `fromCordis()` 包成 Provider），裸插件直接报错——判据是 `assembly.spec.ts`「裸 cordis 插件不能直接进装配」。
 
+## 槽贡献行（`@Slot`）：登记即回滚
+
+```ts
+@Slot({ register: [{ at: "root", component: Panel }] })
+export class PanelContribution extends SlotContribution {
+  private readonly tabs = inject(SidebarRightTabs);
+
+  override onInit(): void {
+    super.onInit(); // 基类：应用 `@Slot` 声明，并把它自己接住
+    this.own(this.tabs.register(guide())); // 别人注册表里的登记：同样 own 住
+  }
+}
+```
+
+- **一句话**：**凡是往别人的注册表里写，都必须经 `own()`**。
+- 为什么：一行会**卸载后重挂**（`bootstrapApplication` 每行一个 fiber；per-agent 装配、开发期换树都走同一条路）。行自己 provide 的服务随 fiber 消失，**注册进别人注册表的东西不会**——不 own 就活过自己的 fiber，下一行再注册一次就抛 `already registered`。
+- `own()` 收的是**撤销函数**（一般就是注册表 `register` 的返回值）；`onDispose` 时**逆序**跑（后登记的先撤），且只跑一次（重复 `onDispose` 幂等）。同一个 disposer 传两次**不去重**——调用方自己负责。
+- **子类 override `onDispose` 必须 `super.onDispose()`**：不然基类 own 住的那批静默不回滚，症状还是 `already registered`。
+- `@Slot` 声明里的贡献（`root` / `scope` / `register` / `registerFactory`）由基类自己 own，不用手写。
+- **例外：`locale` 面**。`installLocale` 返回 `void`（撤销挂在 `SlotsDefault` 自己的 fiber 上），`own()` 管不到 → 重挂会撞 boot-once，见[那条债](../../../zephyr-app/.agents/debts/20261127-locale面重挂会抛boot-once.md)。
+
+判据：`zephyr-app/src/client/renderer/__tests__/slot-own.spec.dom.ts`（挂载后有、卸载后干净、`own()` 逆序且幂等）。
+
 ## 令牌
 
 - **服务令牌写真实类型**：契约类就是令牌；`InjectionToken` 只用于没有服务类型的纯值配置。

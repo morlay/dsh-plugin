@@ -2,7 +2,7 @@
 //
 // 它同时是 `@Injectable()`：声明了 slot 贡献的类就是一行 provider，不需要再叠一个装饰器。
 // 应用逻辑由装饰器接管（包在 `onInit` 外层），调用方不再手写 `applySlotDeclaration`。
-import { Injectable, inject, type OnInit } from "@morlay/zephyr";
+import { Injectable, inject, type OnDispose, type OnInit } from "@morlay/zephyr";
 import { Slots } from "./slots.contract.ts";
 
 /**
@@ -138,19 +138,48 @@ export function applySlotDeclaration(
 }
 
 /**
- * 贡献行的**基类**：`onInit` 里读自己类上的 `@Slot` 声明并应用。
+ * 贡献行的**基类**：`onInit` 里读自己类上的 `@Slot` 声明并应用，`onDispose` 里把它撤掉。
  *
  * 不用「装饰器包 `onInit`」那种写法：包装会返回一个新类，字段初始化与 `this` 身份都变得不直观。
  * 继承则相反——子类的字段先初始化，`onInit` 在构造完成之后跑，`this` 就是子类实例。
+ *
+ * **登记即回滚**：一行会被**卸载后重挂**（`bootstrapApplication` 每行一个 fiber，per-agent 装配与
+ * 开发期换树都走同一条路）。行自己 provide 的服务随 fiber 消失，但**注册进别人注册表的东西不会**——
+ * 所以往别人的注册表里写的每一笔都必须经 {@link own} 记下来，卸载时撤销。
  */
-export abstract class SlotContribution implements OnInit {
+export abstract class SlotContribution implements OnInit, OnDispose {
   protected readonly slots = inject(Slots);
+
+  /** 本行往**别人的注册表**里写下的那些登记的撤销函数（`onDispose` 时逆序跑）。 */
+  private readonly disposers: (() => void)[] = [];
+
+  /**
+   * 把往**别人的注册表**里写下的一笔记下来：本行卸载时撤销它。
+   *
+   * 顺序是**逆序**（后登记的先撤，与安装顺序相反）。同一个 disposer 传两次**不去重**——调用方自己
+   * 负责（去重要记身份，而这一层看不见别人注册表的条目）。
+   * @param disposer - 那条登记自己的撤销函数（一般就是注册表 `register` 的返回值）。
+   */
+  protected own(disposer: () => void): void {
+    this.disposers.push(disposer);
+  }
 
   onInit(): void {
     const declaration = slotDeclarationOf(this);
-    if (declaration !== undefined) {
-      applySlotDeclaration(this.slots, declaration, contributionFaceOf(this));
-    }
+    if (declaration === undefined) return;
+    // 声明的撤销也经 own 记账：它排在贡献方法（`slotRoot()` 等）的 own 之后，逆序时最先跑。
+    this.own(applySlotDeclaration(this.slots, declaration, contributionFaceOf(this)));
+  }
+
+  /**
+   * 收尾：逆序跑本行 own 住的所有撤销。
+   *
+   * **子类 override 它必须 `super.onDispose()`**：否则本行往别人注册表里写的那些静默留着，
+   * 下一次重挂就撞 `already registered`（正是这条接缝要防的那种"活过自己 fiber"）。
+   */
+  onDispose(): void {
+    // 取走再跑：`splice(0)` 同时保证重复调用不再跑第二遍（幂等）。
+    for (const dispose of this.disposers.splice(0).reverse()) dispose();
   }
 }
 
