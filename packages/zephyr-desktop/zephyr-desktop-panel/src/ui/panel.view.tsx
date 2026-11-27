@@ -134,9 +134,11 @@ export class DesktopPanelView implements OnInit {
   private off: (() => void) | undefined;
 
   onInit(): void {
-    this.off = this.slots.registerDynamic({ name: "sidebar.right.pane.tab", key: PANEL_ID }, () => (
-      <DesktopPanelBody bridge={browserPaneOf()} />
-    ));
+    // 位置名只有运行时才知道，走上游同一支 `register`：调用点用 `as never` 收窄
+    // （与 `slot-view.tsx` 的装配器注册同一写法）。
+    const options = { name: "sidebar.right.pane.tab", key: PANEL_ID };
+    const component = (): ReactNode => <DesktopPanelBody bridge={browserPaneOf()} />;
+    this.off = this.slots.register(options as never, component as never);
   }
 
   onDispose(): void {
