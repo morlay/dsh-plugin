@@ -67,6 +67,16 @@ interface TokenMeterLike {
   states?: WeakMap<object, unknown>;
 }
 
+/**
+ * 复位要用到的会话面：只有身份。
+ *
+ * 两份缓存都按对象身份记（WeakMap），复位就是按同一个对象 delete；`id` 只进告警文案，不查表。
+ * 收窄到这个面而不是整个 Session：调用方（含判据）不必伪造一个完整会话。
+ */
+export interface DerivedStateSession {
+  readonly id: string;
+}
+
 export interface DerivedStateResetDeps {
   projections(): unknown;
   tokenMeter(): unknown;
@@ -81,12 +91,12 @@ export interface DerivedStateResetDeps {
  * @param session - 被整段替换过日志的会话。
  * @param deps - 两处缓存的取法与告警面。
  */
-export function resetDerivedState(session: Session, deps: DerivedStateResetDeps): void {
+export function resetDerivedState(session: DerivedStateSession, deps: DerivedStateResetDeps): void {
   resetProjectionCells(session, deps);
   resetTokenMeterFold(session, deps);
 }
 
-function resetProjectionCells(session: Session, deps: DerivedStateResetDeps): void {
+function resetProjectionCells(session: DerivedStateSession, deps: DerivedStateResetDeps): void {
   const registry = deps.projections() as ProjectionRegistryLike | undefined;
   const registrations = registry?.registrations;
   if (!(registrations instanceof Map)) {
@@ -109,7 +119,7 @@ function resetProjectionCells(session: Session, deps: DerivedStateResetDeps): vo
   }
 }
 
-function resetTokenMeterFold(session: Session, deps: DerivedStateResetDeps): void {
+function resetTokenMeterFold(session: DerivedStateSession, deps: DerivedStateResetDeps): void {
   const meter = deps.tokenMeter() as TokenMeterLike | undefined;
   if (meter === undefined) {
     deps.warnOnce(
