@@ -1,20 +1,22 @@
 // 判据：上游换掉本行 `inject` 里的某个服务时，cordis 会卸掉我们的行再装回来（`_unload()` + `_reload()`）——
-// 本 bundle 的 client 半必须**活过自己的 fiber**：行 provide 的服务随 fiber 走，注册进上游 `locale` 的字典也必须走。
+// 本 bundle 的 client 半必须**活过自己的 fiber**：行 provide 的服务随 fiber 走，注册进上游 `locale` 的字典
+// 与注册进上游槽注册表的条目都必须走。
 //
-// 两条断言，一条都不能少：
-//   ① 重挂不抛（`locale.register` 对同一 ns + locale 二次注册会抛，`client/locale/src/client/index.ts:420-422`）；
-//   ② 在场字典守恒：每个 namespace 恰好一份；行卸载之后归零。
+// 三组断言，一条都不能少：
+//   ① 重挂不抛（上游槽对同 key / 同 id 同 priority 二次注册会抛，`ui-slots/src/index.ts:1284,1291`；
+//      `locale.register` 对同一 ns + locale 二次注册会抛，`client/locale/src/client/index.ts:420-422`）；
+//   ② 在场字典守恒：每个 namespace 恰好一份；行卸载之后归零；
+//   ③ 槽条目守恒：本 bundle 在各位置留下的条目重挂后**不翻倍、不丢失**，卸载后归零。
+//
+// ③ 是这条判据里唯一观测到 `applySlotDeclaration()` 的出口：位置没被声明时那些 `inject: true` 的注册
+// 一直在等（上游 `inject` 对未声明的位置既不抛也不回调，`registry.ts:253-262`），于是「重挂真的重注册了」
+// 在槽这一半是空的。位置在这里按生产声明方（`ui-chat` 的 chat 视图 `children`、`ui-layout` 的 `main` /
+// `sidebar.panellist`）先声明出来。
 //
 // 三件替身照上游语义：
 //   `locale`   同 ns + locale 二次注册抛与上游同一句；disposer 摘掉本次注册的那几个 locale（`:426-440`）。
 //   `sessions` 可换实现的上游 provider：dispose 旧的 + 装新的 = 上游「实现换 uid」（本行 epoch 跟着变）。
 //   本行      `dsh-bundle.client.ts` 的 `apply` 当一行装到宿主 ctx 上，`inject` 取发布线上同一份真值。
-//
-// 判据**不经替身绕开槽注册表**：宿主给的是真 `SlotsDefault`（`provideRenderer()`），本行重挂时
-// `applySlotDeclaration()` 那一步照跑。它今天不会撞 `installLocale` 的 boot-once，因为本 bundle 的贡献行
-// 全是 `@Slot({})` 空声明（没有 `locale` 面，也没有 `slotLocale()`）——`installLocale` 那一步空转。
-// 一旦有行声明了 locale 面，重挂会先抛 `locale face already installed`，这条判据会红
-// （债：`packages/zephyr/zephyr-app/.agents/debts/20261127-locale面重挂会抛boot-once.md`）。
 //
 // 与 `self-sufficiency.spec.ts` 同族：清单同样取 `clientProviders()`，测试与发布线装的是同一个东西。
 import { bootstrapApplication } from "@morlay/zephyr";
@@ -107,16 +109,65 @@ function upstreamService(name: string, value: unknown) {
   };
 }
 
+/**
+ * 按生产声明方的形状声明本 bundle 要用到的三个位置。
+ *
+ * 形状照抄声明方（`ui-chat` 的 chat 视图 `children`；`ui-layout` 的 `main` / `sidebar.panellist`）：
+ * 上游没有 `registerDynamic`，「key 只有运行时才知道」的注册也走 `register`，这里用 `as never` 收窄。
+ * @param slots - 宿主注册表。
+ */
+function declareUpstreamPositions(slots: Slots): void {
+  slots.register(
+    {
+      name: "root",
+      children: {
+        "conversation.chat.node": { kind: "keyed", scope: "session" },
+        main: { kind: "keyed", scope: "root" },
+        "sidebar.panellist": { kind: "list", scope: "root" },
+      },
+    } as never,
+    (() => null) as never,
+  );
+}
+
+/**
+ * 本 bundle 在各位置留下的条目（keyed 位置按 `key` 落、list 位置按 `id` 落）。
+ * @param slots - 宿主注册表。
+ * @returns 位置 → 条目身份，按注册顺序。
+ */
+function entriesByPosition(slots: Slots): Record<string, (string | undefined)[]> {
+  const of = (name: string): (string | undefined)[] =>
+    (
+      slots.entries(name as never) as readonly {
+        readonly options?: { readonly key?: string; readonly id?: string };
+      }[]
+    ).map((entry) => entry.options?.key ?? entry.options?.id);
+  return {
+    "conversation.chat.node": of("conversation.chat.node"),
+    main: of("main"),
+    "sidebar.panellist": of("sidebar.panellist"),
+  };
+}
+
+/** 本 bundle 三次挂载期应当留下的条目（顺序 = `provideBetterSessionUi()` 的清单顺序）。 */
+const EXPECTED_ENTRIES = {
+  "conversation.chat.node": ["user", "steering"],
+  main: ["conversations"],
+  "sidebar.panellist": ["conversations"],
+};
+
 describe("上游换实现时本 bundle 的 client 行重挂", () => {
-  test("重挂不抛，字典每个 ns 恰好一份，卸载后归零", async () => {
+  test("重挂不抛，字典与槽条目各自守恒，卸载后归零", async () => {
     // 宿主：真实的槽注册表（`slots`，我们的行要往它里面写）+ 四个按名字给的上游替身
     // （`locale` / `sessions` / `remote` / `uiWorkspace`：发布线上这四个名字都由上游行发布在根上）。
     const host = await bootstrapApplication({
       providers: [...provideRenderer(), { provide: Locale, useValue: localeStub }],
     });
-    // 真注册表，不是替身：`installLocale` 的 boot-once 只在它上面存在（替身会把这一层绕过去）。
-    expect(host.get(Slots).constructor.name).toBe("SlotsDefault");
     try {
+      const slots = host.get(Slots);
+      // 位置由上游声明：本行那几条注册开的是「等声明出现再注册」，没有这步它们静默不发。
+      declareUpstreamPositions(slots);
+
       const firstSessions = host.ctx.plugin(upstreamService("sessions", sessionsStubOf("first")));
       await firstSessions;
       const remote = host.ctx.plugin(upstreamService("remote", remoteStub));
@@ -133,12 +184,13 @@ describe("上游换实现时本 bundle 的 client 行重挂", () => {
       });
       await ours;
 
-      // 首次挂载：两个字典 namespace 各一份，`bind` 拿到的是活的字典。
+      // 首次挂载：两个字典 namespace 各一份；三个位置各留下它该留的条目。
       expect(liveDictionaries()).toEqual(EXPECTED_DICTIONARIES);
       expect([...registers]).toEqual([
         ["conversationManager", 1],
         ["sessionEditor", 1],
       ]);
+      expect(entriesByPosition(slots)).toEqual(EXPECTED_ENTRIES);
 
       // 上游换实现：撤掉旧的 `sessions`（本行随之卸载）→ 装新的（本行随之重载）。
       const remount = async (): Promise<void> => {
@@ -149,6 +201,7 @@ describe("上游换实现时本 bundle 的 client 行重挂", () => {
         await secondSessions;
         await ours.await();
       };
+      // ① 重挂不抛：字典重复注册、槽同 key / 同 id 同 priority 二次注册都在这里抛。
       await expect(remount()).resolves.toBeUndefined();
 
       // 重挂之后仍是各一份：注册了两次、撤掉一次（撤漏就是线上那句 `already has locale`）。
@@ -157,10 +210,17 @@ describe("上游换实现时本 bundle 的 client 行重挂", () => {
         ["conversationManager", 2],
         ["sessionEditor", 2],
       ]);
+      // 槽条目同理：条目数不翻倍（撤漏会在这里抛）也不丢失（重注册没发生就是空）。
+      expect(entriesByPosition(slots)).toEqual(EXPECTED_ENTRIES);
 
-      // ② 卸载归零：行没了，它注册的字典也不许留在上游注册表里。
+      // ③ 卸载归零：行没了，它注册的字典与槽条目都不许留在上游注册表里。
       await ours.dispose();
       expect(liveDictionaries()).toEqual({ conversationManager: [], sessionEditor: [] });
+      expect(entriesByPosition(slots)).toEqual({
+        "conversation.chat.node": [],
+        main: [],
+        "sidebar.panellist": [],
+      });
     } finally {
       await host.dispose();
     }
