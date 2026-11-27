@@ -1,6 +1,7 @@
-# packages/agent —— 上游的适配层
+# packages/agent —— 上游 harness 的核心依赖层
 
-> 判断一个东西属不属于这一层，只问一句：**它在 `vendor/deepseek-harness/` 里有出处吗？**
+> 这一层是**上游整 harness 应用的依赖本体**：把上游那整套能力装起来、接成契约。
+> 判断一个东西属不属于这里只问一句：**它在 `vendor/deepseek-harness/` 里有出处吗？**
 > 有 → 这里。没有 → 不属于这里。
 
 ## 三条红线
