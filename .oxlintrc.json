@@ -28,9 +28,29 @@
     "typescript/no-meaningless-void-operator": "off",
     // `vi.fn()` 的类型多数能从上下文推导（赋值给带签名的参数、`mockImplementation` 等），
     // 强制写类型参数只是把同一件事写两遍；确实推导不出的地方由 `tsc` 报错，不需要 lint 兜。
-    "vitest/require-mock-type-parameters": "off"
+    "vitest/require-mock-type-parameters": "off",
+    // 上游标了 @deprecated 的调用面**禁止新增**：别人宣布要撤的 API，我们靠上去就是给自己定一个撤销日期。
+    // 本轮先按 warning 量（存量已清点，逐类判「换掉」还是「上游没给替代 → 记债」），清完转 error。
+    // 换不掉时只有两条路：上游确实没给替代 → 记债并写清销账条件；否则按行豁免
+    // （`// oxlint-disable-next-line typescript/no-deprecated` + 同一处说明为什么现在不能换）。
+    "typescript/no-deprecated": "warn"
   },
   "overrides": [
+    {
+      // 测试要检查「到底发出了哪些事件」，只能靠这三个同步读口：上游
+      // [废弃说明](../../vendor/deepseek-harness/.agents/notes/implemented/architecture/2026-09-09-deprecate-synchronous-session-event-reads.md)
+      // 明写「仓库测试文件可以调用它们」，并给了同样的 allow 名。**只豁免这三个名字**，
+      // 其它已弃用面在测试里照样报 —— 否则 override 会变成「测试文件免检」。
+      "files": ["**/__tests__/**", "**/*.spec.ts", "**/*.spec.tsx", "**/*.spec.dom.ts", "**/*.spec.dom.tsx"],
+      "rules": {
+        "typescript/no-deprecated": [
+          "warn",
+          {
+            "allow": ["snapshotEvents", "ownEvents", "eventAt"]
+          }
+        ]
+      }
+    },
     {
       // 配置文件是**工具的约定**，不是我们的模块：`defineConfig(...)` / `satisfies ZephyrConfig` 这类
       // 加载器只认默认导出（vite / vitest / tsdown / zephyr CLI 都是按 `module.default` 取），
