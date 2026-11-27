@@ -64,7 +64,9 @@ describe("root 标准源可以单独声明", { timeout: 30_000 }, () => {
     try {
       const slots = app.get(Slots);
       const tree = slots.renderSlot("root" as never, {}) as { props?: Record<string, unknown> };
-      process.stderr.write("[probe] root kit keys=" + Object.keys(tree?.props ?? {}).join(",") + "\n");
+      process.stderr.write(
+        "[probe] root kit keys=" + Object.keys(tree?.props ?? {}).join(",") + "\n",
+      );
       unmount = app.get(UiRenderer).mount(container);
       await vi.waitFor(
         () => {
@@ -72,7 +74,9 @@ describe("root 标准源可以单独声明", { timeout: 30_000 }, () => {
         },
         { timeout: 15_000, interval: 20 },
       );
-      expect(errors.filter(message => /useSessions is not a function/.test(message))).toHaveLength(0);
+      expect(
+        errors.filter((message) => /useSessions is not a function/.test(message)),
+      ).toHaveLength(0);
     } finally {
       unmount?.();
       consoleError.mockRestore();

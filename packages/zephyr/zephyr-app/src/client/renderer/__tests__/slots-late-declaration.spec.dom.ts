@@ -30,9 +30,14 @@ describe("位置声明晚于注册", { timeout: 20_000 }, () => {
       const slots = app.get(Slots);
       // ① 声明还没到：先等它
       const undo = slots.inject("sidebar.right.pane.tab" as never, () =>
-        slots.register({ name: "sidebar.right.pane.tab", key: "late" } as never, (() => null) as never),
+        slots.register(
+          { name: "sidebar.right.pane.tab", key: "late" } as never,
+          (() => null) as never,
+        ),
       );
-      expect(slots.entries("sidebar.right.pane.tab" as never).length, "声明未到时不该有注册").toBe(0);
+      expect(slots.entries("sidebar.right.pane.tab" as never).length, "声明未到时不该有注册").toBe(
+        0,
+      );
       // ② 声明方出现（`shell.overlay` 由 layout 声明，这里注册一条带 children 的贡献）
       const undoDecl = slots.register(
         {

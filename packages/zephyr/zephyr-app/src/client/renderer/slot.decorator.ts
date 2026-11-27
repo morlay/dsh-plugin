@@ -111,7 +111,7 @@ export function applySlotDeclaration(
   const factories = [...(declaration.registerFactory ?? []), ...(owner?.slotFactories?.() ?? [])];
 
   // 顺序固定：locale → scope → root → register → registerFactory（撤销逆序）。
-  for (const face of locales) slots.installLocale(face);
+  for (const face of locales) undo.push(slots.installLocale(face));
   for (const [scope, adapter] of Object.entries(scopes)) {
     undo.push(slots.installScope(scope as never, adapter));
   }

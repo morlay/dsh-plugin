@@ -84,8 +84,8 @@ describe("own()：逆序与幂等", { timeout: 10_000 }, () => {
   });
 });
 
-describe("locale 面：现状不在 own() 覆盖内（见 zephyr-app 的债）", { timeout: 10_000 }, () => {
-  test("locale 行的注册随卸载撤掉，但 locale 面留着 → 重挂抛 boot-once", async ({ appEnv }) => {
+describe("locale 面也随卸载撤掉", { timeout: 10_000 }, () => {
+  test("locale 行的注册与 locale 面都随卸载撤掉 → 同一行能再挂一次", async ({ appEnv }) => {
     const { slots, ctx } = await slotsOf(appEnv);
     const face = {
       bind: () => () => "",
@@ -103,13 +103,12 @@ describe("locale 面：现状不在 own() 覆盖内（见 zephyr-app 的债）",
 
     const first = await mountRow(ctx, LocaleRow);
     await first.dispose();
-    // `own()` 覆盖的那一半（注册表）照常回收……
     expect(slots.entries("root" as never).length, "注册表里的那一条照常撤回").toBe(0);
 
-    // ……而 locale 面**不**回收：`installLocale` 返回 void（撤销挂在 `SlotsDefault` 自己的 fiber 上），
-    // 所以这是**现状**而不是期望：一旦它变成可撤销，这条断言要跟着改。
-    await expect(mountRow(ctx, LocaleRow), "locale 面仍装着 → boot-once 断言抛").rejects.toThrow(
-      /already installed/u,
-    );
+    // 判据的落点：`installLocale` 的撤销也进 `own()`，于是重挂不再撞 boot-once。
+    const second = await mountRow(ctx, LocaleRow);
+    expect(slots.entries("root" as never).length, "重挂必须照常装上").toBe(1);
+    await second.dispose();
+    expect(slots.entries("root" as never).length).toBe(0);
   });
 });

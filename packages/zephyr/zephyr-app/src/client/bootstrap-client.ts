@@ -16,6 +16,18 @@ import { BootPage } from "./app-boot/boot-page.ts";
 import { installStorageShim } from "./storage-shim/storage-shim.service.ts";
 import { UiRenderer } from "./renderer/ui-renderer.contract.ts";
 import { Remote } from "@morlay/zephyr-app/contract";
+import { attachHotDispose, type HotContext } from "./dev-hmr/hot-dispose.ts";
+
+/**
+ * 读 `import.meta.hot`（vite 的开发期 HMR 上下文）。
+ *
+ * 单独一个函数是为了让入口那一行读起来是「挂收尾」，而不是一段 `as` 断言：类型侧没有 vite 的
+ * `ImportMeta` 声明（我们不引 `vite/client`），这里收窄一次。
+ * @returns HMR 上下文，生产态为 `undefined`。
+ */
+function importMetaHot(): HotContext | undefined {
+  return (import.meta as ImportMeta & { readonly hot?: HotContext }).hot;
+}
 
 /** 装配输入。 */
 export interface BootstrapClientOptions {
@@ -89,6 +101,11 @@ export async function bootstrapClient(options: BootstrapClientOptions): Promise<
     // **最后还原 storage**：行还活着时还原会让它们的持久化读写落到原生表上。
     if (storage.installed) storage.dispose();
   };
+  // **开发期：本模块被 HMR 替换前先按卸载路径收尾**。一行的 `onDispose` 只在它被卸载时跑，
+  // 模块被替换时没人卸载它——它在跨行共享注册表里留下的登记还在，新模块 `onInit` 再注册一次就撞
+  // `already registered`。挂在装配入口上，所有行一次覆盖（行自己不需要知道有没有 HMR）。
+  // 生产态 `import.meta.hot` 是空的：这一行什么都不做。
+  attachHotDispose(importMetaHot(), () => app.dispose());
   // 公共调试钩子（不是临时探针）：自动化与人工排查从这里取容器与已解析的服务。
   // `app.get` 要 token 类而不是名字，所以这里直接把常用的几个实例一并给出。
   try {

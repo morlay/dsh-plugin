@@ -213,10 +213,11 @@ export class SlotsDefault extends Slots implements OnInit {
     });
   }
 
-  installLocale(face: LocaleFace): void {
+  installLocale(face: LocaleFace): () => void {
     if (this.locale !== undefined)
       throw new Error("locale face already installed (installLocale() is boot-once)");
-    this.effect(() => {
+    // 撤销**返回给调用方**（不是挂在我们自己的 fiber 上）：一行会卸载后重挂，面留着就撞上面的 boot-once。
+    return this.effect(() => {
       this.locale = face;
       return () => {
         if (this.locale === face) this.locale = undefined;

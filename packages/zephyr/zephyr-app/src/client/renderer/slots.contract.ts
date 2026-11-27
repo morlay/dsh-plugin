@@ -40,7 +40,16 @@ export abstract class Slots {
 
   abstract install(renderer: Parameters<SlotRegistry["install"]>[0]): void;
 
-  abstract installLocale(face: Parameters<SlotRegistry["installLocale"]>[0]): void;
+  /**
+   * 装 locale 面（应用一套字典，boot-once）；返回撤销函数。
+   *
+   * 撤销归**调用方**（贡献行经 `own()` 记账），不挂 `SlotsDefault` 自己的 fiber：
+   * 一行会卸载后重挂，面留着就让重挂在 `applySlotDeclaration` 的第一步撞 boot-once。
+   * 「第二条 locale 行」仍然抛（同一时刻只装一套字典）。
+   * @param face - locale 面。
+   * @returns 撤销函数（再装一次前必须先撤销）。
+   */
+  abstract installLocale(face: Parameters<SlotRegistry["installLocale"]>[0]): () => void;
 
   /** 装一个 scope adapter；返回撤销函数（卸载该行时收回）。 */
   abstract installScope(

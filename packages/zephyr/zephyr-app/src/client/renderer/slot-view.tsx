@@ -5,9 +5,11 @@
 // - **位置由类型决定**（`extends XSlot`），没有手写 slot 字符串；视图只实现 `render()`，不碰 `slots` 服务。
 import type { SlotMap, SlotScope } from "@deepseek-ai/dsh-client-ui-slots";
 import type { ComponentType, ReactNode } from "react";
+import { useContext } from "react";
 import { inject, Injectable, type Context, type OnInit } from "@morlay/zephyr";
 import { Slots } from "./slots.contract.ts";
 import { applySlotDeclaration, Slot } from "./slot.decorator.ts";
+import { ViewInstanceScope, viewInstanceIn, viewInstancesOf } from "./view-instances.ts";
 
 /** 一个位置类（`@SlotProvider` 装饰过的抽象类）：视图用它做**类型**关联。 */
 export type SlotProviderClass = abstract new (...args: never[]) => unknown;
@@ -39,15 +41,18 @@ export interface SlotProviderOptions {
 const kSlotProvider = Symbol.for("zephyr.slot-provider");
 const kSlotView = Symbol.for("zephyr.slot-view");
 
-/** 视图类 → 它在 `App` 里的实例（装配期由 `SlotViews.install` 解析一次）。 */
-const instances = new WeakMap<object, SlotViewImpl>();
-
-const kViewInstance = Symbol.for("zephyr.slot-view-instance");
-
-function appOf(view: unknown): SlotViewImpl {
-  const instance = (view as { [kViewInstance]?: SlotViewImpl })[kViewInstance];
-  if (instance === undefined) throw new Error("视图还没装配：`onInit` 之前就渲染了");
-  return instance;
+/**
+ * 视图类在实例表里的键：沿原型链找到**最近那个 `@SlotView` 类**（装饰器把包装组件挂在它上面）。
+ * @param ctor - 视图实例的 `constructor`（可能是装饰类的子类）。
+ * @returns 带 `kSlotView` 的类。
+ */
+function slotViewKeyOf(ctor: unknown): object {
+  let current = ctor as { [kSlotView]?: unknown; prototype?: unknown } | null | undefined;
+  while (current !== null && current !== undefined) {
+    if (current[kSlotView] !== undefined) return current as object;
+    current = Object.getPrototypeOf(current) as typeof current;
+  }
+  return ctor as object;
 }
 
 /**
@@ -103,8 +108,8 @@ export abstract class SlotViewBase implements OnInit {
     console.debug(
       `[slot-view] ${(this.constructor as { name: string }).name} → ${resolved.name}; entries=${this.slots.entries(resolved.name as never).length}`,
     );
-    // 包装组件渲染时要用这个实例：挂在**类上**（模块级 WeakMap 在双实例下不共享）。
-    Object.defineProperty(this.constructor, kViewInstance, { value: this, configurable: true });
+    // 包装组件渲染时要用这个实例：记在**这次装配**的表里（不是类的静态槽，跨装配会互相覆盖）。
+    viewInstancesOf(this.slots).set(slotViewKeyOf(this.constructor), this);
     // keyed 位置用 `key`、list 位置用 `id`：都来自 `@SlotProvider` 声明（视图类里不写 slot 细节）。
     // 上游对 list 位置强制要求 `id`（缺了直接抛），所以没声明 `id` 时退回类名——同一位置的两个视图
     // 类名必然不同，退路也就不会撞号。
@@ -217,7 +222,10 @@ export function SlotView(): ClassDecorator {
     // 包装成上游认的 React 组件：视图类本身就是一个 Provider（`inject()` 在它构造期就位），
     // 渲染时从 `app` 取那**一个**已装配的实例，调它的 `render()`。
     const Component: ComponentType = (props: unknown) => {
-      const instance = appOf(target) as SlotViewImpl;
+      const instance = viewInstanceIn(
+        useContext(ViewInstanceScope),
+        slotViewKeyOf(target),
+      ) as SlotViewImpl;
       // owner props 透传给视图（`render()` 里用 `this.viewProps` 读）：上游 `AppFrame` 的
       // 位置渲染会带位置专属的 props，丢掉它们会让视图渲染成空内容。
       instance.viewProps = props;
@@ -274,7 +282,7 @@ export class SlotViews implements SlotViewImpl {
     const undo: (() => void)[] = [];
     for (const view of views) {
       // 视图类本身就是 Provider：`app.get` 拿它**一个**已装配的实例（依赖在它构造期已就位）。
-      instances.set(view as object, inject(view as never) as SlotViewImpl);
+      viewInstancesOf(this.slots).set(slotViewKeyOf(view), inject(view as never) as SlotViewImpl);
       const resolved = slotViewOf(view);
       if (resolved === undefined) throw new Error("不是 @SlotView：没有可注册的组件");
       const options = {

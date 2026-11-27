@@ -16,6 +16,7 @@ import type { ComponentType, ReactElement, ReactNode } from "react";
 import { createContext, createElement, useContext } from "react";
 import { inject, Injectable, type OnInit } from "@morlay/zephyr";
 import { Slots } from "./slots.contract.ts";
+import { ViewInstanceScope, viewInstanceIn, viewInstancesOf } from "./view-instances.ts";
 
 /** `@View` 的选项。 */
 export interface ViewOptions {
@@ -33,8 +34,12 @@ export interface ViewOptions {
 
 const kView = Symbol.for("zephyr.view");
 const kOriginal = Symbol.for("zephyr.view-original");
-const kInstance = Symbol.for("zephyr.view-instance-holder");
 const kComponent = Symbol.for("zephyr.view-component");
+
+/** 视图类在实例表里的键：还原到装饰器包出来的**原类**，装配类与组件两侧才对得上。 */
+function instanceKeyOf(ctor: unknown): object {
+  return ((ctor as { [kOriginal]?: object })[kOriginal] ?? ctor) as object;
+}
 
 /** 位置/贡献的元数据（按原型链查找）。 */
 interface ViewMeta {
@@ -186,12 +191,8 @@ function withRegistration(ctor: new () => object): new () => object {
 
     onInit(): void {
       // 渲染期要用的就是**这个**实例（`construct` + `resolvePending` 已经把字段换成真依赖）。
-      Object.defineProperty(this.constructor, kInstance, { value: this, configurable: true });
-      Object.defineProperty(
-        (this.constructor as { [kOriginal]?: unknown })[kOriginal] ?? this.constructor,
-        kInstance,
-        { value: this, configurable: true },
-      );
+      // 记在**这次装配**的表里（不是类的静态槽）：同进程第二次装配不许覆盖第一次的实例。
+      viewInstancesOf(this.slots).set(instanceKeyOf(this.constructor), this);
       const slots = this.slots;
       const registration = viewRegistrationOf(this.constructor);
       if (registration === undefined) return;
@@ -213,12 +214,13 @@ function withRegistration(ctor: new () => object): new () => object {
   return registered;
 }
 
-/** 把一个视图类包成 React 组件（每次渲染读实例，注入在构造期就位）。 */
+/** 把一个视图类包成 React 组件（每次渲染从本 app 的实例表取实例，注入在构造期就位）。 */
 function viewComponentOf(ctor: new () => object): ComponentType<object> {
+  const key = instanceKeyOf(ctor);
   return (props) => {
     // `@View` 已经把这两样接上了（`withRegistration` 给 `viewProps`，类自己实现 `render`）：
     // 从 `object` 收窄到「视图实例」是这一次单断言，渲染路径上不再各断一次。
-    const instance = instanceOf(ctor) as ViewInstance;
+    const instance = viewInstanceIn(useContext(ViewInstanceScope), key) as ViewInstance;
     instance.viewProps = props;
     return instance.render();
   };
@@ -237,31 +239,6 @@ interface ViewInstance {
  * @param ctor - 视图类。
  * @returns 实例。
  */
-/**
- * 一个视图类的实例来源：容器登记过就是 `"container"`，否则 `"missing"`。
- * @param ctor - 视图类。
- * @returns 来源标记（接缝测试用它断言「视图确实被装配成 provider」）。
- */
-export function instanceSourceOf(ctor: new () => object): "container" | "missing" {
-  const registered =
-    (ctor as { [kInstance]?: object })[kInstance] ??
-    (ctor as { [kOriginal]?: { [kInstance]?: object } })[kOriginal]?.[kInstance];
-  return registered === undefined ? "missing" : "container";
-}
-
-export function instanceOf(ctor: new () => object): object {
-  // 装配期登记过的 provider 实例优先：它的 `inject` 占位符已被 `resolvePending` 换成真依赖。
-  const registered =
-    (ctor as { [kInstance]?: object })[kInstance] ??
-    (ctor as { [kOriginal]?: { [kInstance]?: object } })[kOriginal]?.[kInstance];
-  if (registered !== undefined) return registered;
-  // **不兜底新建**：渲染期 `new` 出来的实例，`inject()` 的占位符没人解析，行为会静默错。
-  // 直接报错，让「视图没被装配成 provider」这件事在第一次渲染就暴露。
-  throw new Error(
-    `[view] ${(ctor as { name: string }).name} 不是装配好的 provider：检查它（或它的父类位置）是否在某个 provide(...) 的清单里`,
-  );
-}
-
 /** 扫一个视图实例上的 seat 字段 → 上游 `register({ children })` 的表。 */
 export function childrenOfView(
   instance: object,

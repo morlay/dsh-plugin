@@ -7,6 +7,7 @@ import { createElement, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { Slots } from "./slots.contract.ts";
 import { UiRenderer } from "./ui-renderer.contract.ts";
+import { ViewInstanceScope, viewInstancesOf } from "./view-instances.ts";
 
 @Injectable()
 export class UiRendererDefault extends UiRenderer implements OnInit {
@@ -24,7 +25,14 @@ export class UiRendererDefault extends UiRenderer implements OnInit {
       return render() as ReactNode;
     }
     const root = createRoot(container);
-    root.render(createElement(Root));
+    // 视图实例表按**本次装配**提供：组件靠上下文取自己 app 的实例（不是模块级的类静态槽）。
+    root.render(
+      createElement(
+        ViewInstanceScope.Provider,
+        { value: viewInstancesOf(this.slots) },
+        createElement(Root),
+      ),
+    );
     return () => {
       root.unmount();
     };
