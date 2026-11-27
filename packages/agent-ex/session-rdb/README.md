@@ -5,8 +5,8 @@
 
 ## 用法
 
-宿主装配函数在 `./server`：`provideBetterSession()`（RDB 落盘 / storage 接管 / 分支 / 查询 / 编辑编排 +
-两组 wire 端点 `sessionEditor` / `sessionAdmin`）与 `provideSessionBalance()`（用量统计端点，可选）。
+宿主装配函数在 `./server`：`provideBetterSession()`（RDB 落盘 / storage 接管 / 分支 / 查询 +
+一组 wire 端点 `sessionAdmin`）与 `provideSessionBalance()`（用量统计端点，可选）。
 
 配置就是 `SessionPersistenceRdb` 的 config：
 
@@ -26,7 +26,12 @@
 - **消息动作**：注册到 `conversation.chat.node` 的 `user` / `steering` 两个 key（`priority: -1` 覆盖官方
   内置渲染），在消息动作行上挂「编辑」（撤回该消息及其之后的内容并把全部文本块回填输入框）与「重试此回合」
   （只对已闭合轮次开放）**两个**动作。分叉不在这一行：它属于回合末尾（上游 `TurnTailNodeView` 的
-  `onBranch`）。两个动作经 `sessionEditor` 组打到宿主；成功后重建该会话的窗口，不整页重载。
+  `onBranch`）。两个动作**直连上游** remote（`session/create` · `fork` · `prompt` + `workspace/archiveSession`），
+  成功后焦点切到派生出来的子会话（`openSession`），不整页重载。
+  撤回的草稿**先写到子会话的草稿位、再切**（切会话是导航触发点，而 `openSession` 是同步签名、异步生效）：
+  子会话已被客户端 retain 时写它的输入面（`conversation.input.for(scope).setDraft`）；还没起来时写它的
+  **持久草稿位**（上游 `dsh.conversation.<sessionId>`，导航把它打开时上游自己读回，见
+  [债](./.agents/debts/20261127-撤回草稿交接写上游持久草稿键.md)）。
 - **对话管理页**：`sidebar.panellist` 的 nav 行与 `main` 的 `conversations` key 成对注册——视图 chip
   （会话 / 统计）切换会话视图（搜索 / 分页 / 子代理、时间与归档筛选 / 归档 / 取消归档 / 批量归档 / 导出 /
   导出筛选结果 / 覆盖导入 / 单条与批量删除 / 导入为会话 / 批量导入 / 事件定位 / 整理数据 /

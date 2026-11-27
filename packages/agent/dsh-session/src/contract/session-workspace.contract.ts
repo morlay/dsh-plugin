@@ -2,7 +2,7 @@
 //
 // 为什么单独一条接缝：会话创建需要 workspace 的路径，并在建好后把会话挂到 workspace 上（更新 `sessionIds`），
 // 而 `@morlay/dsh-session` **不能**依赖 `@morlay/dsh-workspace`（后者已依赖前者，反向会成环）。
-// 这里只声明「解析目标 + 事后挂载」两件事，实现由 workspace 那一侧提供，装配层把它们接起来。
+// 这里声明「解析目标 + 事后挂载 + 派生后归组」三件事，实现由 workspace 那一侧提供，装配层把它们接起来。
 //
 // 本仓自有的端口：上游没有对应的服务名，所以不带 `@Injectable({ name })`。
 import type { SessionId } from "@deepseek-ai/dsh-session";
@@ -47,4 +47,18 @@ export abstract class SessionWorkspace {
     readonly workspaceId?: string;
     readonly cwd?: string;
   }): Promise<SessionWorkspaceTarget>;
+
+  /**
+   * 把派生出来的子会话挂到**源会话所在的那个工作区**，并把这次归属广播出去。
+   *
+   * 为什么不能只靠上游：`session/fork` 自己会把子会话 attach 到源会话的工作区（按 header cwd 校验，
+   * fork 的子会话 cwd = 源 cwd，所以校验通过），但它**不广播**——侧栏的分组读 `workspace/follow`
+   * 的帧，没有帧这一行就永远停在「未分组」。建会话那条路（`resolve` + `attach`）已经在 attach 后广播，
+   * 派生这条路同样要，所以在这里补一个动作，而不是让每个派生调用方各自广播。
+   *
+   * 不变量：源会话与子会话都不在任何工作区时是**正常的空操作**（源不分组，子跟着不分组），不是失败。
+   * @param sessionId - 派生出来的子会话。
+   * @param sourceSessionId - 被派生的源会话。
+   */
+  abstract attachDerived(sessionId: SessionId, sourceSessionId: SessionId): Promise<void>;
 }

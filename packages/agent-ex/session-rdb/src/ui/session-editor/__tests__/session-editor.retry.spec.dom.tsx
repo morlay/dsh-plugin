@@ -76,6 +76,9 @@ describe("重试：点重试 → 派生新会话、重放该轮输入、父会�
     async () => {
       const parentId = "retry-target";
       const { host, client } = await boot(parentId);
+      // 归属前提：父会话先在一个工作区里（侧栏的分组按这个工作区的 `sessionIds` 渲染）。
+      const workspace = await host.workspaces.create("/work");
+      await workspace.attachSession(SessionId(parentId));
       const before = await host.eventsOf(parentId);
       // 两个闭合回合（seq 0..11）+ 上游在种子之后补的一条 `session/end-seed`（seq 12）。
       // 第二轮的 user 消息在 seq 8，该轮的 turn/start 在 seq 6。
@@ -89,6 +92,12 @@ describe("重试：点重试 → 派生新会话、重放该轮输入、父会�
       const childId = await childIdOf(host, parentId);
       expect(childId).not.toBe(parentId);
       const child = await host.eventsOf(childId);
+
+      // ①' 归属：派生出的子会话跟着父会话进同一组（不是「未分组」）。
+      const groupOf = (id: string): string | undefined =>
+        host.workspaces.rows.find((row) => row.sessionIds.map(String).includes(id))?.id;
+      expect(groupOf(parentId), "父会话应在 /work 那一组").toBe(String(workspace.id));
+      expect(groupOf(childId), "派生的子会话必须与父会话同组").toBe(groupOf(parentId));
 
       // ② 父会话一条不动：没有截断（旧实现会把第二个回合整段裁掉）。
       expect(seqsOf(await host.eventsOf(parentId))).toEqual(seqsOf(before));

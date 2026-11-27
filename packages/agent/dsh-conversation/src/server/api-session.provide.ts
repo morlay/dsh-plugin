@@ -107,6 +107,40 @@ export class ApiSessionControllerHost extends fromCordis(
       connection: this.depConnection,
     });
     this.attachWorkspaceOnCreate(mounted);
+    this.attachWorkspaceOnFork(mounted);
+  }
+  /**
+   * 给上游的 `fork` 包一层：派生出的子会话要跟源会话在**同一个工作区**。
+   *
+   * 上游 `session/fork` 自己会把子会话 attach 到源会话的工作区（`commands.fork` 的 `forkWorkspace` +
+   * `workspace.attachSession`；子会话 cwd 继承源会话，所以那头按 cwd 的校验通过），但 attach 之后
+   * **不推任何帧**——侧栏的分组读 `workspace/follow`，于是子会话落在「未分组」，直到用户重连才归位。
+   * 所以这一层在 fork 之后补一次归属公告（`SessionWorkspace.attachDerived`：attach 幂等 + 广播 upsert）。
+   *
+   * 失败只留痕、不抛：子会话已经派生好了，公告失败不该让用户看到「派生失败」。
+   */
+  private attachWorkspaceOnFork(mounted: unknown): void {
+    const workspace = this.depWorkspace;
+    const upstream = mounted as { fork?: unknown } | undefined;
+    if (workspace === undefined || upstream === undefined || typeof upstream.fork !== "function")
+      return;
+    const original = (upstream.fork as (...args: unknown[]) => Promise<unknown>).bind(upstream);
+    upstream.fork = async (...args: unknown[]): Promise<unknown> => {
+      const forked = (await original(...args)) as { sessionId?: string };
+      const childId = forked?.sessionId;
+      const sourceId = (args[0] as { sessionId?: unknown } | undefined)?.sessionId;
+      // wire 上的两个 id 都是裸字符串：形状不对就原样返回，不替调用方猜。
+      if (typeof childId !== "string" || typeof sourceId !== "string") return forked;
+      try {
+        await workspace.attachDerived(SessionId(childId), SessionId(sourceId));
+      } catch (error) {
+        // 与 `attachWorkspaceOnCreate` 同形：生产诊断只打一行摘要，栈由调用方负责。
+        console.warn(
+          `[session-api] 派生的会话归属工作区失败（子会话本身已派生好）：${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+      return forked;
+    };
   }
   /**
    * 给上游的 `create` 包一层：建完会话后按 `header.cwd` 把它挂到对应工作区。

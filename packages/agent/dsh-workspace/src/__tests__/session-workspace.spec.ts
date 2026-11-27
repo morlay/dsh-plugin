@@ -16,10 +16,10 @@ import { WorkspaceBroadcaster } from "../workspace-broadcaster.service.ts";
 import { WorkspaceControllerRow } from "../server/workspace-controller.host.ts";
 import { FakeWorkspaceRegistry, workspaceOf } from "@morlay/dsh-workspace/testing";
 
-/** 一条 follow 帧：本文件只读 `type` 与 `workspace.workspaceId`。 */
+/** 一条 follow 帧：本文件只读 `type` 与 `workspace` 的两个字段。 */
 interface FollowFrame {
   readonly type?: string;
-  readonly workspace?: { readonly workspaceId?: string };
+  readonly workspace?: { readonly workspaceId?: string; readonly sessionIds?: readonly string[] };
 }
 
 /** wire 上的帧是 `unknown`；按判别式收窄，不靠类型断言。 */
@@ -146,5 +146,34 @@ describe("SessionWorkspaceHost", { timeout: 10_000 }, () => {
     await expect(target.resolve({ workspaceId: "w-missing" })).rejects.toThrow(
       'workspace "w-missing" not found',
     );
+  });
+
+  test("attachDerived：子会话挂到源会话那一组，并广播 upsert", async () => {
+    const { target, registry, stream } = await boot(["/tmp/w3"]);
+    const [workspace] = registry.rows;
+    // 源会话先在那个工作区里（上游 fork 的子会话 cwd 继承源会话，两边同组就是这条的语义）。
+    await workspace?.attachSession(SessionId("s-parent"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const before = stream.upserts.length;
+
+    await target.attachDerived(SessionId("s-child"), SessionId("s-parent"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(workspace?.sessionIds.map(String), "子会话要进源会话那一组").toContain("s-child");
+    // 没有这一帧，客户端那份工作区模型停在派生之前——侧栏里子会话落在「未分组」。
+    expect(stream.upserts.length, "派生之后必须广播一次").toBe(before + 1);
+    expect(stream.upserts.at(-1)?.workspace?.sessionIds, "帧里要带上父与子").toEqual(
+      expect.arrayContaining(["s-parent", "s-child"]),
+    );
+  });
+
+  test("attachDerived：源会话本来就不分组时是空操作（不挂、不广播）", async () => {
+    const { target, registry, stream } = await boot(["/tmp/w4"]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await target.attachDerived(SessionId("s-orphan-child"), SessionId("s-orphan-parent"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    // 源不分组、子跟着不分组才是对的：这里凭空 attach 会给用户造出一个他不认识的归属。
+    expect(registry.attached).toEqual([]);
+    expect(stream.upserts).toEqual([]);
   });
 });

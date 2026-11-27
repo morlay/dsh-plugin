@@ -74,7 +74,7 @@ describe("deriveAndReplay", () => {
       atSeq: undefined,
       replay: [[{ type: "text", text: "a" }], [{ type: "text", text: "b" }]],
     });
-    expect(result).toEqual({ applied: true });
+    expect(result).toEqual({ applied: true, sessionId: "child-created" });
     expect(calls).toEqual(["create", "prompt", "prompt", "archive"]);
     // 每条 prompt 的 requestId 必须不同（去重键重复会让第二条被拒）。
     expect(prompts.map((p) => p.requestId)).toEqual(["req-1", "req-2"]);
@@ -84,13 +84,13 @@ describe("deriveAndReplay", () => {
   test("有前缀走 fork（含切点），归档成功时没有 parentArchiveFailed", async () => {
     const { deps, calls } = depsOf();
     const result = await deriveAndReplay(deps, { sourceId: "s1", atSeq: 7, replay: [] });
-    expect(result).toEqual({ applied: true });
+    expect(result).toEqual({ applied: true, sessionId: "child-forked" });
     expect(calls).toEqual(["fork:7", "archive"]);
   });
 
   test("归档失败：仍是 applied，只多一个 parentArchiveFailed", async () => {
     const { deps } = depsOf({ archiveFails: true });
     const result = await deriveAndReplay(deps, { sourceId: "s1", atSeq: 7, replay: [] });
-    expect(result).toEqual({ applied: true, parentArchiveFailed: true });
+    expect(result).toEqual({ applied: true, sessionId: "child-forked", parentArchiveFailed: true });
   });
 });

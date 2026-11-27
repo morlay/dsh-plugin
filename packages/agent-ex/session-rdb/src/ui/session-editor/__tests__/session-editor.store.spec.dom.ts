@@ -4,7 +4,7 @@
 //
 // 判据只认「哪一跳带什么」：替身是**既有那份** remote 面（多了 create / prompt / archive 三个方法），不另造。
 import { bootstrapApplication } from "@morlay/zephyr";
-import { SessionController } from "@morlay/dsh-conversation/contract";
+import { SessionController, UiWorkspace } from "@morlay/dsh-conversation/contract";
 import { Locale, Remote } from "@morlay/zephyr-app/client";
 import { describe, expect, test } from "@morlay/session-rdb/testing";
 import { vi } from "vitest";
@@ -21,7 +21,17 @@ interface FakeRemote {
 }
 
 // 假 remote：三个动作要走的那四条面，逐条记录调用。
-function fakeRemote(options: { forkFails?: boolean; archiveFails?: boolean } = {}): FakeRemote {
+//
+// 子会话 id 可选：持久草稿位按 `<前缀>.<sessionId>` 分格，用例之间靠**换输入**隔离（不清全局 storage —
+// 清全局会把别人的状态一起清掉，还掩盖它们的问题）。
+function fakeRemote(options: {
+  forkFails?: boolean;
+  archiveFails?: boolean;
+  childForked?: string;
+  childCreated?: string;
+} = {}): FakeRemote {
+  const forkChild = options.childForked ?? "child-forked";
+  const createChild = options.childCreated ?? "child-created";
   const calls: Invocation[] = [];
   const record = (endpoint: string, args: Readonly<Record<string, unknown>>): void => {
     calls.push({ endpoint, args });
@@ -32,11 +42,11 @@ function fakeRemote(options: { forkFails?: boolean; archiveFails?: boolean } = {
     session: {
       create: async (request: Readonly<Record<string, unknown>>) => {
         record("session/create", request);
-        return ok({ sessionId: "child-created" });
+        return ok({ sessionId: createChild });
       },
       fork: async (request: Readonly<Record<string, unknown>>) => {
         record("session/fork", request);
-        return options.forkFails === true ? failed("分叉失败") : ok({ sessionId: "child-forked" });
+        return options.forkFails === true ? failed("分叉失败") : ok({ sessionId: forkChild });
       },
       prompt: async (request: Readonly<Record<string, unknown>>) => {
         record("session/prompt", request);
@@ -53,34 +63,43 @@ function fakeRemote(options: { forkFails?: boolean; archiveFails?: boolean } = {
   return { remote, calls };
 }
 
-// 假会话目录：binding 给 resync 入口，refresh 记次数，scope 给输入面。
-function fakeSessions(options: { resync?: boolean } = {}): {
+// 假会话目录：`scope(id)` **按 id 分桶**——回填落到哪个会话是可观测的（不分桶时父/子写同一格，
+// 「回填到父会话」这种错就看不见）。
+//
+// `unresolvable` 里的 id 解析不到（刚派生的子会话还没被客户端 retain）；
+// `faceless` 里的 id 作用域在、但输入面没挂上。两者都不是「静默跳过」的理由，判据分开验。
+function fakeSessions(options: { unresolvable?: readonly string[]; faceless?: readonly string[] } = {}): {
   sessions: unknown;
-  drafts: string[];
-  counts: { refreshes: number; resyncs: number };
+  drafts: Array<{ sessionId: string; text: string }>;
 } {
-  const drafts: string[] = [];
-  const counts = { refreshes: 0, resyncs: 0 };
-  const withResync = options.resync ?? true;
+  const drafts: Array<{ sessionId: string; text: string }> = [];
+  const unresolvable = new Set(options.unresolvable ?? []);
+  const faceless = new Set(options.faceless ?? []);
   const sessions = {
-    binding: () => ({
-      session: withResync
-        ? {
-            resync: async () => {
-              counts.resyncs += 1;
-            },
-          }
-        : {},
-    }),
-    scope: () => ({
-      get: () => ({ input: { for: () => ({ setDraft: (draft: string) => drafts.push(draft) }) } }),
-    }),
-    refresh: async () => {
-      counts.refreshes += 1;
+    scope: (id: string) => {
+      if (unresolvable.has(id)) return undefined;
+      if (faceless.has(id)) return { get: () => undefined };
+      return {
+        get: (name: string) =>
+          name === "conversation"
+            ? { input: { for: () => ({ setDraft: (text: string) => drafts.push({ sessionId: id, text }) }) } }
+            : undefined,
+      };
     },
   };
-  return { sessions, drafts, counts };
+  return { sessions, drafts };
 }
+
+// 目标会话的**持久草稿位**：上游 `dsh.conversation.<sessionId>`（`readConversationDraft` 的读法）。
+const PERSIST = "dsh.conversation.";
+const persisted = (
+  sessionId: string,
+): { draft?: { text?: string; references?: unknown }; view?: unknown; viewRequest?: unknown } | null => {
+  const raw = localStorage.getItem(PERSIST + sessionId);
+  return raw === null
+    ? null
+    : (JSON.parse(raw) as { draft?: { text?: string }; view?: unknown; viewRequest?: unknown });
+};
 
 const localeStub = {
   register: () => () => {},
@@ -89,14 +108,26 @@ const localeStub = {
   subscribe: () => () => {},
 };
 
+// 派生之后切到哪个会话（`uiWorkspace.openSession` 的入参）。
+const opened: string[] = [];
+
 async function storeWith(
   remote: unknown,
   sessions: unknown,
 ): Promise<{ store: SessionEditorStore; dispose: () => Promise<void> }> {
+  opened.length = 0;
   const app = await bootstrapApplication({
     providers: [
       { provide: Remote, useValue: remote },
       { provide: SessionController, useValue: sessions },
+      {
+        provide: UiWorkspace,
+        useValue: {
+          openSession: (target: unknown) => {
+            opened.push(String(target));
+          },
+        },
+      },
       { provide: Locale, useValue: localeStub },
       SessionEditorStore,
     ],
@@ -117,8 +148,9 @@ const DRAFT = ["第一块", "第二块"].join(NL + NL);
 
 describe("SessionEditorStore 的动作闭环", () => {
   test("retry 走三跳：从该轮之前 fork、重放这条输入、归档源会话", async () => {
-    const { sessions, counts } = fakeSessions();
-    const { remote, calls } = fakeRemote();
+    const child = "retry-child";
+    const { sessions, drafts } = fakeSessions();
+    const { remote, calls } = fakeRemote({ childForked: child });
     const { store, dispose } = await storeWith(remote, sessions);
     const reload = vi.fn();
     vi.stubGlobal("location", { reload });
@@ -131,12 +163,16 @@ describe("SessionEditorStore 的动作闭环", () => {
         "workspace/archiveSession",
       ]);
       expect(calls[0]?.args).toEqual({ sessionId: "s1", atSeq: 5 });
-      expect(calls[1]?.args).toMatchObject({ sessionId: "child-forked", mode: "queue" });
+      expect(calls[1]?.args).toMatchObject({ sessionId: child, mode: "queue" });
       expect(calls[1]?.args["content"]).toEqual([{ type: "text", text: "hello" }]);
       expect(calls[2]?.args).toEqual({ sessionId: "s1" });
-      expect(counts.resyncs).toBe(1);
-      expect(counts.refreshes).toBe(0);
+      // 派生之后切到**子**会话（不是被派生的那个），也不再整页重载。
+      expect(opened).toEqual([child]);
       expect(reload).not.toHaveBeenCalled();
+      // 重试**不回填**草稿：回填只有撤回那一支（三条动作过同一个派生体，判据各留一条）。
+      expect(drafts).toEqual([]);
+      expect(persisted("s1")).toBeNull();
+      expect(persisted(child)).toBeNull();
     } finally {
       await dispose();
     }
@@ -173,15 +209,62 @@ describe("SessionEditorStore 的动作闭环", () => {
     }
   });
 
-  test("recall 同形，重放的是草稿，并回填该消息的全部文本块", async () => {
+  test("recall：派生 + 把原文放回输入框（**不重放** —— 重放会变成「原文 + 改后」两条）", async () => {
+    const child = "recall-child";
     const { sessions, drafts } = fakeSessions();
-    const { remote, calls } = fakeRemote();
+    const { remote, calls } = fakeRemote({ childForked: child });
     const { store, dispose } = await storeWith(remote, sessions);
     try {
       expect(await store.faceOf("s1").recall(["第一块", "第二块"], 6)).toBe(true);
       expect(calls[0]?.args).toEqual({ sessionId: "s1", atSeq: 5 });
-      expect(calls[1]?.args["content"]).toEqual([{ type: "text", text: DRAFT }]);
-      expect(drafts).toEqual([DRAFT]);
+      // 空重放：一条 prompt 都不发。
+      expect(calls.map((call) => call.endpoint)).toEqual([
+        "session/fork",
+        "workspace/archiveSession",
+      ]);
+      // 草稿进的是**子会话**那一格：切过去就在，父会话不受影响。
+      expect(drafts).toEqual([{ sessionId: child, text: DRAFT }]);
+      expect(drafts.filter((entry) => entry.sessionId === "s1")).toEqual([]);
+      expect(persisted("s1")).toBeNull();
+      expect(opened).toEqual([child]);
+    } finally {
+      await dispose();
+    }
+  });
+
+  test("recall：子会话还没在客户端起来（scope 解析不到）就把草稿交给它的持久草稿位", async () => {
+    const child = "orphan-child";
+    const { sessions, drafts } = fakeSessions({ unresolvable: [child] });
+    const { remote } = fakeRemote({ childForked: child });
+    const { store, dispose } = await storeWith(remote, sessions);
+    try {
+      expect(await store.faceOf("s1").recall(["第一块", "第二块"], 6)).toBe(true);
+      // 输入面拿不到不能装作写过：草稿落在**子会话**的持久草稿位，导航起来后上游自己读回。
+      expect(drafts).toEqual([]);
+      // 交接的载荷就是上游那份 store state —— 它重新水合时是**整体替换**，缺键会变成 `undefined`。
+      expect(persisted(child)).toEqual({
+        view: null,
+        viewRequest: null,
+        draft: { text: DRAFT, references: [] },
+      });
+      // 父会话那一格（内存与持久）都还是空的。
+      expect(persisted("s1")).toBeNull();
+      expect(opened).toEqual([child]);
+    } finally {
+      await dispose();
+    }
+  });
+
+  test("recall：作用域在、输入面没挂上也一样交到持久草稿位（「拿不到就跳过」正是丢掉草稿的那个守卫）", async () => {
+    const child = "faceless-child";
+    const { sessions, drafts } = fakeSessions({ faceless: [child] });
+    const { remote } = fakeRemote({ childForked: child });
+    const { store, dispose } = await storeWith(remote, sessions);
+    try {
+      expect(await store.faceOf("s1").recall(["第一块", "第二块"], 6)).toBe(true);
+      expect(drafts).toEqual([]);
+      expect(persisted(child)?.draft?.text).toBe(DRAFT);
+      expect(persisted("s1")).toBeNull();
     } finally {
       await dispose();
     }
@@ -254,14 +337,18 @@ describe("SessionEditorStore 的动作闭环", () => {
     }
   });
 
-  test("fork 单跳：直接调上游 session/fork，成功后重建窗口", async () => {
-    const { sessions, counts } = fakeSessions();
-    const { remote, calls } = fakeRemote();
+  test("fork 单跳：直接调上游 session/fork，成功后切到子会话", async () => {
+    const child = "fork-child";
+    const { sessions, drafts } = fakeSessions();
+    const { remote, calls } = fakeRemote({ childForked: child });
     const { store, dispose } = await storeWith(remote, sessions);
     try {
       expect(await store.faceOf("s1").fork(8)).toBe(true);
       expect(calls).toEqual([{ endpoint: "session/fork", args: { sessionId: "s1", atSeq: 8 } }]);
-      expect(counts.resyncs).toBe(1);
+      expect(opened).toEqual([child]);
+      // 分叉也不回填草稿。
+      expect(drafts).toEqual([]);
+      expect(persisted(child)).toBeNull();
     } finally {
       await dispose();
     }
@@ -279,19 +366,13 @@ describe("SessionEditorStore 的动作闭环", () => {
     }
   });
 
-  test("recall 成功后把会话滚动容器送回底部", async () => {
+  test("recall 之后当前会话是子会话（用户的战场在新会话里）", async () => {
     const { sessions } = fakeSessions();
     const { remote } = fakeRemote();
     const { store, dispose } = await storeWith(remote, sessions);
-    const port = document.createElement("div");
-    port.setAttribute("data-conversation-scroll", "");
-    Object.defineProperty(port, "scrollHeight", { value: 640, configurable: true });
-    document.body.append(port);
     try {
       expect(await store.faceOf("s1").recall(["hello"], 6)).toBe(true);
-      await vi.waitFor(() => {
-        expect(port.scrollTop).toBe(640);
-      });
+      expect(opened).toEqual(["child-forked"]);
     } finally {
       await dispose();
     }

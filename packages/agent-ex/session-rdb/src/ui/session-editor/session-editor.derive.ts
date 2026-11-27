@@ -44,8 +44,10 @@ export function toPromptParts(content: readonly MessageContentBlock[]): PromptCo
 
 /** 一次派生的结果。 */
 export interface DerivedSession {
-  /** 动作整体生效（子会话已派生、输入已重放）。 */
+  /** 动作整体生效（子会话已派生、要重放的输入已投递）。 */
   readonly applied: true;
+  /** 派生出来的子会话（调用方要切到它：动作之后用户的战场在那里）。 */
+  readonly sessionId: string;
   /** 子会话好了、但源会话没归档：**唯一保留的「部分成功」信号**（用户要看到它，否则会当成 bug）。 */
   readonly parentArchiveFailed?: true;
 }
@@ -102,10 +104,10 @@ export async function deriveAndReplay(
   }
   try {
     await deps.archive({ sessionId: plan.sourceId });
-    return { applied: true };
+    return { applied: true, sessionId: child };
   } catch {
     // 派生已经成功：不回滚，只把这个「部分成功」报上去（用户要看到，否则会当成 bug 重做）。
-    return { applied: true, parentArchiveFailed: true };
+    return { applied: true, sessionId: child, parentArchiveFailed: true };
   }
 }
 

@@ -4,7 +4,9 @@
 // 而不是「函数被调过」：
 //   ① `session/create { cwd }` 之后，`session/list` 里有这一行，`cwd` 就是选的目录；
 //   ② 同一时刻，那个工作区的 `sessionIds` 里有它（侧栏的会话树按这个渲染）；
-//   ③ `/permission <preset>` 之后，会话的 `permissions` 投影变成新档位（chip 显示的就是它）。
+//   ③ `/permission <preset>` 之后，会话的 `permissions` 投影变成新档位（chip 显示的就是它）；
+//   ④ `session/fork` 之后，子会话与源会话在**同一个工作区**，且这次归属当场推到 `workspace/follow`
+//      （侧栏分组读的就是那些帧；不推帧的话子会话停在「未分组」）。
 //
 // 模型选择那一步的闭环需要 `SessionControllerRow` 全栈（它 inject 附件、上传、文件系统、远程访问等
 // 六七个面），不在本 spec 里重复搭建；它的**弱断言**已在 `session-endpoints.spec` 覆盖。
@@ -36,7 +38,8 @@ import { providePermissionFor } from "@morlay/dsh-permission/server";
 import { provideAttachment } from "@morlay/dsh-attachment";
 import { provideUpload } from "@morlay/dsh-upload";
 import { provideWorkingDirectory, WorkingDirectoryDefault } from "@morlay/dsh-agent";
-import { Connection, RemoteAccess } from "@morlay/zephyr-app";
+import { Connection, RemoteAccess, RemoteHandlers } from "@morlay/zephyr-app";
+import { meta, turnLog } from "@morlay/dsh-session/testing";
 import { Remote } from "@morlay/zephyr-app/contract";
 import { hostInvokerOf, LocalRemote, publishingTo } from "@morlay/zephyr-app/testing";
 
@@ -163,7 +166,10 @@ function commandClientOf(app: App): CommandEndpointClient {
   // 传输面：`LocalRemote` 的 `invoke(endpoint, args)` 与 `RemoteTransport.invoke(endpoint, { args })` 差一层包裹。
   const transport = {
     invoke: async (endpoint: string, payload: object) =>
-      await remote.invoke(endpoint, (payload as { readonly args: Readonly<Record<string, unknown>> }).args),
+      await remote.invoke(
+        endpoint,
+        (payload as { readonly args: Readonly<Record<string, unknown>> }).args,
+      ),
   };
   return Object.assign(new CommandEndpointClient(), { transport });
 }
@@ -175,6 +181,74 @@ function projectionOf(app: App, sessionId: string, key: string): unknown {
   if (session === undefined) throw new Error(`会话 "${sessionId}" 不在 store 里`);
   const values = (projections.snapshot(session) as { values?: Record<string, unknown> }).values;
   return values?.[key];
+}
+
+/** `workspace/follow` 的一帧里本 spec 读到的两层（分组只看 `sessionIds`）。 */
+interface WorkspaceItem {
+  readonly workspaceId?: string;
+  readonly sessionIds?: readonly string[];
+}
+
+interface FollowFrame {
+  readonly type?: string;
+  /** `baseline` / `replace` 的载荷。 */
+  readonly value?: { readonly items?: readonly WorkspaceItem[] };
+  /** `upsert` 的载荷。 */
+  readonly workspace?: WorkspaceItem;
+}
+
+/** wire 上的帧是 `unknown`：按判别式收窄，不靠类型断言。 */
+function isFollowFrame(value: unknown): value is FollowFrame {
+  return typeof value === "object" && value !== null && !!(value as { type?: unknown }).type;
+}
+
+/**
+ * 订阅 `workspace/follow`，把帧按序收进 `frames`（客户端模型就是这样长出来的）。
+ * @param app - 装配好的宿主。
+ * @returns 收集到的帧与取消订阅的动作。
+ */
+function followFrames(app: App): { frames: FollowFrame[]; stop: () => void } {
+  const lifetime = new AbortController();
+  const frames: FollowFrame[] = [];
+  const stream = app.get(RemoteHandlers).stream("workspace/follow", {}, lifetime.signal);
+  const iterator = (stream as AsyncIterable<unknown> | undefined)?.[Symbol.asyncIterator]();
+  void (async () => {
+    if (iterator === undefined) return;
+    for (;;) {
+      const next = await iterator.next();
+      if (next.done === true) return;
+      if (isFollowFrame(next.value)) frames.push(next.value);
+    }
+  })();
+  return { frames, stop: () => lifetime.abort() };
+}
+
+/**
+ * 轮询到读得出值为止（帧是异步推来的；用有上限的轮询，不睡固定时长）。
+ * @param read - 读一次当前状态。
+ * @param what - 超时时的失败说明（说清楚等的是什么）。
+ * @param budgetMs - 上限（毫秒）。
+ * @returns 第一次读到的非空值。
+ */
+async function until<T>(read: () => T | undefined, what: string, budgetMs = 5_000): Promise<T> {
+  const started = Date.now();
+  for (;;) {
+    const value = read();
+    if (value !== undefined) return value;
+    if (Date.now() - started > budgetMs) throw new Error(what);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
+/**
+ * 一条会话落在哪个工作区（分组的数据来源，与侧栏渲染无关）。
+ * @param registry - 工作区注册表。
+ * @param sessionId - 会话身份。
+ * @returns 那个工作区的 id；不在任何工作区里时 `undefined`。
+ */
+function workspaceIdOf(registry: WorkspaceRegistry, sessionId: string): string | undefined {
+  const workspace = registry.list().find((one) => one.sessionIds.map(String).includes(sessionId));
+  return workspace === undefined ? undefined : String(workspace.id);
 }
 
 describe("主流程（宿主侧）：新建 → 选工作区 → 改权限", () => {
@@ -290,4 +364,80 @@ describe("主流程（宿主侧）：新建 → 选工作区 → 改权限", () 
       await app.dispose();
     }
   });
+
+  test(
+    "派生（fork）出的子会话与源会话在同一工作区，且这次归属当场推到列表",
+    { timeout: 120_000 },
+    async ({ tmpdir }) => {
+      const app = await boot(tmpdir);
+      try {
+        const gateway = app.get(TypertGateway);
+        const peer = {
+          id: "spec",
+          signal: new AbortController().signal,
+          interactions: "answer",
+          principal: { kind: "browser", id: "spec" },
+        } as never;
+        const invokeSession = async (method: string, request: unknown): Promise<unknown> =>
+          await gateway.invoke({ namespace: "session", method, args: { request }, peer } as never);
+
+        // 源会话所在的工作区：目录登记一次，源会话自己挂上去（`create` 那一跳的归属由上面 ② 判）。
+        const registry = app.get(WorkspaceRegistry);
+        const workspace = await registry.create(tmpdir);
+        const store = app.get(SessionStore);
+        const sourceId = SessionId("fork-source");
+        const live = store.create(sourceId, {
+          meta: meta(sourceId, tmpdir),
+          seed: [...turnLog(0, 1), ...turnLog(6, 2)],
+        });
+        await store.flush(live);
+        await workspace.attachSession(sourceId);
+
+        // 侧栏分组的数据面：`workspace/follow`（客户端那份工作区模型只从这些帧里长出来）。
+        const follow = followFrames(app);
+        await until(() => follow.frames[0], "`workspace/follow` 的首帧（baseline）没来");
+
+        const forked = (await invokeSession("fork", { sessionId: sourceId, atSeq: 6 })) as {
+          sessionId?: string;
+        };
+        const childId = String(forked.sessionId);
+        expect(childId, "`session/fork` 必须回子会话身份").not.toBe("undefined");
+
+        // ① 数据：两边落在同一个工作区（读注册表的 `sessionIds`，不读渲染）。
+        const sourceWorkspace = workspaceIdOf(registry, String(sourceId));
+        const childWorkspace = workspaceIdOf(registry, childId);
+        expect(sourceWorkspace, "源会话必须已在某个工作区里（否则这条判据没有对照物）").toBe(
+          String(workspace.id),
+        );
+        expect(childWorkspace, "子会话必须和源会话在同一组").toBe(sourceWorkspace);
+
+        // ② 列表查询面：fork 之后必须有一条 upsert，那一条里父与子都在同一个工作区。
+        // 没有这一帧，客户端那份工作区模型仍是 fork 之前的快照——子会话就停在「未分组」。
+        const announced = await until(
+          () =>
+            follow.frames.find(
+              (frame) =>
+                frame.type === "upsert" && frame.workspace?.sessionIds?.includes(childId) === true,
+            ),
+          "fork 之后没有公告：侧栏读不到这次归属，子会话会停在「未分组」",
+        );
+        expect(announced.workspace?.workspaceId).toBe(sourceWorkspace);
+        expect(announced.workspace?.sessionIds ?? [], "upsert 里要同时有父与子").toEqual(
+          expect.arrayContaining([String(sourceId), childId]),
+        );
+        follow.stop();
+
+        // 重新拉一次 baseline（列表查询面）：分组是数据，不是那一帧的偶然。
+        const reread = followFrames(app);
+        const baseline = await until(() => reread.frames[0], "重新订阅的 baseline 没来");
+        const group = baseline.value?.items?.find((item) => item.workspaceId === sourceWorkspace);
+        expect(group?.sessionIds ?? [], "重新读出来的分组里也必须有父与子").toEqual(
+          expect.arrayContaining([String(sourceId), childId]),
+        );
+        reread.stop();
+      } finally {
+        await app.dispose();
+      }
+    },
+  );
 });

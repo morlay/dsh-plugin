@@ -26,6 +26,7 @@
 - **失败也是裸值协议**：`directoryPicker/pick` 成功回裸路径、取消回裸 `null`；native 不服务的动词（如 `directoryPicker/list`）**抛**结构化错误 `directory-picker/unavailable`（错误对象上带 `code`），不是 `{ ok: false }`。
 - **准入不在本包**：`workspace/*` 的调用准入由装配面装的上游 remote-access 插件判定（`provideRemoteAccess()`，实现在 `packages/zephyr/zephyr-app/src/remote-access/remote-access.service.ts`，包装 `@deepseek-ai/dsh-api-remote-access`）；`WorkspaceControllerRow` 不接触它，也没有任何 `{ allows: true }` 这类常量。
 - **工作区与会话的绑定**：`packages/agent/dsh-workspace/src/server/session-workspace.host.ts` 的 `attach` 调上游 `attachSession`（按会话 header 的 cwd 校验归属），成功后广播 `upsert`。
+- **派生会话的归属**：同一行的 `attachDerived(child, source)` 先找源会话所在的工作区（找不到退到子会话自己已挂上的那一个），再对子会话调一次 `attachSession`（已 accounted 时上游不写、不 bump `updatedAt`）并广播 `upsert`。上游 `session/fork` 会 attach 子会话但**不推帧**，这条动作补的就是那一帧；源与子都不在任何工作区时是空操作。
 - **品牌铸造在契约面（本轮补）**：`@morlay/dsh-workspace/contract` 现在以**值**导出 `WorkspaceId` 工厂（本地一行纯 cast，`id as WorkspaceId`）。上游把工厂放在**宿主包根**上（`types` 子路径的文件头写明「Types only」），按值转出会给契约面收一条到宿主根的运行期边；扩展层只能用 contract / testing / endpoint 三个面，拿不到包根。品牌铸造没有领域逻辑（`@deepseek-ai/dsh-brand` 的约定：独立副本产出的值可互换），所以复制的是那一行 cast，类型仍来自上游 `types`（纯类型，零运行期代码）。同域没有第二个 branded id，故只补这一个。
 
 - **界面契约的覆盖守卫走框架 client 出口**：`src/ui/workspace-controller.contract.ts` 的 `AssertCovered` / `AssertTrue` 从 `@morlay/zephyr-app/client` 取（纯类型），**不从** `@morlay/zephyr-app` 包根取——包根是宿主面（链到 node 侧）。DSL 则一律从 `@morlay/zephyr` **包根**取（两端共用：内核与 DSL 是同一份，没有浏览器专用第二说明符）；适配行工厂 `fromCordis` / `kFace` 走 `@morlay/zephyr/compat`。
@@ -39,7 +40,7 @@
 | 客户端 `WorkspaceControllerDefault` | 接流、把帧交给 `ClientWorkspaceModel`、把命令转过去                             | 状态合并与快照缓存（在上游 `ClientWorkspaceModel`）                            | `Remote` + 上游 client 模型                                 | `LiveWorkspaceRemote`（`src/ui/remote-workspace.ts`） |
 | `WorkspaceRemoteBinding`            | 逐组 `$mount` 上游 descriptor                                                   | 帧的解释、命令的实现                                                           | 框架 client `Remote`                                        | 上游 descriptor                                       |
 | `DirectoryPickerNativeSlots`        | 侧栏 `directory-flow` 洞的注册、`pick` 的稳定引用与单飞                         | 目录对话框（上游 `NativeDirectoryFlow`）、后端能力（`DirectoryPickerBackend`） | `Slots` + `UiWorkspace` 令牌                                | `NativeDirectoryFlow` 占用项                          |
-| `SessionWorkspaceHost`              | 会话↔工作区的绑定（`resolve` + `attach`）                                       | 会话创建、header 组装、工作区列表                                              | `WorkspaceRegistry` + 会话域契约                            | 上游 `attachSession`                                  |
+| `SessionWorkspaceHost`              | 会话↔工作区的绑定（`resolve` + `attach` + 派生后的 `attachDerived`）            | 会话创建、header 组装、工作区列表                                              | `WorkspaceRegistry` + 会话域契约                            | 上游 `attachSession`                                  |
 
 **接口**：宿主侧对外只有 wire（组名 `workspace` + 方法名 + `RemoteResult`）；客户端对外只有两条——`$mount` 该组、`whenNamespace("workspace")` 之后再开 `follow`。装配面拿到的是一条行加一条绑定，顺序是绑定先于控制器（控制器要读 `Remote` 上的组）。
 
@@ -49,6 +50,7 @@
 
 - **正常路径**：页面挂载 → `$mount` → `whenNamespace("workspace")` → `follow` 首帧 `baseline`（`registry.list()` + 归档/置顶集合）→ 渲染工作区行。
 - **写命令**：`workspace/<command>` 落 registry 后，宿主行把返回值折成 `upsert` / `remove` / `order` / `archived` / `pinned` 广播给所有活跃 follow 流。
+- **派生路径**：`session/fork` 之后由 `@morlay/dsh-conversation` 的端点适配层调 `attachDerived` → 子会话进源会话那一组 → `follow` 上的活跃流收到 `upsert`（侧栏的分组只认这些帧；不推帧子会话显示成「未分组」）。
 - **取消**：客户端 abort 自己的 `AbortController`（行 dispose 时），宿主侧 `follow` 随 signal 收尾；取消不发终帧。
 - **失败**：会话归属失败（`attach` 抛）只留痕不抛，见[债务 建会话时 workspace 挂载失败不回滚 agent](../../../dsh-conversation/.agents/debts/20261030-建会话时-workspace-挂载失败不回滚-agent.md)。
 
@@ -60,8 +62,9 @@
 | 2   | 命令落 registry，且活跃流收到增量                                         | 宿主行 + 广播                | 同文件：「`workspace/create` 落到 registry 上并回 `WorkspaceValue`」「create 之后，活跃的 follow 流收到 upsert 帧」                                                                                                                               |
 | 3   | 客户端把 baseline 与增量合进 store、把命令转成 `RemoteResult`             | 客户端控制器（mock server）  | `packages/agent/dsh-workspace/src/ui/__tests__/workspaces-store.spec.ts`：「follow 的首帧 baseline 写进 store（items / phase）」「增量帧（upsert）合并进 store」「create 走 `remote.workspace.create`，并把 `RemoteResult` 解成 `WorkspaceView`」 |
 | 4   | 会话按 `workspaceId` 或 `cwd` 归属，两者同给要拒绝                        | `SessionWorkspaceHost`       | `packages/agent/dsh-workspace/src/__tests__/session-workspace.spec.ts`：「`workspaceId`：cwd 取 workspace 的路径…」「`workspaceId` 与 cwd 同时给：拒绝（与上游同序）」                                                                            |
-| 5   | `pick` 转发到 native capability，取消也是成功，非 native 动词抛结构化错误 | `DirectoryPickerBackend`     | `packages/agent/dsh-workspace/src/__tests__/directory-picker-host.spec.ts`（三条用例）                                                                                                                                                            |
-| 6   | `src/ui` 不从框架**宿主**包根取东西（含纯类型）                           | 包出口 / 打包图（结构判据）  | `grep -rn 'from "@morlay/zephyr-app"' packages/agent/dsh-workspace/src/ui \| grep -v __tests__` 零命中；`just custom build` 绿                                                                                                                    |
+| 5   | 派生出的子会话进源会话那一组并广播；源不分组时空操作 | `SessionWorkspaceHost.attachDerived` | `packages/agent/dsh-workspace/src/__tests__/session-workspace.spec.ts`：「`attachDerived`：子会话挂到源会话那一组，并广播 upsert」「`attachDerived`：源会话本来就不分组时是空操作（不挂、不广播）」 |
+| 6   | `pick` 转发到 native capability，取消也是成功，非 native 动词抛结构化错误 | `DirectoryPickerBackend`     | `packages/agent/dsh-workspace/src/__tests__/directory-picker-host.spec.ts`（三条用例）                                                                                                                                                            |
+| 7   | `src/ui` 不从框架**宿主**包根取东西（含纯类型）                           | 包出口 / 打包图（结构判据）  | `grep -rn 'from "@morlay/zephyr-app"' packages/agent/dsh-workspace/src/ui \| grep -v __tests__` 零命中；`just custom build` 绿                                                                                                                    |
 
 ## 六、取舍
 

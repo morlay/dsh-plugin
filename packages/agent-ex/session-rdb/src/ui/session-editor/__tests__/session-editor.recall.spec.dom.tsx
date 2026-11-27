@@ -7,6 +7,8 @@ import { SessionId } from "@morlay/dsh-session/contract";
 import { fireEvent, screen } from "@testing-library/react";
 import { describe, expect, test } from "@morlay/session-rdb/testing";
 import { onTestFinished } from "vitest";
+import { Remote } from "@morlay/zephyr-app/client";
+import { remoteNamespaceOf } from "@morlay/zephyr-app/client/remote";
 import { startClient, type Client } from "../../../__tests__/support/e2e-client.ts";
 import { startHost, type Host } from "../../../__tests__/support/e2e-host.ts";
 import { nodeOf, renderUserMessage } from "../../../__tests__/support/e2e-render.tsx";
@@ -95,19 +97,36 @@ describe("撤回：点编辑 → 撤回并编辑", () => {
       // ② 父会话一条不动：撤回不再就地截断（旧实现会把日志截到第一个回合的 turn/end）。
       expect(seqsOf(await host.eventsOf(parentId))).toEqual(seqsOf(before));
 
-      // ③ 重放的是草稿：该消息的文本原样进了子会话（带着自己铸的 requestId）。
-      const replayed = insertedOf(child);
-      expect(replayed.map(textOf)).toEqual(["turn 1 input"]);
-      expect(replayed[0]?.source?.kind).toBe("user");
-      expect(replayed[0]?.source?.rpcId).toMatch(
-        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u,
-      );
+      // ③ **不重放**：原文只回输入框。重放它会让子会话里变成「原文 + 改后」两条。
+      expect(insertedOf(child)).toEqual([]);
+      // 当前会话已经切到子会话（用户的战场在新会话里）。
+      expect(client.composer.opened.at(-1)).toBe(childId);
 
       // 全新会话：子会话里没有父会话那些轮（要撤的那条原文不在里面）。
       expect(child.some((event) => event.type === "user/message")).toBe(false);
 
-      // 草稿也回填到了输入框（与重放的是同一份文本）。
-      expect(client.composer.drafts).toEqual([{ sessionId: parentId, text: "turn 1 input" }]);
+      // 草稿回填到**子会话**的输入框（与重放的是同一份文本）；父会话那一格一条不动。
+      expect(client.composer.drafts).toEqual([{ sessionId: childId, text: "turn 1 input" }]);
+      expect(client.composer.drafts.filter((entry) => entry.sessionId === parentId)).toEqual([]);
+
+      // ③ 在子会话里改完发送：子会话里**只有**改后的那条（若 recall 重放了原文，这里会是两条）。
+      const session = remoteNamespaceOf(client.app.get(Remote), "session") as {
+        prompt(request: {
+          requestId: string;
+          sessionId: unknown;
+          mode: "queue";
+          content: readonly unknown[];
+        }): Promise<unknown>;
+      };
+      await session.prompt({
+        requestId: "edited-send",
+        sessionId: SessionId(childId),
+        mode: "queue",
+        content: [{ type: "text", text: "改后的内容" }],
+      });
+      await flushAll(host);
+      const afterSend = await host.eventsOf(childId);
+      expect(insertedOf(afterSend).map(textOf)).toEqual(["改后的内容"]);
 
       // 归档失败（装配里没挂 workspace 组）也不报失败：动作仍是生效的。
       expect(screen.queryByRole("alert")).toBeNull();

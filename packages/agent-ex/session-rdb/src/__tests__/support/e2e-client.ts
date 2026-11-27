@@ -6,7 +6,7 @@
 //
 // `SessionController` 是**上游 composer 面**的最小记录型替身：草稿回填与窗口重建是上游
 // `ClientSessions` + 输入面的职责，不在本包（真 composer 的端到端在 apps 层覆盖）。
-import { SessionController } from "@morlay/dsh-conversation/contract";
+import { SessionController, UiWorkspace } from "@morlay/dsh-conversation/contract";
 import type { App } from "@morlay/zephyr";
 import { Locale, Remote } from "@morlay/zephyr-app/client";
 import { clientWithTransport } from "@morlay/zephyr-app/testing";
@@ -28,6 +28,9 @@ export class ComposerStub {
 
   /** 每次退化成刷列表的会话。 */
   readonly refreshes: string[] = [];
+
+  /** 每次切过去的会话（派生之后应当切到子会话）。 */
+  readonly opened: string[] = [];
 
   binding(sessionId: string): unknown {
     return {
@@ -58,6 +61,11 @@ export class ComposerStub {
 
   async refresh(): Promise<void> {
     this.refreshes.push("*");
+  }
+
+  /** 会话导航面（`uiWorkspace.openSession`）：只记「切到哪个会话」。 */
+  openSession(sessionId: unknown): void {
+    this.opened.push(String(sessionId));
   }
 }
 
@@ -99,6 +107,7 @@ export async function startClient(host: App): Promise<Client> {
   const composer = new ComposerStub();
   const rows = [
     { provide: SessionController, useValue: composer },
+    { provide: UiWorkspace, useValue: composer },
     { provide: Locale, useValue: localeStub },
     // 三个动作都直连上游：这一行负责 `$mount` 上游 `session` 那份 descriptor（`remote.session` 才有面）。
     SessionEndpointClient,

@@ -1,4 +1,5 @@
-// `SessionWorkspace` 的 workspace 侧实现：把「建会话」解析到目录，并在建好后挂到 workspace 上。
+// `SessionWorkspace` 的 workspace 侧实现：把「建会话」解析到目录并挂到 workspace 上；
+// 把「派生出的会话」挂到源会话所在的那一个（fork / 编辑 / 重试 / 重生成共用的归属口径）。
 import { WorkspaceId } from "@deepseek-ai/dsh-workspace";
 import { inject, Injectable } from "@morlay/zephyr";
 import { AppEnv } from "@morlay/zephyr-app";
@@ -6,6 +7,7 @@ import { WorkspaceRegistry } from "../contract/workspace.contract.ts";
 import {
   SessionWorkspace,
   SessionWorkspaceNotFoundError,
+  type SessionId,
   type SessionWorkspaceTarget,
 } from "@morlay/dsh-session";
 import { WorkspaceBroadcaster } from "../workspace-broadcaster.service.ts";
@@ -67,5 +69,29 @@ export class SessionWorkspaceHost extends SessionWorkspace {
         this.stream.broadcastUpsert(workspaceId);
       },
     };
+  }
+
+  /**
+   * 把派生出的子会话挂到源会话所在的工作区，并广播这次归属。
+   *
+   * 上游 `session/fork` 已经 attach 过子会话（按 header cwd 校验），但 attach 不推帧：侧栏的分组
+   * 读 `workspace/follow`，没有 upsert 帧子会话就停在「未分组」。所以这里补的是**广播**；
+   * attach 本身是幂等的（已 accounted 时上游不写、不 bump updatedAt），再调一次只是为了覆盖
+   * 「上游没 attach 上」的情形（源会话在子会话的血缘祖先里、或上游改了策略）。
+   * @param sessionId - 派生出来的子会话。
+   * @param sourceSessionId - 被派生的源会话。
+   */
+  async attachDerived(sessionId: SessionId, sourceSessionId: SessionId): Promise<void> {
+    // 先认源会话的分组（子会话跟着父走）；源会话本来就不分组时退到「上游把它挂到了哪」。
+    const workspace = this.workspaceOf(sourceSessionId) ?? this.workspaceOf(sessionId);
+    // 两边都不在任何工作区：源不分组、子跟着不分组，这是正常的空操作，不是失败。
+    if (workspace === undefined) return;
+    await workspace.attachSession(sessionId);
+    this.stream.broadcastUpsert(String(workspace.id));
+  }
+
+  /** 注册表里哪个工作区把这条会话算进去了（侧栏分组的唯一依据就是它）。 */
+  private workspaceOf(sessionId: SessionId): ReturnType<WorkspaceRegistry["get"]> {
+    return this.registry.list().find((workspace) => workspace.sessionIds.includes(sessionId));
   }
 }

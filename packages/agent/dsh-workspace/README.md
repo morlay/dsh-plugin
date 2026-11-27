@@ -11,6 +11,9 @@
 - 装上游 `ui-workspace` 的那一行（注册工作区槽位）**不在这里**：它要 `uiSession` / `uiSession.sessionStatus`，而本域在对话域下面——那一行住在 `@morlay/dsh-conversation/ui`（`provideSessionShellSlots()`），依赖反转掉这条环。
 - 「起始目录」只从 `AppEnv.defaultWorkingDirectory` 读：`DefaultWorkspace` 把它登记成默认工作区，
   `SessionWorkspaceHost` 在请求没带 cwd 时用它——两处都不读进程 cwd。
+- 会话↔工作区两个动作都在 `SessionWorkspaceHost`：`resolve` + `attach`（建会话按 `workspaceId` / cwd 归组）、
+  `attachDerived`（派生出的子会话跟着源会话进同一组）。两者 attach 之后都广播 `upsert`——侧栏的分组
+  只认 `workspace/follow` 的帧，不推帧会话就显示成「未分组」。
 
 ## 设计
 

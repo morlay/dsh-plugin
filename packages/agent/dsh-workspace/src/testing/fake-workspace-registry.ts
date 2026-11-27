@@ -22,16 +22,20 @@ export interface AttachRecord {
  * @returns 满足 `Workspace` 形状的行。
  */
 export function workspaceOf(path: string, onAttach?: (sessionId: string) => void): FakeWorkspace {
+  // 上游 `attachSession` 会把 id 收进 `sessionIds`（并据此判「谁在哪个工作区」）：替身照做，
+  // 否则读成员归属的代码路径在替身上永远读不到东西（`attachDerived` 这类按成员找组的动作会静默空转）。
+  const sessionIds: FakeWorkspace["sessionIds"][number][] = [];
   return {
     id: WorkspaceId(`w-${path}`),
     path,
     title: path.split("/").at(-1) ?? path,
-    sessionIds: [],
+    sessionIds,
     createdAt: "2026-01-01T00:00:00.000Z",
     updatedAt: "2026-01-01T00:00:00.000Z",
     setTitle: async (): Promise<void> => {},
     attachSession: async (sessionId): Promise<void> => {
       onAttach?.(sessionId);
+      if (!sessionIds.includes(sessionId)) sessionIds.push(sessionId);
     },
     insertSessionBefore: async (): Promise<void> => {},
     detachSession: async (): Promise<void> => {},
