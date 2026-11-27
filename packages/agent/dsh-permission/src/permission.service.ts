@@ -2,6 +2,7 @@
 import PermissionPresetService from "@deepseek-ai/dsh-permission-presets";
 import { Injectable, inject, Logger, type Context } from "@morlay/zephyr";
 import { fromCordis } from "@morlay/zephyr/compat";
+import { SettingSchema } from "@morlay/zephyr-app";
 import { AgentDirectory } from "@morlay/dsh-agent";
 import { SessionProjectionStore, SessionStore } from "@morlay/dsh-session";
 import { Setting } from "@morlay/dsh-setting";
@@ -36,14 +37,19 @@ export class PermissionDefault extends fromCordis(Permission, PermissionPresetSe
   agents = inject(AgentDirectory);
 
   /**
-   * 设置文档：用户选过的默认档位落在这里。
+   * 设置文档的**用户层**：用户选过的默认档位落在这里（只含相对下沿的差异）。
    * optional：只有权限域的装配（spec）没有设置模块，那时只用装配给的默认档位。
    */
   private readonly setting = inject.optional(Setting);
 
+  /**
+   * 配置 schema 注册表：声明本命名空间的 `Config` 与装配层（base）。
+   * optional 的理由同 `setting`——没有设置机制时这一行没有读者。
+   */
+  private readonly schemas = inject.optional(SettingSchema);
+
   private readonly logger = inject(Logger);
 
-  /** 行配置（清单条目给的预设表与默认档位；基类接住构造参数，默认值由上游 schema 补）。 */
   /** 行配置（清单条目给的预设表与默认档位；基类接住构造参数，默认值由上游 schema 补）。 */
   private get rowOptions(): PermissionConfig {
     // `rowConfig` 是适配基类接住的装配值（`mount` 的缺省值），这里只做类型收窄。
@@ -53,11 +59,15 @@ export class PermissionDefault extends fromCordis(Permission, PermissionPresetSe
   override async onInit(ctx: Context): Promise<void> {
     const configured = this.rowOptions.defaultPreset;
     const presets = this.rowOptions.presets;
-    const persisted = this.persistedDefaultPreset();
-    if (this.setting !== undefined && persisted === undefined && configured !== undefined) {
-      // 首次启动把装配值写进文档：设置页按文档键枚举命名空间，没有这一条那一行不会出现。
-      this.setting.update(PERMISSION_SETTINGS_NAMESPACE, { defaultPreset: configured });
+    // 装配值住在 schema 的 **base 层**，不落盘：写进用户层会把「部署默认的快照」当成用户改过的 diff，
+    // 于是删掉那条下次启动又写回，将来换默认档位也被这份旧值压住。
+    // 注册本身还有第二个作用：`settings/describe` 按 schema 的命名空间枚举，没注册这一行就从设置页消失。
+    if (this.schemas !== undefined) {
+      this.schemas.register(PERMISSION_SETTINGS_NAMESPACE, PermissionPresetService.Config, {
+        ...this.rowOptions,
+      });
     }
+    const persisted = this.persistedDefaultPreset();
     const accepted =
       persisted !== undefined && presets !== undefined && Object.hasOwn(presets, persisted)
         ? persisted
