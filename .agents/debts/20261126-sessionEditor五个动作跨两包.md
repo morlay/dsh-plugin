@@ -1,7 +1,9 @@
 # `sessionEditor` 的五个产品动作跨两包：锚点换算在 session-rdb，派生在 dsh-conversation
 
-状态：未销账——五个动作各住一半，调用方可见行为正常
-位置：`packages/agent-ex/session-rdb/src/editor/`（`service.ts` + `plan.ts`）、`packages/agent/dsh-conversation/src/server/derive.ts`
+状态：**已销账（2026-11-27）**——整层没了：`session-rdb` 的 `editor/`（`service.ts` / `plan.ts` / `derive.ts`）与 `sessionEditor/*` 六个端点全删，
+锚点换算 + 派生 + 重放 + 归档一起住前端（`packages/agent-ex/session-rdb/src/ui/session-editor/session-editor.derive.ts` + `session-editor.store.ts`），
+直接调上游 `session/create` · `fork` · `prompt` + `workspace/archiveSession`。下面保留的是**当时**的形状，供追溯。
+位置（历史）：`packages/agent-ex/session-rdb/src/editor/`（`service.ts` + `plan.ts`）、`packages/agent/dsh-conversation/src/server/derive.ts`
 
 **现象**
 

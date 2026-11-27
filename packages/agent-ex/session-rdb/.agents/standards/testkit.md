@@ -48,14 +48,13 @@
 
 ## 已知债
 
-- `branch.spec.ts` 里还有一个**本地的** `twoTurnLog()`（由 `oneTurnLog()` 派生、消息在前），与域里的 `twoTurnLog()`（`turnLog` 派生、step 在前）同名不同形；重命名或收进域里都会动这一个 spec，留待下一批。
 - `src/ui/**` 的三个 spec（`conversation-manager.controller.spec.ts`、`session-editor.store.spec.ts`、`ui.provide.spec.ts`）仍自己 `bootstrapApplication`（浏览器半的装配）；`host.ts` 的 `startHarnessWithAgent()` 也走它——上游 agent-loop testkit 要求一次真 `bootstrapApplication`。这两处是 `mountRows` 之外的装配入口，收拢它们要连上游 testkit 一起动。
 
 ## 目录边界（谁放哪）
 
 | 测试类型                                             | 位置                                                     | 例子                                                         |
 | ---------------------------------------------------- | -------------------------------------------------------- | ------------------------------------------------------------ |
-| 包 root 的底层逻辑（持久化、分支、查询、端点、契约） | `src/__tests__/*.spec.ts`                                | `rdb.spec.ts`、`branch.spec.ts`、`endpoint.spec.ts`          |
+| 包 root 的底层逻辑（持久化、查询、端点、契约） | `src/__tests__/*.spec.ts` | `rdb.spec.ts`、`endpoint.spec.ts` |
 | 带 UI 的（渲染、消息动作、管理页、全链路）           | `src/ui/**/__tests__/*.spec.ts(x)`，与被测模块**同目录** | `src/ui/session-editor/__tests__/user-message.view.spec.tsx` |
 | 支撑                                                 | `src/__tests__/support/**`（base + 扩展）                | 见上表                                                       |
 
