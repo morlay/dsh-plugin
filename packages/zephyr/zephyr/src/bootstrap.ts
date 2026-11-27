@@ -490,7 +490,10 @@ function requiredTokensOf(instance: object): object[] {
     const placeholder = injectPlaceholderOf((instance as Record<string, unknown>)[key]);
     // `all`（多值）不进这里：它对应多行，\`byToken\` 是单值表，排序另有语义。
     if (placeholder === undefined || placeholder.mode === "all") continue;
-    tokens.push(placeholder.token);
+    // **令牌要归一**：占位里存的是 `inject()` 收到的那个类，而实现类继承契约时两者不同一个对象
+    // （`inject(XxxDefault)` 的令牌是构造函数，行表里记的是它继承来的契约令牌）。不归一时这条依赖边
+    // 找不到，消费者会排到提供者之前——症状是「onInit 之前被调用」这种装配顺序错。
+    tokens.push(tokenMetaOf(placeholder.token as object).token);
   }
   return tokens;
 }
