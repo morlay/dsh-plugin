@@ -1,11 +1,12 @@
-// 判据：下沉层的三件事 —— 内容映射、两条派生分支、归档失败的「部分成功」。
+// 判据：下沉层的两件事 —— 内容映射、两条派生分支。
 //
-// 为什么单测：这四条分支（text/image/file 映射、create、fork、archive 失败）在 e2e 里很难都覆盖。
+// 为什么单测：这几条分支（text/image/file 映射、create、fork）在 e2e 里很难都覆盖。**归档不在这里**：
+// 它由调用方在切到子会话之后做（否则会清空主视图），归 store 那侧判。
 import { describe, expect, test } from "@morlay/zephyr/testing";
 import { deriveAndReplay, toPromptParts, type DeriveDeps } from "../session-editor.derive.ts";
 
 /** 记录调用的 deps。 */
-function depsOf(options: { archiveFails?: boolean } = {}): {
+function depsOf(): {
   deps: DeriveDeps;
   calls: string[];
   prompts: { requestId: string; sessionId: string; content: unknown }[];
@@ -25,6 +26,9 @@ function depsOf(options: { archiveFails?: boolean } = {}): {
         calls.push(`fork:${String(request.atSeq)}`);
         return { sessionId: "child-forked" };
       },
+      async dropPending(childId) {
+        calls.push(`drop:${childId}`);
+      },
       async prompt(request) {
         calls.push("prompt");
         prompts.push({
@@ -32,10 +36,6 @@ function depsOf(options: { archiveFails?: boolean } = {}): {
           sessionId: request.sessionId,
           content: request.content,
         });
-      },
-      async archive() {
-        calls.push("archive");
-        if (options.archiveFails === true) throw new Error("归档失败");
       },
       mintRequestId() {
         minted += 1;
@@ -67,7 +67,7 @@ describe("toPromptParts", () => {
 });
 
 describe("deriveAndReplay", () => {
-  test("空前缀走 create，逐条 prompt 各铸 requestId，然后归档", async () => {
+  test("空前缀走 create，逐条 prompt 各铸 requestId", async () => {
     const { deps, calls, prompts } = depsOf();
     const result = await deriveAndReplay(deps, {
       sourceId: "s1",
@@ -75,22 +75,27 @@ describe("deriveAndReplay", () => {
       replay: [[{ type: "text", text: "a" }], [{ type: "text", text: "b" }]],
     });
     expect(result).toEqual({ applied: true, sessionId: "child-created" });
-    expect(calls).toEqual(["create", "prompt", "prompt", "archive"]);
+    expect(calls).toEqual(["create", "prompt", "prompt"]);
     // 每条 prompt 的 requestId 必须不同（去重键重复会让第二条被拒）。
     expect(prompts.map((p) => p.requestId)).toEqual(["req-1", "req-2"]);
     expect(prompts.every((p) => p.sessionId === "child-created")).toBe(true);
   });
 
-  test("有前缀走 fork（含切点），归档成功时没有 parentArchiveFailed", async () => {
+  test("有前缀走 fork（含切点），派生之后**先清继承的待发输入**再重放", async () => {
     const { deps, calls } = depsOf();
-    const result = await deriveAndReplay(deps, { sourceId: "s1", atSeq: 7, replay: [] });
+    const result = await deriveAndReplay(deps, {
+      sourceId: "s1",
+      atSeq: 7,
+      replay: [[{ type: "text", text: "a" }]],
+    });
     expect(result).toEqual({ applied: true, sessionId: "child-forked" });
-    expect(calls).toEqual(["fork:7", "archive"]);
+    // 清在重放之前：反过来的话那条孤儿会排在重放输入前面，先被交付给模型。
+    expect(calls).toEqual(["fork:7", "drop:child-forked", "prompt"]);
   });
 
-  test("归档失败：仍是 applied，只多一个 parentArchiveFailed", async () => {
-    const { deps } = depsOf({ archiveFails: true });
-    const result = await deriveAndReplay(deps, { sourceId: "s1", atSeq: 7, replay: [] });
-    expect(result).toEqual({ applied: true, sessionId: "child-forked", parentArchiveFailed: true });
+  test("空前缀（create）没有继承，也就没有那一清", async () => {
+    const { deps, calls } = depsOf();
+    await deriveAndReplay(deps, { sourceId: "s1", atSeq: undefined, replay: [] });
+    expect(calls).toEqual(["create"]);
   });
 });

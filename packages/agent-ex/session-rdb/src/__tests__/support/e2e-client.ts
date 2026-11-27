@@ -7,8 +7,10 @@
 // `SessionController` 是**上游 composer 面**的最小记录型替身：草稿回填与窗口重建是上游
 // `ClientSessions` + 输入面的职责，不在本包（真 composer 的端到端在 apps 层覆盖）。
 import { SessionController, UiWorkspace } from "@morlay/dsh-conversation/contract";
+import { SessionId } from "@morlay/dsh-session/contract";
 import type { App } from "@morlay/zephyr";
 import { Locale, Remote } from "@morlay/zephyr-app/client";
+import { remoteNamespaceOf } from "@morlay/zephyr-app/client/remote";
 import { clientWithTransport } from "@morlay/zephyr-app/testing";
 import { SessionEditorStore } from "../../ui/session-editor/session-editor.store.ts";
 import { SessionEndpointClient } from "@morlay/dsh-session/ui";
@@ -18,6 +20,9 @@ import { mountRows, type MountedRows, type RowEntry } from "./base.ts";
 
 /**
  * 上游 composer 面的替身：记录「撤回回填的草稿」与「窗口重建」，让本包自己的那两步可断言。
+ *
+ * 它还顶着 `UiWorkspace` 与 `SessionController` 两个令牌：`fork` / `archiveSession` **透传真 wire**
+ * （本包要判的是「走哪个入口、什么顺序」，不是客户端目录怎么长），其余成员是记录型替身。
  */
 export class ComposerStub {
   /** 每次 `setDraft` 的会话与文本。 */
@@ -31,6 +36,50 @@ export class ComposerStub {
 
   /** 每次切过去的会话（派生之后应当切到子会话）。 */
   readonly opened: string[] = [];
+
+  /**
+   * 跨面的调用序列（`fork` / `open` / `archive`）：派生→回填→切→归档的**顺序**判据。
+   *
+   * 顺序就是体验：归档落在切之前的话，`uiWorkspace.archiveSession` 的 `clearMain()` 会把主视图先清空
+   * （父会话消失 → 空态 → 子会话出现），用户看到的是跳。
+   */
+  readonly trace: string[] = [];
+
+  /**
+   * @param remote - 延迟取的真 `Remote`（装配要等 mount 之后才有这个令牌）。
+   */
+  constructor(private readonly remote: () => Remote) {}
+
+  /** `sessions.fork`（透传真 wire）：子会话 id 由宿主铸。 */
+  async fork(opts: { sessionId: string; atSeq?: number }): Promise<string> {
+    this.trace.push(`fork:${opts.sessionId}@${String(opts.atSeq)}`);
+    const face = remoteNamespaceOf(this.remote(), "session") as {
+      fork(request: { sessionId: unknown; atSeq?: number }): Promise<unknown>;
+    };
+    const outcome = (await face.fork({
+      sessionId: SessionId(opts.sessionId),
+      ...(opts.atSeq === undefined ? {} : { atSeq: opts.atSeq }),
+    })) as { ok?: boolean; value?: { sessionId?: unknown }; error?: { message?: string } };
+    const childId: unknown = outcome.value?.sessionId;
+    // wire 上是裸字符串：形状不对就是失败，不替宿主猜（`String(undefined)` 那种静默会变成假绿）。
+    if (outcome.ok === false || typeof childId !== "string") {
+      throw new Error(outcome.error?.message ?? "session/fork 没有返回子会话 id");
+    }
+    return childId;
+  }
+
+  /** `uiWorkspace.archiveSession`（透传真 wire）。 */
+  async archiveSession(sessionId: string): Promise<void> {
+    this.trace.push(`archive:${sessionId}`);
+    const face = remoteNamespaceOf(this.remote(), "workspace") as {
+      archiveSession(request: { sessionId: unknown }): Promise<unknown>;
+    };
+    const outcome = (await face.archiveSession({ sessionId: SessionId(sessionId) })) as {
+      ok?: boolean;
+      error?: { message?: string };
+    };
+    if (outcome.ok === false) throw new Error(outcome.error?.message ?? "workspace/archiveSession 失败");
+  }
 
   binding(sessionId: string): unknown {
     return {
@@ -63,9 +112,10 @@ export class ComposerStub {
     this.refreshes.push("*");
   }
 
-  /** 会话导航面（`uiWorkspace.openSession`）：只记「切到哪个会话」。 */
+  /** 会话导航面（`uiWorkspace.openSession`）：只记「切到哪个会话」，但在跨面序列里留一格。 */
   openSession(sessionId: unknown): void {
     this.opened.push(String(sessionId));
+    this.trace.push(`open:${String(sessionId)}`);
   }
 }
 
@@ -104,7 +154,12 @@ const localeStub = {
  * @returns 装配面（真 store + 记录型 composer 面）。
  */
 export async function startClient(host: App): Promise<Client> {
-  const composer = new ComposerStub();
+  // 真 `Remote` 要等 mount 之后才在装配里：stub 的那些透传成员按需取。
+  let mounted: MountedRows | undefined;
+  const composer = new ComposerStub(() => {
+    if (mounted === undefined) throw new Error("浏览器半装配还没完成");
+    return mounted.get(Remote);
+  });
   const rows = [
     { provide: SessionController, useValue: composer },
     { provide: UiWorkspace, useValue: composer },
@@ -114,6 +169,7 @@ export async function startClient(host: App): Promise<Client> {
     SessionEditorStore,
   ] as readonly RowEntry[];
   const app = await mountRows(clientWithTransport(host, rows));
+  mounted = app;
   return {
     app,
     store: app.get(SessionEditorStore),

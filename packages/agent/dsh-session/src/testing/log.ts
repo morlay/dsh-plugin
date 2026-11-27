@@ -106,6 +106,47 @@ export function assistantMessage(
 }
 
 /**
+ * 一个闭环回合的**生产形状**：用户输入先进 inbox，回合开始才被领取。
+ *
+ * `agent/inbox/spliced`（入队）→ `turn/start` → `agent/inbox/spliced`（领取）→ `step/start` →
+ * `user/message` → `assistant/message` → `step/end` → `turn/end`，共 8 条。
+ *
+ * 顺序是**上游 agent 环的事实**，不是风格：`followup` 先落入队事件再唤醒驱动
+ * （`packages/core/agent-loop/src/agent.ts` 的 `send`），而领取发生在 `turnStart` **之后**的
+ * `preStep`（同文件 `turn` 里先 `turn/start` 再 `preStep` → `inbox.claim`）。所以「入队事件的
+ * 下一条就是 turn/start」且「领取事件在 turn/start 之后」——任何按 `turn/start - 1` 切前缀的派生
+ * 都会**只继承入队、不继承领取**（inbox 投影是日志的折叠，于是子会话凭空多出一条待发输入）。
+ * `turnLog` 不含这两条 splice，判不了这件事，这也是这个夹具存在的理由。
+ * @param base - 起始序号（占 8 格）。
+ * @param turn - 回合号。
+ * @param text - 这一回合的用户输入（唯一文本块）。
+ * @returns 事件列表。
+ */
+export function inboxTurnLog(
+  base: number,
+  turn: number,
+  text = `turn ${turn} input`,
+): SessionEvent[] {
+  const id = `t${turn}-u1`;
+  const message = userMessage(0, id, text).data;
+  return [
+    eventOf("agent/inbox/spliced", base, { target: "next-turn", start: 0, inserted: [message] }),
+    eventOf("turn/start", base + 1, { turn }),
+    eventOf("agent/inbox/spliced", base + 2, {
+      target: "next-turn",
+      start: 0,
+      removedCount: 1,
+      inserted: [],
+    }),
+    eventOf("step/start", base + 3, { turn, step: 1 }),
+    userMessage(base + 4, id, text),
+    assistantMessage(base + 5, turn, 1, `${id}-a`, `answer to ${text}`),
+    eventOf("step/end", base + 6, { turn, step: 1 }),
+    eventOf("turn/end", base + 7, { turn, reason: { kind: "completed" } }),
+  ];
+}
+
+/**
  * 一个完整回合：turn/start → step/start → user/message → assistant/message → step/end → turn/end。
  * @param base - 起始序号。
  * @param turn - 回合号。

@@ -179,9 +179,14 @@ export function userTextsOf(events: readonly SessionEvent[]): string[] {
  * 而它唯一的**生产**调用点是 composer 的 `sendSession`（`ui-conversation/src/client/service.ts:288`）：
  * 撤回 / 重试走的是 `session/prompt` 这条原始 remote，从不登记回显。
  * 更要紧的是**它进快照的前提**：回显要「Host 接受了这条 prompt」才公开（`session.ts:236-241`）—— 而「Host 收下了」
- * 的宿主侧证据就是 inbox 里那一条。所以本文件的两条判据（`queueOf` 空 + 日志里没有 `agent/inbox/spliced`）
- * **已经蕴含**「排队区两路都空」：没有 prompt 被收下 ⇒ 没有回显可以显示。
- * 要单独判那个字段本身，得挂真 composer（`apps` 的 L3 或 `dsh-conversation` 的 client 用例）—— 那判的是 composer。
+ * 的宿主侧证据就是 inbox 里那一条。所以本文件的两条判据（`queueOf` 空 + {@link pendingTextsOf} 空，后者是
+ * 同一条 inbox 的**日志折叠**面，冷会话也读得到）**已经蕴含**「排队区两路都空」：没有 prompt 被收下 ⇒
+ * 没有回显可以显示。要单独判那个字段本身，得挂真 composer（`apps` 的 L3 或 `dsh-conversation` 的 client 用例）
+ * —— 那判的是 composer。
+ *
+ * 这两个判据要**拿生产形状的日志**去喂（`inboxTurnLog`）：入队 / 领取是一对 `agent/inbox/spliced`，
+ * 而 `turnLog` 一条都不造 —— 用 `turnLog` 造的种子永远看不见「派生只继承了入队、丢了领取」那个 bug
+ * （子会话里凭空多出一条待发输入）。
  *
  * @param host - 宿主装配。
  * @param sessionId - 会话 id。
@@ -190,6 +195,31 @@ export function userTextsOf(events: readonly SessionEvent[]): string[] {
  */
 export function queueOf(host: Host, sessionId: string): readonly unknown[] | undefined {
   return host.ctx.agents.get(SessionId(sessionId))?.inbox.nextTurn;
+}
+
+/**
+ * 一份日志里**折叠出来的**待发输入（不依赖活 agent：inbox 投影就是 `agent/inbox/spliced` 的折叠）。
+ *
+ * 判排队区**两路都要看**：活会话读 {@link queueOf}，冷会话（或派生出来还没起 agent 的那个）折日志。
+ * 这一条同时是「入队 / 领取是否配平」的判据：派生只复制前缀，而切点 `turnStartSeq - 1` 就是那条
+ * **入队**事件（`atSeq` 含切点）、**领取**却在 `turn/start` 之后，于是子会话继承一条**没人领的**输入 ——
+ * 它既显示在 QueueDock 上，也会在下一次唤醒时真的发给模型。
+ * @param events - 库里的日志（`host.eventsOf` 的产物）。
+ * @returns `next-turn` 里仍未领取的输入文本，按日志顺序。
+ */
+export function pendingTextsOf(events: readonly SessionEvent[]): string[] {
+  let pending: readonly UserMessage[] = [];
+  for (const event of events) {
+    if (event.type !== "agent/inbox/spliced" || event.data.target !== "next-turn") continue;
+    pending = pending.toSpliced(
+      event.data.start,
+      event.data.removedCount ?? 0,
+      ...event.data.inserted,
+    );
+  }
+  return pending.map((message) =>
+    message.content.map((block) => (block.type === "text" ? block.text : "")).join(""),
+  );
 }
 
 /**
