@@ -15,7 +15,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const USAGE = `devkit <build|audit|publish|verify-release|version|clean> [选项]
 
   devkit build [--filter <包>]        逐包构建并写回清单（包列表由 pnpm 的递归给出）
-  devkit audit [--write]              逐包判据 + 根上汇总；--write 删未用依赖
+  devkit audit [--write]              逐包判据 + 根上汇总（含全仓文档引用）；--write 删未用依赖
   devkit publish [--github] [--dry-run] [--force-republish] [--registry <url>]
                                       发布；--github 走 GitHub Packages（只许在 CI 里跑）
   devkit verify-release [--filter <包>] [--keep]
@@ -66,6 +66,11 @@ async function audit(args: readonly string[]): Promise<number> {
   });
   scan.stdout?.pipe(report.stdin as NodeJS.WritableStream);
   const [scanCode, reportCode] = await Promise.all([wait(scan), wait(report)]);
+  // 文档判据是**全仓**的（逐包扫描看不到别的包的 md），所以挂在根汇总这一步，与逐包结果一起出。
+  const docsCode = await wait(
+    spawn("node", [join(here, "audit/docs-scan.ts")], { stdio: "inherit" }),
+  );
+  if (docsCode !== 0) return docsCode;
   return reportCode === 0 ? scanCode : reportCode;
 }
 
