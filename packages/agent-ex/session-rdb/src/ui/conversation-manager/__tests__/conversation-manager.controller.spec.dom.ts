@@ -213,27 +213,12 @@ describe("对话管理动作面", () => {
       expect(await face.importZip(file)).toBe("session-imported");
       expect(calls).toHaveLength(1);
       expect(calls[0]?.endpoint).toBe("sessionAdmin/import");
-      const request = calls[0]?.args["request"] as { zip: string };
+      const request = calls[0]?.args["request"] as { zip: string; sessionId?: string };
       expect(typeof request.zip).toBe("string");
       expect(request.zip).not.toContain(",");
+      // 导入只有一条路：请求里不带覆盖目标（覆盖是端点的能力，页面不给入口）。
+      expect(request.sessionId).toBeUndefined();
       expect(sessions.refresh).toHaveBeenCalledTimes(1);
-    } finally {
-      await dispose();
-    }
-  });
-
-  test("覆盖导入把目标会话带到 sessionAdmin/import", async () => {
-    const { face, calls, dispose } = await controllerWith(async () => ({
-      ok: true,
-      value: { sessionId: "target" },
-    }));
-    try {
-      const file = new File([new Uint8Array([1, 2, 3])], "session.zip", {
-        type: "application/zip",
-      });
-      expect(await face.importZip(file, { sessionId: "target" })).toBe("target");
-      const request = calls[0]?.args["request"] as { zip: string; sessionId?: string };
-      expect(request.sessionId).toBe("target");
     } finally {
       await dispose();
     }
@@ -390,65 +375,6 @@ describe("对话管理动作面", () => {
       // remote 只走 JSON：每个包都是不带 data-url 头的 base64。
       expect(request.zips.every((zip) => !zip.includes(","))).toBe(true);
       expect(result.items).toHaveLength(2);
-      expect(sessions.refresh).toHaveBeenCalledTimes(1);
-    } finally {
-      await dispose();
-    }
-  });
-
-  test("事件定位：会话与条件一次带到 sessionAdmin/locate，窗口与命中原样交回", async () => {
-    const { face, calls, dispose } = await controllerWith(async () => ({
-      ok: true,
-      value: {
-        sessionId: "s1",
-        items: [
-          {
-            seq: 3,
-            type: "tool/call",
-            role: null,
-            name: "read",
-            time: 3,
-            snippet: "read notes.md",
-          },
-        ],
-        total: 1,
-        window: { fromSeq: 0, toSeq: 7 },
-      },
-    }));
-    try {
-      const value = await face.locateEvents("s1", { name: "read", fromTime: 1 });
-      expect(calls).toEqual([
-        {
-          endpoint: "sessionAdmin/locate",
-          args: { request: { sessionId: "s1", name: "read", fromTime: 1 } },
-        },
-      ]);
-      expect(value.window).toEqual({ fromSeq: 0, toSeq: 7 });
-      expect(value.items[0]?.snippet).toContain("read");
-    } finally {
-      await dispose();
-    }
-  });
-
-  test("整理数据回报四段结果并刷新列表", async () => {
-    const sessions = { refresh: vi.fn(async () => undefined) };
-    const { face, calls, dispose } = await controllerWith(
-      async () => ({
-        ok: true,
-        value: {
-          stoppedAgents: 2,
-          orphanSessions: 3,
-          orphanEvents: 12,
-          rebuiltSessions: 5,
-          vacuumed: true,
-        },
-      }),
-      { sessions },
-    );
-    try {
-      const result = await face.organizeData();
-      expect(calls.map((call) => call.endpoint)).toEqual(["sessionAdmin/organize"]);
-      expect(result).toMatchObject({ orphanSessions: 3, rebuiltSessions: 5, stoppedAgents: 2 });
       expect(sessions.refresh).toHaveBeenCalledTimes(1);
     } finally {
       await dispose();

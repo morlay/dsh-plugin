@@ -123,7 +123,12 @@
     判据是「**上游 wire 面里有的端点，我们全都要有**」，不是「我们搜到的调用点都要有」。
   - 「`implements` 通过」**不是**「对齐了」：形参在参数位置是逆变的，放宽永远合法（`readonly unknown[]`
     收得下 `readonly Attachment[]`）。wire 面的判据是形参与返回**双向**可赋值（`AssertWireFace`）。
-    两条都是同一类错误：用一个更容易过的东西冒充真正的判据。
+  - 「那个符号没导出」**不是**「那个能力没有入口」：`session-rdb` 的撤回要给子会话写持久草稿，看到
+    `CONVERSATION_STORE_KEY` 没 export 就自己拼了键与 state 形状（还立了一条债）。真相是上游的**写入口**
+    是另一个东西——`createConversationStore().create(sessionId).actions.setDraft(text)`，键由它自己拼、
+    `view` 也由它自己保住。判据是「**这个行为的官方入口**有没有」，不是「这个符号能不能 import」；
+    查法是读那个符号所在模块的导出面与**调用方**，而不是读常量本身的可见性。
+    三条都是同一类错误：用一个更容易过的东西冒充真正的判据。
 - **等条件，不等时间**：渲染 / 装配类断言用 `vi.waitFor(条件, { timeout })`，不写
   `await new Promise((r) => setTimeout(r, 50))` 等状态。唯一允许的定时器是 `dispose` 的兜底
   （`Promise.race` 里 10s 收尾），它不是断言。

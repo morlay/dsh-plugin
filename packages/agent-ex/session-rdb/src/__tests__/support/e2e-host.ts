@@ -152,6 +152,47 @@ function lastTurnOf(events: readonly SessionEvent[]): number {
 }
 
 /**
+ * 一份日志里所有 `user/message` 的文本，按日志顺序（继承来的与重放进去的都在里面）。
+ *
+ * 「派生 = 继承前缀 + 插入」而「被操作的那条」同时是前缀的边界和插入的内容 —— 所以「同一句在子会话里出现两次」
+ * 是这个模型最自然的 bug（边界算错一格就双条）。只看插入段（`agent/inbox/spliced`）的判据看不见它。
+ * @param events - 库里的日志（`host.eventsOf` 的产物）。
+ * @returns 每条用户消息的文本（多块按原文拼回）。
+ */
+export function userTextsOf(events: readonly SessionEvent[]): string[] {
+  return events.flatMap((event) =>
+    event.type !== "user/message"
+      ? []
+      : [event.data.content.map((block) => (block.type === "text" ? block.text : "")).join("")],
+  );
+}
+
+/**
+ * 一个会话的**排队区**的宿主那一半：活 agent 的 inbox `next-turn` —— 上游 `QueueDock` 画的就是这一路
+ * （`QueueDock.tsx:110` 读 `inbox["next-turn"]`）。`next-turn` 只有一个入口能填：
+ * `session/prompt({ mode: "queue" })`（`steer` 进 `next-step`，不上排队区）。
+ *
+ * **另一半 `pendingSubmissions` 判不了，而且判了也是假绿**：它是**客户端** Session 快照里的本地提交回显
+ * （`api/session-controller/src/client/sessions/session.ts:142`，由 `beginSubmission` 铸、`session.ts:246` 按
+ * 「会话是否在跑 + 投递模式」定 `placement`），上游 README 原话是「Echoes are **Client memory only**；
+ * reload and reconnect rebuild the conversation from durable events alone」—— 宿主没有这个字段。
+ * 而它唯一的**生产**调用点是 composer 的 `sendSession`（`ui-conversation/src/client/service.ts:288`）：
+ * 撤回 / 重试走的是 `session/prompt` 这条原始 remote，从不登记回显。
+ * 更要紧的是**它进快照的前提**：回显要「Host 接受了这条 prompt」才公开（`session.ts:236-241`）—— 而「Host 收下了」
+ * 的宿主侧证据就是 inbox 里那一条。所以本文件的两条判据（`queueOf` 空 + 日志里没有 `agent/inbox/spliced`）
+ * **已经蕴含**「排队区两路都空」：没有 prompt 被收下 ⇒ 没有回显可以显示。
+ * 要单独判那个字段本身，得挂真 composer（`apps` 的 L3 或 `dsh-conversation` 的 client 用例）—— 那判的是 composer。
+ *
+ * @param host - 宿主装配。
+ * @param sessionId - 会话 id。
+ * @returns `next-turn` 里还没被消费的输入；会话在宿主上是**冷**的（没有活 agent）时 `undefined`
+ * —— 那是「这个会话没有排队区」，不是「空」（`queueOf(...) ?? []` 两者都接受）。
+ */
+export function queueOf(host: Host, sessionId: string): readonly unknown[] | undefined {
+  return host.ctx.agents.get(SessionId(sessionId))?.inbox.nextTurn;
+}
+
+/**
  * 上游会话端点那整块（`provideApiSession()` 与它依赖的宿主面）。
  *
  * 只在判「`sessionEditor/fork` 走上游 `session/fork`」时装：那条链要 `sessionQuery` / `agents` /

@@ -21,7 +21,7 @@ export type SessionStoreFailure =
   // 导入：目标有写句柄 / 包太大 / 形状不对 / 不是会话导出包（解不开的 zip）。
   //
   // `SESSION_IMPORT_INVALID_PACKAGE` 是「**所选文件不是会话导出包**」（zip 解不开），不是「目标未归档」：
-  // 覆盖导入的归档前置只在页面侧（`aria-disabled`），宿主只判写句柄。码名与用途要对得上，
+  // 归档前置只在调用方（页面不给覆盖导入入口，也就没有这个前置），宿主只判写句柄。码名与用途要对得上，
   // 别按「NOT_ARCHIVE = 目标未归档」去读它。
   | "SESSION_IMPORT_LIVE"
   | "SESSION_IMPORT_TOO_LARGE"

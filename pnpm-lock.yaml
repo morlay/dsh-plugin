@@ -522,6 +522,12 @@ importers:
 
   packages/agent-ex/session-rdb:
     dependencies:
+      '@deepseek-ai/dsh-client-ui-chat':
+        specifier: workspace:^
+        version: link:../../../vendor/deepseek-harness/packages/client/ui-chat
+      '@deepseek-ai/dsh-client-ui-conversation':
+        specifier: workspace:^
+        version: link:../../../vendor/deepseek-harness/packages/client/ui-conversation
       '@deepseek-ai/dsh-home-paths':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/util/home-paths

@@ -1,11 +1,67 @@
 // 入口门控：撤回要「该轮有 turn/start + 有文本块」，重试要「该轮闭合 + 有 turn/start」。
 // 两个入口都先弹确认，再把动作与它的锚点（该轮 turn/start 的 seq）交给注入的动作面。
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import type { ReactNode } from "react";
 import { describe, expect, test } from "@morlay/session-rdb/testing";
 import { vi } from "vitest";
 import { UserMessageNodeView } from "../user-message.view.tsx";
 import { zh } from "../locales.ts";
+
+// 动作行的两个按钮是我们的 `IconButton`：它自己那份 CSS 要跟上上游 `.action` 的几何与色阶。
+// 判据读两个文件比**声明**（值），不比 class 名、也不比 `getComputedStyle`（happy-dom 里恒为空）。
+const OURS_CSS_PATH = join(
+  import.meta.dirname,
+  "../../../../../../zephyr/zephyr-ui/src/client/controls/IconButton.module.css",
+);
+const UPSTREAM_CSS_PATH = join(
+  import.meta.dirname,
+  "../../../../../../../vendor/deepseek-harness/packages/client/ui-chat/src/client/chat/MessageIconActions.module.css",
+);
+
+// 三个要被对齐的规则：按钮本身、里面的 svg、hover 那一档。行首锚定，`.actions` 不会被当成 `.action`。
+type RulePair = { ours: RegExp; upstream: RegExp };
+
+const BUTTON_RULE: RulePair = {
+  ours: /^\s*\.iconButton\s*\{([^}]*)\}/m,
+  upstream: /^\s*\.action\s*\{([^}]*)\}/m,
+};
+const GLYPH_RULE: RulePair = {
+  ours: /^\s*\.iconButton svg\s*\{([^}]*)\}/m,
+  upstream: /^\s*\.action svg\s*\{([^}]*)\}/m,
+};
+// hover 那两档在媒体查询里（缩进），所以行首允许空白。
+const HOVER_RULE: RulePair = {
+  ours: /^\s*\.iconButton:hover[^{]*\{([^}]*)\}/m,
+  upstream: /^\s*\.action:hover\s*\{([^}]*)\}/m,
+};
+
+/** 取一条规则的声明块正文；规则不存在就是 `undefined`（缺规则与缺声明一样红）。 */
+function bodyOf(css: string, rule: RegExp): string | undefined {
+  return rule.exec(css)?.[1];
+}
+
+/** 从一个声明块里取某条声明的值。 */
+function declOf(body: string | undefined, prop: string): string | undefined {
+  for (const declaration of (body ?? "").split(";")) {
+    const at = declaration.indexOf(":");
+    if (at !== -1 && declaration.slice(0, at).trim() === prop)
+      return declaration.slice(at + 1).trim();
+  }
+  return undefined;
+}
+
+/** 断言我们那份 CSS 的某条声明等于上游的：上游先要有这一条，否则判据本身失效。 */
+function expectSameDecl(
+  css: { ours: string; upstream: string },
+  rule: RulePair,
+  prop: string,
+): void {
+  const theirs = declOf(bodyOf(css.upstream, rule.upstream), prop);
+  expect(theirs, `上游 .action 里没有 ${prop}，判据失效`).toBeDefined();
+  expect(declOf(bodyOf(css.ours, rule.ours), prop), `IconButton 缺 ${prop}`).toBe(theirs);
+}
 
 const t = ((key: string) => key) as never;
 
@@ -20,7 +76,7 @@ function editorT(key: keyof typeof zh, params?: Record<string, unknown>): string
 }
 
 // 一轮的位置事实：`start` 是该轮 `turn/start` 那条事件（锚点从它来），`status` 决定能不能重试。
-function turnOf(options: { status: 'open' | 'closed'; startSeq?: number }): unknown {
+function turnOf(options: { status: "open" | "closed"; startSeq?: number }): unknown {
   return {
     kind: "turn",
     turn: {
@@ -33,11 +89,7 @@ function turnOf(options: { status: 'open' | 'closed'; startSeq?: number }): unkn
   };
 }
 
-function nodeOf(options: {
-  content?: readonly unknown[];
-  location?: unknown;
-  anchorSeq?: number;
-}) {
+function nodeOf(options: { content?: readonly unknown[]; location?: unknown; anchorSeq?: number }) {
   return {
     key: "user:4",
     kind: "user",
@@ -136,6 +188,26 @@ describe("UserMessageNodeView 的入口门控", () => {
     // 分叉**不在这条动作行**：它属于回合末尾（上游 `TurnTailNodeView` 的 `onBranch`）。
     // 这一行只有三个按钮：上游内置的「复制」+ 编辑 + 重试——多一个就是又把它塞回来了。
     expect(screen.getAllByRole("button")).toHaveLength(3);
+  });
+
+  // 「对齐」的判据是**两份 CSS 里那几条声明相等**：编辑 / 重试是我们的 `IconButton`，它的几何与色阶
+  // 照上游 `.action` 写在自己那份 CSS 里。这比「同一个 class 名」更本质，也允许「两份实现、同一结果」。
+  test("动作行：IconButton 的几何与色阶逐条等于上游 .action", async () => {
+    const css = {
+      ours: await readFile(OURS_CSS_PATH, "utf8"),
+      upstream: await readFile(UPSTREAM_CSS_PATH, "utf8"),
+    };
+    for (const prop of ["width", "height", "padding", "color"]) {
+      expectSameDecl(css, BUTTON_RULE, prop);
+    }
+    for (const prop of ["width", "height"]) expectSameDecl(css, GLYPH_RULE, prop);
+    // hover 是**两级跳变**：底色一档、文字色再一档（只有底色的话看起来还是"没反应"）。
+    for (const prop of ["background", "color"]) expectSameDecl(css, HOVER_RULE, prop);
+  });
+
+  test("不再 import 上游的 CSS module：对齐的成本落在我们自己的 IconButton 上", async () => {
+    const source = await readFile(join(import.meta.dirname, "../user-message-actions.tsx"), "utf8");
+    expect(source).not.toMatch(/MessageIconActions\.module\.css/);
   });
 
   test("无文本块（只有图片）的消息没有编辑入口，但重试还在", () => {

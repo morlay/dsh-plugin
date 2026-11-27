@@ -73,11 +73,12 @@ client 半的运行期依赖写在 devDeps 里，靠自己的打包内联），`
 
 ## 四、按需 vendored 的内部文件
 
-要用上游的**内部**实现文件（薄壳 fork、组件源码）时，不摊上游 `src/*` 出口、也不写指进 vendor 树的相对路径，
-而是**把这些文件复制进自己包的 `src/vendor/<短名>/…`**，import 走包内相对路径。清单与递归补闭包在
-`.agents/skills/zephyr-upstream-sync/scripts/upstream-sync/src/vendored.ts`；`vendor-check` 是 CI 上的漂移判据。
-当前清单为空：唯一的上游组件快照（`better-session` 的 `src/ui/vendor/dsh-client-ui-chat/**`）是**手工适配过**
-的薄壳 fork，不能按字节复制，由那个包的逐行比对判据守护；将来出现「原样复制即可」的文件才进清单。
+要用上游的**内部**实现文件时，先看它有没有**源码出口**：`@deepseek-ai/<包>/src/*` 在多数上游包的 `exports`
+里（`ui-chat` / `ui-conversation` 都有），直接 import 即可——纯函数、hook 都走得通，跨包 `.module.css` 也过得了
+构建（实测）。**「上游没 export 那个符号」不等于「只能复制」**（见 `how-to-verify` 的「弱证据不能替代强判据」）。
+真要复制时：把这些文件放进自己包的 `src/vendor/<短名>/…`，import 走包内相对路径；清单与递归补闭包在
+`.agents/skills/zephyr-upstream-sync/scripts/upstream-sync/src/vendored.ts`，`vendor-check` 是 CI 上的漂移判据。
+当前清单为空，仓里也**没有**任何上游组件快照（`session-rdb` 那 4 个 `ui-chat` 文件的薄壳 fork 已删，改成自己的组件）。
 
 ## 五、升级
 

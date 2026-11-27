@@ -1,5 +1,7 @@
 // 页面闭环：列表、搜索下推、分页、子代理过滤、三种整屏状态，以及动作按钮只经注入面。
 // 组件 spec 直喂 props（框架座位由本文件提供替身），几何在浏览器里核对，这里钉住结构与标注。
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, test } from "@morlay/session-rdb/testing";
@@ -7,6 +9,7 @@ import { vi } from "vitest";
 import { ConversationManagerPage } from "../conversation-manager-page.tsx";
 import type { ConversationManagerFace } from "../conversation-manager.controller.ts";
 import { ConversationManagerRequestError } from "../conversation-manager.controller.ts";
+import frameCss from "../conversation-manager-page.module.css";
 import { zh } from "../locales.ts";
 import type { ConversationManagerKey } from "../locales.ts";
 
@@ -98,31 +101,7 @@ async function renderPage(options: {
     importMany: vi.fn(async (files: readonly File[]) => ({
       items: files.map((file) => ({ ok: true, filename: file.name })),
     })),
-    locateEvents: vi.fn(async () => ({
-      sessionId: "s1",
-      items: [],
-      total: 0,
-      window: { fromSeq: 0, toSeq: 0 },
-    })),
-    organizeData: vi.fn(async () => ({
-      stoppedAgents: 0,
-      orphanSessions: 0,
-      orphanEvents: 0,
-      rebuiltSessions: 0,
-      vacuumed: true,
-    })),
     loadUsage: vi.fn(async () => EMPTY_REPORT),
-    checkConsistency: vi.fn(async () => ({
-      ok: true,
-      checked: { sessions: 0, events: 0, bridges: 0, usageRows: 0, countRows: 0 },
-      issues: [],
-    })),
-    repairSession: vi.fn(async () => ({
-      sessionId: "session-a",
-      action: "rewrite",
-      keptEvents: 0,
-      droppedEvents: 0,
-    })),
     ...options.faces,
   };
   const Page = ConversationManagerPage as unknown as (props: Record<string, unknown>) => ReactNode;
@@ -545,62 +524,6 @@ describe("对话管理页：动作", () => {
     });
   });
 
-  test("覆盖导入先确认：确认前不发请求，确认后带目标会话", async () => {
-    const bench = await renderPage({ archived: [C.sessionId] });
-    fireEvent.click(screen.getByRole("button", { name: "覆盖导入 会话 C" }));
-    const input = bench.container.querySelector('input[type="file"]');
-    if (!(input instanceof HTMLInputElement)) throw new Error("missing file input");
-    const file = new File([new Uint8Array([1])], "session.zip", { type: "application/zip" });
-    fireEvent.change(input, { target: { files: [file] } });
-
-    const dialog = await screen.findByRole("dialog");
-    expect(dialog.textContent).toContain(zh.importReplaceTitle);
-    expect(bench.faces.importZip).not.toHaveBeenCalled();
-
-    fireEvent.click(within(dialog).getByRole("button", { name: zh.importReplaceAccept }));
-    await waitFor(() => {
-      expect(bench.faces.importZip).toHaveBeenCalledWith(
-        file,
-        expect.objectContaining({ sessionId: "s3" }),
-      );
-    });
-    await waitFor(() => {
-      expect(screen.getByText(zh.importReplaced)).toBeTruthy();
-    });
-  });
-
-  test("覆盖导入的确认按钮用危险语义，在途不可再触发", async () => {
-    const gate = Promise.withResolvers<string>();
-    const bench = await renderPage({
-      archived: [C.sessionId],
-      faces: { importZip: vi.fn(() => gate.promise) },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "覆盖导入 会话 C" }));
-    const input = bench.container.querySelector('input[type="file"]');
-    if (!(input instanceof HTMLInputElement)) throw new Error("missing file input");
-    const file = new File([new Uint8Array([1])], "session.zip", { type: "application/zip" });
-    fireEvent.change(input, { target: { files: [file] } });
-
-    const dialog = await screen.findByRole("dialog");
-    const confirm = within(dialog).getByRole("button", { name: zh.importReplaceAccept });
-    expect(confirm.getAttribute("data-tone")).toBe("danger");
-    fireEvent.click(confirm);
-
-    // 确认后弹窗收掉，行内的覆盖入口在导入结束前保持禁用：同一份文件不会发两次。
-    await waitFor(() => {
-      expect(
-        (screen.getByRole("button", { name: "覆盖导入 会话 C" }) as HTMLButtonElement).disabled,
-      ).toBe(true);
-    });
-    fireEvent.click(screen.getByRole("button", { name: "覆盖导入 会话 C" }));
-    expect(bench.faces.importZip).toHaveBeenCalledTimes(1);
-
-    gate.resolve("s3");
-    await waitFor(() => {
-      expect(screen.getByText(zh.importReplaced)).toBeTruthy();
-    });
-  });
-
   test("成功提示落在 role=status，失败原因落在 role=alert", async () => {
     const bench = await renderPage({
       archived: [C.sessionId],
@@ -636,6 +559,48 @@ describe("对话管理页：动作", () => {
     fireEvent.click(screen.getByRole("button", { name: "导出 会话 C" }));
     await waitFor(() => {
       expect(bench.faces.exportZip).toHaveBeenCalledWith("s3");
+    });
+  });
+
+  test("行上只有日常管理动作：归档 / 导出 / 删除，没有修复 / 定位 / 覆盖导入", async () => {
+    await renderPage({ archived: [] });
+    const row = screen.getAllByRole("listitem")[0];
+    if (row === undefined) throw new Error("missing row");
+    expect([...row.querySelectorAll("[data-action]")].map((node) => node.getAttribute("data-action"))).toEqual(
+      ["archive", "export", "remove"],
+    );
+  });
+
+  test("标题行只有日常动作：导入与导出筛选结果，没有数据体检与整理数据", async () => {
+    const bench = await renderPage({ archived: [] });
+    const heading = bench.container.querySelector('[class*="pageHeading"]');
+    if (heading === null) throw new Error("missing heading");
+    expect(
+      [...heading.querySelectorAll("[data-action]")].map((node) => node.getAttribute("data-action")),
+    ).toEqual(["import", "export-filtered"]);
+    // 运维动作（体检 / 整理 / 修复 / 定位）在端点上，页面上连按钮都没有。
+    expect(bench.container.querySelector('[data-action="consistency"]')).toBeNull();
+    expect(bench.container.querySelector('[data-action="gc"]')).toBeNull();
+    expect(bench.container.querySelector('[data-consistency]')).toBeNull();
+  });
+
+  test("导入只有新建一条路：选文件直接发请求，不再有覆盖确认弹窗", async () => {
+    const bench = await renderPage({ archived: [C.sessionId] });
+    const input = bench.container.querySelector('input[type="file"]');
+    if (!(input instanceof HTMLInputElement)) throw new Error("missing file input");
+    const file = new File([new Uint8Array([1])], "session.zip", { type: "application/zip" });
+    fireEvent.change(input, { target: { files: [file] } });
+
+    // 不出现确认弹窗，请求里也不带覆盖目标（只有新建）。
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => {
+      expect(bench.faces.importZip).toHaveBeenCalledWith(
+        file,
+        expect.not.objectContaining({ sessionId: expect.anything() }),
+      );
+    });
+    await waitFor(() => {
+      expect(screen.getByText(zh.imported)).toBeTruthy();
     });
   });
 
@@ -714,42 +679,6 @@ describe("对话管理页：动作", () => {
     expect(bench.faces.importMany).toHaveBeenCalledTimes(1);
   });
 
-  test("定位弹窗把时间两栏换成毫秒下推，命中列表只读", async () => {
-    const bench = await renderPage({
-      archived: [],
-      faces: {
-        locateEvents: vi.fn(async () => ({
-          sessionId: "s1",
-          items: [
-            { seq: 2, type: "user/message", role: "user", name: null, time: 1, snippet: "深水区" },
-          ],
-          total: 1,
-          window: { fromSeq: 0, toSeq: 5 },
-        })),
-      },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "在 会话 A 里定位事件" }));
-    const dialog = await screen.findByRole("dialog");
-    fireEvent.change(within(dialog).getByLabelText(zh["locate.fromTime"]), {
-      target: { value: "2026-03-10T00:00" },
-    });
-    fireEvent.change(within(dialog).getByLabelText(zh["locate.name"]), {
-      target: { value: "read" },
-    });
-    fireEvent.click(within(dialog).getByRole("button", { name: zh["locate.run"] }));
-
-    await waitFor(() => {
-      expect(bench.faces.locateEvents).toHaveBeenCalledWith(
-        "s1",
-        expect.objectContaining({ name: "read", fromTime: new Date("2026-03-10T00:00").getTime() }),
-      );
-    });
-    const results = dialog.querySelector('[data-locate="results"]');
-    expect(results?.getAttribute("data-locate-window")).toBe("0-5");
-    expect(dialog.querySelector('[data-locate-hit="2"]')?.textContent).toContain("深水区");
-    expect(results?.querySelector("button")).toBeNull();
-  });
-
   test("会话在别处运行时给可读文案与建议（不是原始错误）", async () => {
     const bench = await renderPage({
       archived: [C.sessionId],
@@ -794,44 +723,6 @@ describe("对话管理页：动作", () => {
     });
   });
 
-  test("整理数据先确认，执行期间阻塞界面且没有关闭按钮", async () => {
-    const gate = Promise.withResolvers<{
-      stoppedAgents: number;
-      orphanSessions: number;
-      orphanEvents: number;
-      rebuiltSessions: number;
-      vacuumed: boolean;
-    }>();
-    const bench = await renderPage({
-      archived: [],
-      faces: { organizeData: vi.fn(() => gate.promise) },
-    });
-
-    fireEvent.click(screen.getByRole("button", { name: zh["organize.button"] }));
-    const confirm = await screen.findByRole("dialog");
-    expect(confirm.textContent).toContain("停止所有运行中的 Agent");
-    expect(bench.faces.organizeData).not.toHaveBeenCalled();
-
-    fireEvent.click(screen.getByRole("button", { name: zh["organize.confirm"] }));
-    await waitFor(() => {
-      expect(screen.getAllByText(zh["organize.running"]).length).toBeGreaterThan(0);
-    });
-    expect(screen.queryByRole("button", { name: zh.close })).toBeNull();
-
-    gate.resolve({
-      stoppedAgents: 2,
-      orphanSessions: 3,
-      orphanEvents: 12,
-      rebuiltSessions: 5,
-      vacuumed: true,
-    });
-    await waitFor(() => {
-      expect(
-        screen.getByText("已回收 3 条孤儿会话、12 行孤儿数据，并重算 5 个会话的统计数据。"),
-      ).toBeTruthy();
-    });
-    expect(bench.faces.organizeData).toHaveBeenCalledTimes(1);
-  });
 });
 
 const TOTALS_165 = {
@@ -1065,6 +956,32 @@ describe("对话管理页：框架与状态态", () => {
     const bench = await renderPage({ archived: [C.sessionId] });
     const nav = screen.getByRole("navigation", { name: zh["page.nav"] });
     expect(nav).toBe(bench.container.querySelector("[data-pagination]"));
+  });
+
+  test("两处原生 checkbox 用同一组对齐：全选的 label 是 inline-flex，行的裸 input 自己居中", async () => {
+    const bench = await renderPage({ archived: [] });
+
+    // 全选：label 自己包住 checkbox 与文字（外层 Row 是横向布局，管不到 label 内部）。
+    const allBox = screen.getByLabelText(zh.selectAll);
+    const label = allBox.closest("label");
+    expect(label?.className).toBe(frameCss.selectAll);
+    expect(label?.querySelector("input[type=checkbox]")).toBe(allBox);
+    expect(label?.textContent).toBe(zh.selectAll);
+
+    // 行上的裸 input：父级 Row 的交叉轴默认 stretch，所以它要 align-self。
+    const rowBox = bench.container.querySelector("[data-select]");
+    expect(rowBox?.className).toBe(frameCss.rowSelect);
+
+    // happy-dom 不算几何：这里钉住写法（规则里那两条属性），「看起来居中」在浏览器里核对。
+    const rule = await readFile(
+      join(import.meta.dirname, "..", "conversation-manager-page.module.css"),
+      "utf8",
+    );
+    const selectAll = /\.selectAll\s*\{([^}]*)\}/.exec(rule)?.[1] ?? "";
+    expect(selectAll).toContain("display: inline-flex");
+    expect(selectAll).toContain("align-items: center");
+    const rowSelect = /\.rowSelect\s*\{([^}]*)\}/.exec(rule)?.[1] ?? "";
+    expect(rowSelect).toContain("align-self: center");
   });
 
   test("读取中：状态占满面板并居中，此时不画标题行与搜索行", async () => {

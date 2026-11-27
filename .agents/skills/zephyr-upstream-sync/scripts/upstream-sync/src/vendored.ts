@@ -24,9 +24,9 @@ export interface VendoredGroup {
 /**
  * 清单本体：一处写清"哪个本地包要上游哪几个文件"。
  *
- * 当前为空。唯一的上游组件快照在 `packages/agent-ex/better-session/src/ui/vendor/dsh-client-ui-chat/**`，
- * 但它是**手工适配过的薄壳 fork**（import 换成本仓包名、类型从本仓契约取），不能按字节复制——它由那个包的
- * 逐行比对判据守护，不归同步链管。将来出现"原样复制即可"的上游内部文件，再在这里加一组。
+ * 当前为空，且仓里**已经没有**上游组件快照：`packages/agent-ex/session-rdb/src/ui/vendor/**`（那 4 个
+ * `ui-chat` 文件的薄壳 fork）已删——能 import 的上游 `./src/*` 直接 import，剩下的改成了我们自己的组件
+ * （判据见那个包的 `user-message.view.spec.dom.tsx`）。将来出现"原样复制即可"的上游内部文件，再在这里加一组。
  */
 export const VENDORED: readonly VendoredGroup[] = [];
 

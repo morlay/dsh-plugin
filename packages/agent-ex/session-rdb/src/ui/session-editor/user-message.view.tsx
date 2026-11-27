@@ -3,15 +3,7 @@
 // 动作行只有编辑（撤回回填）与重试：都是针对**这条消息**的编辑动作。分叉不在这一行——它的语义是
 // "以某个边界把会话复制一份"，属于**回合末尾**（turn-end）那处的动作，由上游 `TurnTailNodeView` 的
 // `onBranch` 提供；在这里再挂一个是重复入口（用户报的就是这个）。
-import {
-  Button,
-  IconButton,
-  IconEditOutlineRegular,
-  IconRefreshOutlineRegular,
-  Modal,
-  Row,
-  Stack,
-} from "@morlay/zephyr-ui";
+import { Button, Modal, Row, Stack } from "@morlay/zephyr-ui";
 import type {
   ChatNodeOwnerProps,
   ChatNodeViewProps,
@@ -24,7 +16,7 @@ import type { InjectFace, PropsRenderFactories } from "@morlay/zephyr-ui";
 import { memo, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { Feedback } from "../shared/feedback.tsx";
-import { MessageIconActions } from "../vendor/dsh-client-ui-chat/client/chat/MessageIconActions.tsx";
+import { UserMessageActions } from "./user-message-actions.tsx";
 import type { SessionEditorFace } from "./session-editor.face.ts";
 
 type UserImage = Extract<UserMessageNode["content"][number], { type: "image" }>;
@@ -242,25 +234,14 @@ export const UserMessageNodeView = memo(function UserMessageNodeView({
         loadImage={loadImage}
         renderFactorySlot={renderFactorySlot}
         actions={(text) => (
-          <MessageIconActions
+          <UserMessageActions
             text={text}
             time={data.time}
-            clock="start"
+            editLabel={editorT("edit")}
+            {...(onEdit === undefined ? {} : { onEdit })}
+            retryLabel={editorT("retry")}
+            {...(onRetry === undefined ? {} : { onRetry })}
             t={t}
-            extraActions={
-              <>
-                {onEdit === undefined ? null : (
-                  <IconButton shape="circle" label={editorT("edit")} onClick={onEdit}>
-                    <IconEditOutlineRegular />
-                  </IconButton>
-                )}
-                {onRetry === undefined ? null : (
-                  <IconButton shape="circle" label={editorT("retry")} onClick={onRetry}>
-                    <IconRefreshOutlineRegular />
-                  </IconButton>
-                )}
-              </>
-            }
           />
         )}
       />

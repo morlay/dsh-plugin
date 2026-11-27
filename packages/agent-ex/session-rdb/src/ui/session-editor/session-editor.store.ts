@@ -17,6 +17,7 @@ import {
   type MessageContentBlock,
 } from "./session-editor.derive.ts";
 import type { SessionEditorFace } from "./session-editor.face.ts";
+import { createConversationStore } from "@deepseek-ai/dsh-client-ui-conversation/src/client/stores.ts";
 import { NS, type SessionEditorTranslate } from "./locales.ts";
 
 // 字典面按结构使用（字典名只在本包注册）。
@@ -24,12 +25,6 @@ interface Dictionaries {
   bind(ns: string): SessionEditorTranslate;
 }
 
-/**
- * 上游 `conversation` 域的持久草稿键前缀（`ui-conversation/src/client/stores.ts` 的
- * `CONVERSATION_STORE_KEY`）：按 `<前缀>.<sessionId>` 一格，`readConversationDraft` 读的就是它。
- * 上游没导出这个常量与它的写入口，所以这里只**认这一个键**、只写 `draft` 字段。
- */
-const CONVERSATION_STORE = "dsh.conversation";
 
 /**
  * 从会话作用域按名字读一个服务。
@@ -361,8 +356,11 @@ class SessionEditorController {
   }
 
   /**
-   * 交给目标会话的**持久草稿位**：上游 `dsh.conversation.<sessionId>`（`readConversationDraft` 的读法），
-   * 按会话 id 存、跨一次导航存活 —— 上游 `shellFor` 建壳时按 id 读回（`input/hub.ts`）。
+   * 交给目标会话的**持久草稿位**：用官方的会话 store 写（`createConversationStore().create(sessionId)`）。
+   *
+   * 键与 state 形状都不由本包拼：`create(scopeKey)` 自己落到 `dsh.conversation.<sessionId>`，并先读回已有值
+   * 再改 `draft`（`view` / `viewRequest` 因此原样保留）。子会话被导航打开时，上游 `shellFor` 建壳按 id 读回
+   * 它（`input/hub.ts` 的 `readConversationDraft`）。
    *
    * 这不是「待办标记」：没有谁欠着清它。子会话的 composer 起来之后自己把它读成当前草稿，
    * 之后由它自己的持久化写回（`bindDraftPersistence`）。
@@ -370,16 +368,12 @@ class SessionEditorController {
    * @param text - 要交接的草稿。
    */
   private persistDraft(sessionId: string, text: string): void {
-    // 非浏览器装配（node 侧）没有持久草稿位：没有可交接的下一跳。
-    if (typeof localStorage === "undefined") return;
-    const key = `${CONVERSATION_STORE}.${sessionId}`;
     try {
-      const stored: unknown = JSON.parse(localStorage.getItem(key) ?? "null");
-      // 同一格里还存着视图选择（`view` / `viewRequest`）：只换 `draft`，别把别的字段冲掉。
-      // 没有旧值时给上游 `init()` 那份形状（`view` / `viewRequest` 是 `null` 而不是缺键）。
-      const base = typeof stored === "object" && stored !== null ? stored : { view: null, viewRequest: null };
-      localStorage.setItem(key, JSON.stringify({ ...base, draft: { text, references: [] } }));
+      // 建出来的实例写完就丢：`StoreInstance` 没有 `dispose`，它的订阅只挂在自己那份 store 上
+      // （没有全局登记、没有定时器），丢掉引用即可回收。
+      createConversationStore().create(sessionId).actions.setDraft(text);
     } catch (error: unknown) {
+      // 存储不可用（无 `localStorage` / 配额 / 私密模式）时写盘会抛：交接失败只留痕，撤回本身仍是生效的。
       this.logger.warn("草稿交接失败（子会话的持久草稿位写不进去）：%o", error);
     }
   }

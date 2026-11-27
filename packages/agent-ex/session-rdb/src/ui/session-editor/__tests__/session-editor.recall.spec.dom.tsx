@@ -10,7 +10,7 @@ import { onTestFinished } from "vitest";
 import { Remote } from "@morlay/zephyr-app/client";
 import { remoteNamespaceOf } from "@morlay/zephyr-app/client/remote";
 import { startClient, type Client } from "../../../__tests__/support/e2e-client.ts";
-import { startHost, type Host } from "../../../__tests__/support/e2e-host.ts";
+import { queueOf, startHost, userTextsOf, type Host } from "../../../__tests__/support/e2e-host.ts";
 import { nodeOf, renderUserMessage } from "../../../__tests__/support/e2e-render.tsx";
 import { waitFor } from "../../../__tests__/support/wait.ts";
 import { meta, turnLog } from "@morlay/dsh-session/testing";
@@ -43,6 +43,7 @@ const textOf = (message: Inserted | undefined): string =>
 async function flushAll(host: Host): Promise<void> {
   for (const live of host.ctx.sessions.list()) await host.ctx.sessions.flush(live);
 }
+
 
 // 派生出来的那个会话（排除父会话）：id 由服务端铸，只能从库里找。
 async function childIdOf(host: Host, parentId: string): Promise<string> {
@@ -83,6 +84,9 @@ describe("撤回：点编辑 → 撤回并编辑", () => {
         0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18,
       ]);
 
+      // 基线：派生**之前**父会话的排队区是空的（冷会话没有 inbox，或 inbox 里没有 `next-turn` —— 两者都算空）。
+      expect(queueOf(host, parentId) ?? []).toEqual([]);
+
       // 撤**第一条**消息：它的轮起点就是 seq 0，所以是空前缀（走 create，全新会话）。
       renderUserMessage({ node: nodeOf(before, 2), face: client.store.faceOf(parentId) });
       fireEvent.click(screen.getByLabelText("编辑"));
@@ -102,8 +106,15 @@ describe("撤回：点编辑 → 撤回并编辑", () => {
       // 当前会话已经切到子会话（用户的战场在新会话里）。
       expect(client.composer.opened.at(-1)).toBe(childId);
 
-      // 全新会话：子会话里没有父会话那些轮（要撤的那条原文不在里面）。
-      expect(child.some((event) => event.type === "user/message")).toBe(false);
+      // ④ **派生之后，两个会话的排队区都该空**：撤回的 `replay` 恒为 `[]`，一条 prompt 都不发；
+      // 父会话也不再接任何输入。这条判据一次抓住「排队区里有东西」，无论它从哪一路来。
+      expect(queueOf(host, parentId) ?? [], "父会话的排队区该空").toEqual([]);
+      expect(queueOf(host, childId), "子会话的排队区该空").toEqual([]);
+
+      // 全新会话：空前缀走 `create`，所以**继承 0 条**（父会话那些轮一条都不在）；插入也是 0 条（不重放）。
+      // 合成一条：库里 `user/message` 的总数为 0 —— 要撤的那条原文**只在草稿里**，一次都不出现。
+      // （这条是 retry 那边「双条判据」的反面：同一套「继承 + 插入」模型，这边两个分量都该是 0。）
+      expect(userTextsOf(child), "子会话里一条 user/message 都不该有").toEqual([]);
 
       // 草稿回填到**子会话**的输入框（与重放的是同一份文本）；父会话那一格一条不动。
       expect(client.composer.drafts).toEqual([{ sessionId: childId, text: "turn 1 input" }]);

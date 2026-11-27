@@ -9,7 +9,7 @@
   - 反例：业务包里 `.styles.ts` / `.module.css` / `style={…}`；业务给上游组件传 `contentClassName` 这类「覆盖用」的类。
 - **可复用的控件与它的样式住在本包，业务包只做组合**：官方那套基础组件（`Button` / `Menu` / `Modal` / `Switch` / `SegmentedControl` / 图标 …）由 `src/client/index.ts` 转出。同名项（本包包装版 `Button` / `DisclosureRow`、自造件 `SettingsFieldRow` 等）必须显式再导出：两个星号导出之间的同名项会被判成歧义、两边都不导出。
   - **同一个控件被第二个页面需要时上提到本包**：业务包之间不互相 import 组件。
-- **按钮只从 `Button` / `IconButton` / `SeatButton` 三件里选，业务不写裸 `<button>`**：`Button` 是有文字的（危险动作给 `tone="danger"`）；`IconButton` 只有图标（`shape="square"` 是设置面那一档、`shape="circle"` 是对话动作行那一档）；`SeatButton` 是工具行里的「座位」。
+- **按钮只从 `Button` / `IconButton` / `SeatButton` 三件里选，业务不写裸 `<button>`**：`Button` 是有文字的（危险动作给 `tone="danger"`）；`IconButton` 只有图标、只有一种形态（对话动作行那一个：几何与色阶照上游 ui-chat 的 `.action`，见它的 `.module.css`）；`SeatButton` 是工具行里的「座位」。
 - **每个内容组件带一个稳定的 `data-role`**：`button` / `icon-button` / `search-select` / `tag-input` / `multiline-field` / `model-route-list` / `field-row` …——它是「这是个什么控件」的身份，供样式、测试与自动化定位。业务自己的标记另起专名（如 `data-mode-role`）。
 
 ## 包面与 client 半

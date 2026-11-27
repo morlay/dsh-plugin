@@ -1,21 +1,17 @@
 // 对话管理页的动作面：页面只见数据与回调，wire 与下载细节收在这里。
 //
-// 列表 / 删除 / 导入 / 导出 / 整理 / 用量走 `sessionAdmin` 组；归档与取消归档不重复提供，
+// 列表 / 删除 / 导入 / 导出 / 用量走 `sessionAdmin` 组；归档与取消归档不重复提供，
 // 仍归 `uiWorkspace`（它的 __h 是归档状态的 owner）。
+//
+// 整理与体检**不在这里**：它们是运维动作（`sessionAdmin/{organize,consistency}`），页面上没有入口。
 import { inject, Injectable } from "@morlay/zephyr";
 import { SessionController } from "@morlay/dsh-conversation/contract";
 import { SessionId } from "@morlay/dsh-session/endpoint";
 import { UiWorkspace } from "@morlay/dsh-conversation/contract";
 import type {
   SessionBulkDeleteValue,
-  SessionConsistencyValue,
   SessionExportManyValue,
   SessionImportManyValue,
-  SessionLocateRequest,
-  SessionLocateValue,
-  SessionOrganizeValue,
-  SessionRepairAction,
-  SessionRepairValue,
   SessionRowsItem,
   SessionRowsRequest,
   SessionUsageRange,
@@ -40,13 +36,13 @@ export interface ConversationManagerRowsPage {
   readonly pageSize: number;
 }
 
-// 导入的阶段：读文件（浏览器侧编码成 base64）→ 写会话（宿主侧新建或整段替换）。
+// 导入的阶段：读文件（浏览器侧编码成 base64）→ 写会话（宿主侧新建会话）。
 // 页面按阶段给提示；长任务没有取消面，阶段只是让用户知道走到了哪一步。
 export type ConversationImportStage = "reading" | "committing";
 
+// 导入只有一个意思：**新建**一个会话。端点请求里的 `sessionId`（整段覆盖已有会话）
+// 是运维能力，页面不给入口。
 export interface ConversationImportOptions {
-  // 给了就覆盖该会话的日志（整段替换）；不给就是新建一个会话。
-  readonly sessionId?: string;
   // 阶段变化时回调，页面据此换提示文案。
   readonly onStage?: (stage: ConversationImportStage) => void;
 }
@@ -64,17 +60,8 @@ export interface ConversationManagerFace {
   importZip: (file: File, options?: ConversationImportOptions) => Promise<string>;
   // 批量导入：多选 zip 一次请求（`sessionAdmin/importMany`），逐条结果交回页面聚合。
   importMany: (files: readonly File[]) => Promise<SessionImportManyValue>;
-  // 事件定位（只读）：条件下推到宿主，回 seq 窗口与命中片段。
-  locateEvents: (sessionId: string, query: ConversationLocateQuery) => Promise<SessionLocateValue>;
-  organizeData: () => Promise<SessionOrganizeValue>;
   loadUsage: (range: SessionUsageRange) => Promise<SessionUsageValue>;
-  // 体检（只报不修）与坏会话的三个修法。
-  checkConsistency: () => Promise<SessionConsistencyValue>;
-  repairSession: (sessionId: string, action: SessionRepairAction) => Promise<SessionRepairValue>;
 }
-
-// 事件定位的条件：会话身份走第一个参数（与 `sessionAdmin/locate` 的请求同形去掉它）。
-export type ConversationLocateQuery = Omit<SessionLocateRequest, "sessionId">;
 
 // 带宿主错误码的失败：页面据此选本地化文案。
 export class ConversationManagerRequestError extends Error {
@@ -171,11 +158,7 @@ export class ConversationManagerController {
     exportFiltered: (query) => this.exportFiltered(query ?? {}),
     importZip: (file, options) => this.importZip(file, options),
     importMany: (files) => this.importMany(files),
-    locateEvents: (sessionId, query) => this.locateEvents(sessionId, query),
-    organizeData: () => this.organizeData(),
     loadUsage: (range) => this.loadUsage(range),
-    checkConsistency: () => this.checkConsistency(),
-    repairSession: (sessionId, action) => this.repairSession(sessionId, action),
   };
 
   private async listRows(query: SessionRowsRequest): Promise<ConversationManagerRowsPage> {
@@ -267,56 +250,14 @@ export class ConversationManagerController {
     return value;
   }
 
-  // 事件定位：只读的行的读，条件下推；窗口合法性由宿主判，这里不重复一套。
-  private async locateEvents(
-    sessionId: string,
-    query: ConversationLocateQuery,
-  ): Promise<SessionLocateValue> {
-    const value = unwrap<SessionLocateValue>(await this.endpoint.locate({ sessionId, ...query }));
-    if (!Array.isArray(value.items)) {
-      throw new ConversationManagerRequestError("事件定位响应不可用", undefined);
-    }
-    return value;
-  }
-
+  // 导入只有新建一条路：请求里不带 `sessionId`（整段覆盖是端点的能力，页面不给入口）。
   private async importZip(file: File, options: ConversationImportOptions = {}): Promise<string> {
     options.onStage?.("reading");
     const zip = await zipBase64(file);
     options.onStage?.("committing");
-    const value = unwrap<{ sessionId: string }>(
-      await this.endpoint.import({
-        zip,
-        ...(options.sessionId === undefined ? {} : { sessionId: options.sessionId }),
-      }),
-    );
+    const value = unwrap<{ sessionId: string }>(await this.endpoint.import({ zip }));
     await this.refresh();
     return value.sessionId;
-  }
-
-  private async organizeData(): Promise<SessionOrganizeValue> {
-    const value = unwrap<SessionOrganizeValue>(await this.endpoint.organize());
-    await this.refresh();
-    return value;
-  }
-
-  private async checkConsistency(): Promise<SessionConsistencyValue> {
-    const value = unwrap<SessionConsistencyValue>(await this.endpoint.consistency());
-    if (!Array.isArray(value.issues)) {
-      throw new ConversationManagerRequestError("体检响应不可用", undefined);
-    }
-    return value;
-  }
-
-  private async repairSession(
-    sessionId: string,
-    action: SessionRepairAction,
-  ): Promise<SessionRepairValue> {
-    const value = unwrap<SessionRepairValue>(await this.endpoint.repair({ sessionId, action }));
-    if (typeof value.keptEvents !== "number") {
-      throw new ConversationManagerRequestError("修复响应不可用", undefined);
-    }
-    await this.refresh();
-    return value;
   }
 
   private async loadUsage(range: SessionUsageRange): Promise<SessionUsageValue> {

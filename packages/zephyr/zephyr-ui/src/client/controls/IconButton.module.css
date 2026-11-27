@@ -1,22 +1,33 @@
-/* 方形图标按钮：没有文字、没有边框，hover 才上底色（官方侧边栏那种 28×28 几何）。 */
+/* 对话动作行的图标按钮：几何与色阶照上游 ui-chat 的 `.action` —— 28×28 跟内容字号缩放、6px 内距、15px
+   图标，hover 时底色与文字色一起跳一档。它只服务这一行，所以没有形状 / 尺寸档位；上游改样式我们跟着改，
+   判据是 `session-rdb` 的 `user-message.view.spec.dom.tsx` 逐条比这两份 CSS 的声明。 */
 .iconButton {
   box-sizing: border-box;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  flex: none;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  color: var(--dsw-alias-label-secondary);
+  width: calc(28px + var(--dsh-content-font-delta, 0px));
+  height: calc(28px + var(--dsh-content-font-delta, 0px));
+  padding: 6px;
+  color: var(--dsw-alias-label-tertiary);
   background: transparent;
   border: none;
   border-radius: var(--dsw-radius-sm);
   cursor: pointer;
 }
 
-.iconButton:hover:not(:disabled) {
-  background: var(--dsw-alias-interactive-bg-hover);
+/* 图标跟着内容字号缩放（与上游 `.action svg` 同一个算式）：调用方不再传图标尺寸。 */
+.iconButton svg {
+  width: calc(15px + var(--dsh-content-font-delta, 0px));
+  height: calc(15px + var(--dsh-content-font-delta, 0px));
+}
+
+/* 触屏没有 hover：只在真能悬停的设备上给这一档（上游同一个媒体查询）。 */
+@media (hover: hover) {
+  .iconButton:hover:not(:disabled) {
+    background: var(--dsw-alias-interactive-bg-hover);
+    color: var(--dsw-alias-label-secondary);
+  }
 }
 
 .iconButton:disabled {
@@ -24,27 +35,5 @@
   opacity: 0.4;
 }
 
-.iconButton:focus-visible {
-  outline: var(--dsw-focus-ring-width) solid
-    var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
-  outline-offset: -2px;
-}
-
-/* 行内小档：24px 高的行（上游折叠行的 `.row`）里放 28px 会顶出这一行。 */
-.sm {
-  width: 20px;
-  height: 20px;
-  padding: 0;
-}
-
-/* 圆形那一档：对话动作行的 28×28 圆键（hover 才上底色，颜色走三级文本色）。 */
-.circle {
-  padding: 6px;
-  border-radius: 28px;
-  color: var(--dsw-alias-label-tertiary);
-}
-
-.circle:hover:not(:disabled) {
-  background: var(--dsw-alias-interactive-bg-hover);
-  color: var(--dsw-alias-label-secondary);
-}
+/* 焦点环不在这里写：主题的 `:focus-visible` 已经统一了颜色与线宽（`ui-theme` 的 `focus.css`），
+   自己再写一条只会让这一行里我们的按钮与上游 copy 的环不一样。 */

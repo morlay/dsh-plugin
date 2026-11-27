@@ -92,13 +92,12 @@ function fakeSessions(options: { unresolvable?: readonly string[]; faceless?: re
 
 // 目标会话的**持久草稿位**：上游 `dsh.conversation.<sessionId>`（`readConversationDraft` 的读法）。
 const PERSIST = "dsh.conversation.";
+// `draft` 是上游的 `DraftInput`（纯文本或语义快照）——判据只认写进去的那份是什么。
 const persisted = (
   sessionId: string,
-): { draft?: { text?: string; references?: unknown }; view?: unknown; viewRequest?: unknown } | null => {
+): { draft?: unknown; view?: unknown; viewRequest?: unknown } | null => {
   const raw = localStorage.getItem(PERSIST + sessionId);
-  return raw === null
-    ? null
-    : (JSON.parse(raw) as { draft?: { text?: string }; view?: unknown; viewRequest?: unknown });
+  return raw === null ? null : (JSON.parse(raw) as { draft?: unknown; view?: unknown; viewRequest?: unknown });
 };
 
 const localeStub = {
@@ -241,12 +240,9 @@ describe("SessionEditorStore 的动作闭环", () => {
       expect(await store.faceOf("s1").recall(["第一块", "第二块"], 6)).toBe(true);
       // 输入面拿不到不能装作写过：草稿落在**子会话**的持久草稿位，导航起来后上游自己读回。
       expect(drafts).toEqual([]);
-      // 交接的载荷就是上游那份 store state —— 它重新水合时是**整体替换**，缺键会变成 `undefined`。
-      expect(persisted(child)).toEqual({
-        view: null,
-        viewRequest: null,
-        draft: { text: DRAFT, references: [] },
-      });
+      // 交接的载荷就是官方 store 写出来的那一份：`draft` 是 `DraftInput`（纯文本足够），
+      // `view` / `viewRequest` 是 `init()` 那份（重新水合是**整体替换**，缺键会变成 `undefined`）。
+      expect(persisted(child)).toEqual({ draft: DRAFT, view: null, viewRequest: null });
       // 父会话那一格（内存与持久）都还是空的。
       expect(persisted("s1")).toBeNull();
       expect(opened).toEqual([child]);
@@ -263,7 +259,7 @@ describe("SessionEditorStore 的动作闭环", () => {
     try {
       expect(await store.faceOf("s1").recall(["第一块", "第二块"], 6)).toBe(true);
       expect(drafts).toEqual([]);
-      expect(persisted(child)?.draft?.text).toBe(DRAFT);
+      expect(persisted(child)?.draft).toBe(DRAFT);
       expect(persisted("s1")).toBeNull();
     } finally {
       await dispose();

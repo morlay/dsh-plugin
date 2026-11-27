@@ -9,7 +9,7 @@ import { fireEvent, screen } from "@testing-library/react";
 import { describe, expect, test } from "@morlay/session-rdb/testing";
 import { onTestFinished } from "vitest";
 import { startClient, type Client } from "../../../__tests__/support/e2e-client.ts";
-import { startHost, type Host } from "../../../__tests__/support/e2e-host.ts";
+import { queueOf, startHost, userTextsOf, type Host } from "../../../__tests__/support/e2e-host.ts";
 import { nodeOf, renderUserMessage } from "../../../__tests__/support/e2e-render.tsx";
 import { waitFor } from "../../../__tests__/support/wait.ts";
 import { meta, twoTurnLog } from "@morlay/dsh-session/testing";
@@ -108,8 +108,22 @@ describe("重试：点重试 → 派生新会话、重放该轮输入、父会�
       expect(replayed[0]?.source?.kind).toBe("user");
       expect(replayed[0]?.source?.rpcId).toMatch(UUID);
 
-      // 切点 = 该轮之前：子会话继承了第一个回合（6 条），之后才是重放。
-      expect(child.slice(0, 6)).toEqual(before.slice(0, 6));
+      // ⑤ 派生 = **继承前缀 + 插入**，而「被操作的那条」既是前缀的边界、又是插入的内容 ——
+      // 所以「双条」是这个模型最自然的 bug：边界算错一格就成「继承里有一条 + 再插进来一条」。
+      // 判据一律从**日志自身**取段（不写死下标），这样切点算错时每条断言都会跟着动：
+      //   继承段 = `session/end-seed` 之前的所有事件（派生时先复制前缀、再补合成闭合）。
+      const seedAt = child.findIndex((event) => event.type === "session/end-seed");
+      const cut = 5; // turnStartSeq 6 -> atSeq = 5（含切点）-> 继承 seq 0..5 共 6 条
+      expect(seedAt, "继承条数 = 切点 + 1（不多不少）").toBe(cut + 1);
+      expect(child.slice(0, seedAt), "继承段与父会话逐条相同").toEqual(before.slice(0, seedAt));
+      const userTexts = [...userTextsOf(child.slice(0, seedAt)), ...insertedOf(child).map(textOf)];
+      expect(userTexts, "库里 user/message 的总数 = 继承 1 条 + 重放 1 条").toEqual(["turn 1 input", "second turn"]);
+      expect(userTexts.filter((text) => text === "second turn"), "被重放那条只出现一次（双条判据）").toHaveLength(1);
+
+      // ④ 排队区与「输入没丢」是两件事，对照着判：重试那条 prompt 是 `mode: "queue"` 发的，
+      // 但**空队列不等于丢了输入** —— 它在日志里（③），只是已经被这一轮消费掉了（`next-turn` 里不再挂着）。
+      expect(queueOf(host, childId), "子会话的排队区该空（那条 prompt 已被消费）").toEqual([]);
+      expect(replayed, "对照：输入在日志里，不是被排队区吃掉了").not.toHaveLength(0);
 
       // 归档真的失败了（装配里没挂 workspace 组），但动作仍报生效：行上没有失败提示。
       expect(screen.queryByRole("alert")).toBeNull();

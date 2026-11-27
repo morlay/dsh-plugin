@@ -1,5 +1,8 @@
-// 「对话管理」页面：已归档会话的搜索、归档 / 取消归档、导出、删除与覆盖导入，以及导入为新会话、
-// 整理数据（孤儿回收 + 统计重算）与 token 用量统计。
+// 「对话管理」页面：已归档会话的搜索、归档 / 取消归档、导出、删除，以及导入为新会话与 token 用量统计。
+//
+// 页面上只有**日常管理**与**读**两类动作（归档 / 取消归档 / 导出 / 删除 / 导入 / 统计）。修复、事件定位、
+// 体检、整理数据都是**运维动作**（无前因、或会停掉所有 agent），全部留在端点，页面不给入口：
+// 「修某一条」的前提是「知道它坏了」，而日常列表给不出这个前因。
 //
 // 页面只读注入面（`t` + `ConversationManagerFace`），wire 与下载细节归 controller；列表的取数、
 // 搜索防抖、分页、在途与失败保留旧行归 `useRowsQuery`，动作的提示 / 失败 / 在途归 `useActionFeedback`，
@@ -20,13 +23,7 @@ import {
   VisuallyHidden,
   relativeTime,
 } from "@morlay/zephyr-ui";
-import type {
-  SessionConsistencyValue,
-  SessionOrganizeValue,
-  SessionRepairAction,
-  SessionUsageRange,
-  SessionUsageValue,
-} from "@morlay/session-rdb/endpoint";
+import type { SessionUsageRange, SessionUsageValue } from "@morlay/session-rdb/endpoint";
 import { useActionFeedback } from "../shared/action-feedback.ts";
 import { Feedback } from "../shared/feedback.tsx";
 import frameCss from "./conversation-manager-page.module.css";
@@ -35,11 +32,8 @@ import type {
   ConversationImportStage,
   ConversationManagerFace,
 } from "./conversation-manager.controller.ts";
-import { ConsistencyPanel } from "./consistency-panel.tsx";
-import { LocateModal } from "./locate-modal.tsx";
 import { failureCopy, failureText } from "./failure.ts";
 import { FilterChip } from "./filter-chip.tsx";
-import { RepairModal } from "./repair-modal.tsx";
 import type { ConversationManagerTranslate } from "./locales.ts";
 import { useRowsQuery } from "./rows-query.ts";
 import type { ConversationRow } from "./rows-query.ts";
@@ -51,22 +45,8 @@ export interface ConversationManagerPageProps extends ConversationManagerFace {
   t: ConversationManagerTranslate;
 }
 
-// 整理数据的三段状态：确认 → 运行（阻塞界面）→ 收尾。
-type OrganizePhase = "idle" | "confirm" | "running";
-
 // 一层视图：会话列表 / 用量统计。
 type PageView = "sessions" | "usage";
-
-// 文件选择的意图：导入为新会话，或覆盖某一行的会话。
-type FileIntent =
-  | { readonly kind: "new" }
-  | { readonly kind: "replace"; readonly row: ConversationRow };
-
-// 正在等确认的覆盖导入（文件已选好，等用户确认才发请求）。
-interface PendingReplace {
-  readonly row: ConversationRow;
-  readonly file: File;
-}
 
 // 行上显示的紧凑相对时间。
 function timeLabel(updatedAt: number, now: number, t: ConversationManagerTranslate): string {
@@ -136,11 +116,7 @@ export function ConversationManagerPage({
   exportFiltered,
   importZip,
   importMany,
-  locateEvents,
-  organizeData,
   loadUsage,
-  checkConsistency,
-  repairSession,
 }: ConversationManagerPageProps): ReactNode {
   const rowsQuery = useRowsQuery({ listRows }, t);
   const copy = useMemo(() => failureCopy(t), [t]);
@@ -158,17 +134,8 @@ export function ConversationManagerPage({
   const [bulkArchiving, setBulkArchiving] = useState(false);
   // 多选的 id 集：行重拉后只保留仍在当前页里的那些（已删的行不该继续被选中）。
   const [selectedRaw, setSelected] = useState<ReadonlySet<string>>(new Set<string>());
-  const [replacing, setReplacing] = useState<PendingReplace | null>(null);
-  const [organizePhase, setOrganizePhase] = useState<OrganizePhase>("idle");
-  const [consistency, setConsistency] = useState<SessionConsistencyValue | null>(null);
-  const [consistencyLoading, setConsistencyLoading] = useState(false);
-  // 正在等确认修复的会话（两个日志修法都从这个弹窗发起）。
-  const [repairing, setRepairing] = useState<ConversationRow | null>(null);
-  // 正在定位事件的会话（只读入口，条件是弹窗里的事）。
-  const [locating, setLocating] = useState<ConversationRow | null>(null);
   const [importStage, setImportStage] = useState<ConversationImportStage | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
-  const fileIntent = useRef<FileIntent>({ kind: "new" });
   // 统计请求身份：只有最后发出的那次响应能落到界面上。
   const usageRequest = useRef(0);
   // 动作成功后焦点的落点：行会被重拉，按钮不是稳定的位置。
@@ -299,23 +266,21 @@ export function ConversationManagerPage({
     });
   };
 
-  const pickFile = (intent: FileIntent): void => {
-    fileIntent.current = intent;
+  const pickFile = (): void => {
     fileRef.current?.click();
   };
 
   // 导入：阶段变化落到提示行；成功提示与重拉由动作反馈统一收尾。
-  const importFile = (file: File, options: { sessionId?: string; success: string }): void => {
+  const importFile = (file: File): void => {
     setImportStage("reading");
     feedback.run(
       importZip(file, {
-        ...(options.sessionId === undefined ? {} : { sessionId: options.sessionId }),
         onStage: (stage) => {
           setImportStage(stage);
         },
       }),
       {
-        success: options.success,
+        success: t("imported"),
         onSettled: () => {
           setImportStage(null);
         },
@@ -360,62 +325,6 @@ export function ConversationManagerPage({
       onSuccess: () => {
         reloadRows();
         focusHeading();
-      },
-    });
-  };
-
-  const startOrganize = (): void => {
-    setOrganizePhase("running");
-    feedback.clear();
-    void organizeData().then(
-      (result: SessionOrganizeValue) => {
-        setOrganizePhase("idle");
-        feedback.notify(
-          t("organize.done", {
-            sessions: result.orphanSessions,
-            events: result.orphanEvents,
-            rebuilt: result.rebuiltSessions,
-          }),
-        );
-        reloadRows();
-        focusHeading();
-      },
-      (error: unknown) => {
-        setOrganizePhase("idle");
-        feedback.reject(describeFailure(error));
-      },
-    );
-  };
-
-  // 体检只读：报告落到面板上；失败走同一条失败通道（报告保留上一次的结果）。
-  const runConsistency = (): void => {
-    setConsistencyLoading(true);
-    feedback.clear();
-    void checkConsistency().then(
-      (report) => {
-        setConsistency(report);
-        setConsistencyLoading(false);
-      },
-      (error: unknown) => {
-        setConsistencyLoading(false);
-        feedback.reject(describeFailure(error));
-      },
-    );
-  };
-
-  // 修复：结果带着保留 / 丢弃条数，成功后重拉列表（坏会话修好了也还在列表里，但读得出来）。
-  const runRepair = (row: ConversationRow, action: SessionRepairAction): void => {
-    const repaired = repairSession(row.id, action).then((value) => {
-      feedback.notify(t("repair.done", { kept: value.keptEvents, dropped: value.droppedEvents }));
-      return value;
-    });
-    feedback.run(repaired, {
-      onSuccess: () => {
-        reloadRows();
-        focusHeading();
-      },
-      onSettled: () => {
-        setRepairing(null);
       },
     });
   };
@@ -486,9 +395,7 @@ export function ConversationManagerPage({
                   disabled={importStage !== null}
                   aria-busy={importStage !== null}
                   aria-label={importStage === null ? t("import") : t("importing")}
-                  onClick={() => {
-                    pickFile({ kind: "new" });
-                  }}
+                  onClick={pickFile}
                 >
                   {importStage === null ? t("import") : t("importing")}
                 </Button>
@@ -501,30 +408,6 @@ export function ConversationManagerPage({
                   onClick={runExportFiltered}
                 >
                   {t("exportFiltered")}
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  data-action="consistency"
-                  disabled={consistencyLoading}
-                  aria-busy={consistencyLoading ? "true" : undefined}
-                  aria-label={t("consistency.button")}
-                  onClick={runConsistency}
-                >
-                  {t("consistency.button")}
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  data-action="gc"
-                  disabled={organizePhase !== "idle"}
-                  aria-label={t("organize.button")}
-                  onClick={() => {
-                    feedback.clear();
-                    setOrganizePhase("confirm");
-                  }}
-                >
-                  {t("organize.button")}
                 </Button>
               </div>
             </div>
@@ -539,18 +422,12 @@ export function ConversationManagerPage({
                 event.currentTarget.value = "";
                 const file = files[0];
                 if (file === undefined) return;
-                const intent = fileIntent.current;
-                if (intent.kind === "replace") {
-                  // 覆盖会整段替换该会话的日志：先确认，确认前不发请求。
-                  setReplacing({ row: intent.row, file });
-                  return;
-                }
-                // 多选 zip = 一次批量导入；单个文件仍走单条导入（阶段回调与提示不变）。
+                // 多选 zip = 一次批量导入；单个文件走单条导入（阶段回调与提示不变）。
                 if (files.length > 1) {
                   importFiles(files);
                   return;
                 }
-                importFile(file, { success: t("imported") });
+                importFile(file);
               }}
             />
             <div className={frameCss.filters}>
@@ -715,7 +592,6 @@ export function ConversationManagerPage({
                     text={t(importStage === "reading" ? "import.reading" : "import.committing")}
                   />
                 )}
-                <ConsistencyPanel report={consistency} loading={consistencyLoading} t={t} />
                 {feedback.notice === null ? null : (
                   <Feedback tone="notice" source="result" text={feedback.notice} />
                 )}
@@ -748,9 +624,7 @@ export function ConversationManagerPage({
                         variant="outline"
                         size="sm"
                         disabled={importStage !== null}
-                        onClick={() => {
-                          pickFile({ kind: "new" });
-                        }}
+                        onClick={pickFile}
                       >
                         {t("import")}
                       </Button>
@@ -765,7 +639,7 @@ export function ConversationManagerPage({
                     fixed
                     data-bulk={selected.size === 0 ? "idle" : "active"}
                   >
-                    <label>
+                    <label className={frameCss.selectAll}>
                       <input
                         type="checkbox"
                         checked={allSelected}
@@ -833,6 +707,7 @@ export function ConversationManagerPage({
                       >
                         <input
                           type="checkbox"
+                          className={frameCss.rowSelect}
                           data-select={row.id}
                           checked={selected.has(row.id)}
                           aria-label={t("selectNamed", { title: row.title })}
@@ -891,42 +766,6 @@ export function ConversationManagerPage({
                             }}
                           >
                             {t("export")}
-                          </Button>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            data-action="repair"
-                            disabled={feedback.busy}
-                            aria-label={t("repairNamed", { title: row.title })}
-                            onClick={() => {
-                              setRepairing(row);
-                            }}
-                          >
-                            {t("repair")}
-                          </Button>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            data-action="locate"
-                            disabled={feedback.busy}
-                            aria-label={t("locateNamed", { title: row.title })}
-                            onClick={() => {
-                              setLocating(row);
-                            }}
-                          >
-                            {t("locate")}
-                          </Button>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            data-action="replace"
-                            disabled={feedback.busy || importStage !== null}
-                            aria-label={t("importReplaceNamed", { title: row.title })}
-                            onClick={() => {
-                              pickFile({ kind: "replace", row });
-                            }}
-                          >
-                            {t("importReplace")}
                           </Button>
                           <Button
                             variant="outline"
@@ -1105,113 +944,6 @@ export function ConversationManagerPage({
           </>
         }
       />
-      <Modal
-        open={replacing !== null}
-        onClose={() => {
-          setReplacing(null);
-        }}
-        title={t("importReplaceTitle")}
-        closeLabel={t("close")}
-        tone="warning"
-        description={t("importReplaceDescription")}
-        footer={
-          <>
-            <Button
-              variant="ghost"
-              disabled={feedback.busy}
-              onClick={() => {
-                setReplacing(null);
-              }}
-            >
-              {t("confirmCancel")}
-            </Button>
-            <Button
-              variant="primary"
-              tone="danger"
-              data-tone="danger"
-              disabled={feedback.busy}
-              aria-busy={feedback.busy}
-              onClick={() => {
-                const target = replacing;
-                if (target === null) return;
-                setReplacing(null);
-                importFile(target.file, {
-                  sessionId: target.row.id,
-                  success: t("importReplaced"),
-                });
-              }}
-            >
-              {t("importReplaceAccept")}
-            </Button>
-          </>
-        }
-      />
-      <RepairModal
-        title={repairing === null ? null : repairing.title}
-        busy={feedback.busy}
-        onCancel={() => {
-          setRepairing(null);
-        }}
-        onAction={(action) => {
-          const target = repairing;
-          if (target === null) return;
-          runRepair(target, action);
-        }}
-        t={t}
-      />
-      <LocateModal
-        target={locating === null ? null : { id: locating.id, title: locating.title }}
-        onLocate={locateEvents}
-        describeFailure={describeFailure}
-        onClose={() => {
-          setLocating(null);
-        }}
-        t={t}
-      />
-      <Modal
-        open={organizePhase === "confirm"}
-        onClose={() => {
-          setOrganizePhase("idle");
-        }}
-        title={t("organize.title")}
-        closeLabel={t("close")}
-        tone="warning"
-        description={t("organize.description")}
-        footer={
-          <>
-            <Button
-              variant="ghost"
-              onClick={() => {
-                setOrganizePhase("idle");
-              }}
-            >
-              {t("organize.cancel")}
-            </Button>
-            <Button variant="primary" onClick={startOrganize}>
-              {t("organize.confirm")}
-            </Button>
-          </>
-        }
-      />
-      {/* 运行期不给关闭手段：没有关闭按钮，mask 与 Escape 都只走空 onClose。 */}
-      <Modal
-        open={organizePhase === "running"}
-        onClose={() => {
-          /* 运行期不可关闭：这条 onClose 必须是空实现。 */
-        }}
-        headless
-        title={t("organize.title")}
-      >
-        <Stack align="center" gap={14} pad="blocking">
-          <Spinner label={t("organize.running")} />
-          <Text as="p" size="md">
-            {t("organize.running")}
-          </Text>
-          <Text as="p" size="sm" tone="tertiary">
-            {t("organize.uncancellable")}
-          </Text>
-        </Stack>
-      </Modal>
     </section>
   );
 }

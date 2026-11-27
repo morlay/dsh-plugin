@@ -6,8 +6,6 @@ import { onTestFinished, vi } from "vitest";
 import { zh } from "../locales.ts";
 import {
   archiveSessionsInDb,
-  corruptSessionEvent,
-  dropSessionCounts,
   seedTitledSession,
   startManagerFlow,
   type ManagerFlow,
@@ -163,48 +161,5 @@ describe("L3 对话管理页：按筛选结果批量导出", () => {
       expect(downloads.filenames).toEqual(["export-deep.zip"]);
     });
     expect(downloads.blobs).toHaveLength(1);
-  });
-});
-
-describe("L3 对话管理页：体检与修复", () => {
-  test("体检把不一致项列在页面上（真库里的漂移，页面可见）", async () => {
-    const flow = await start();
-    await seedTitledSession(flow.host, "drifted", "账对不上的会话");
-    // 一处真实的漂移：计数行的旁路累加漏了，体检要能读出来。
-    await dropSessionCounts(flow.host, "drifted");
-    const container = renderPage(flow);
-
-    await screen.findByText("账对不上的会话");
-    fireEvent.click(within(container).getByRole("button", { name: zh["consistency.button"] }));
-
-    await waitFor(() => {
-      expect(container.querySelector('[data-consistency="issues"]')).not.toBeNull();
-    });
-    const issue = container.querySelector('[data-issue="session-counts-missing"]');
-    expect(issue).not.toBeNull();
-    expect(issue?.textContent).toContain("drifted");
-    expect(issue?.textContent).toContain("f_turns");
-  });
-
-  test("行上的修复入口把读不出来的会话修好（真库、修完可读）", async () => {
-    const flow = await start();
-    await seedTitledSession(flow.host, "broken", "读不出来的会话");
-    // 已提交区里的一行坏掉：这份会话从库里读不出来，但行还在列表上。
-    await corruptSessionEvent(flow.host, "broken", 2);
-    await expect(flow.host.eventsOf("broken")).rejects.toThrow(/corrupt session log/);
-    const container = renderPage(flow);
-
-    await screen.findByText("读不出来的会话");
-    fireEvent.click(
-      within(container).getByRole("button", {
-        name: zh["repairNamed"].replace("{title}", "读不出来的会话"),
-      }),
-    );
-    const dialog = await screen.findByRole("dialog");
-    fireEvent.click(within(dialog).getByRole("button", { name: zh["repair.rewrite"] }));
-
-    await waitFor(async () => {
-      expect((await flow.host.eventsOf("broken")).map((event) => event.seq)).toEqual([0, 1]);
-    });
   });
 });

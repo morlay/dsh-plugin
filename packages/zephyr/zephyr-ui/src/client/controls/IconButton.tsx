@@ -1,6 +1,7 @@
-// 图标按钮：没有文字、没有边框的方形按钮（官方侧边栏那种几何）。`label` 是它唯一的无障碍名。
+// 图标按钮：坐进对话动作行的那一个（几何与色阶照上游 ui-chat 的 `.action`，见同名 `.module.css`）。
+// `label` 是它唯一的无障碍名；图标尺寸由样式给定，调用方不传。它只有一个用途，所以没有档位。
 
-import type { ButtonHTMLAttributes, ReactNode } from "react";
+import { forwardRef, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { classes } from "./classes.ts";
 import css from "./IconButton.module.css";
 
@@ -12,36 +13,23 @@ export interface IconButtonProps extends Omit<
   label: string;
   // 图标。
   children: ReactNode;
-  // 形状档：缺省是设置面那种方形圆角；`circle` 是对话动作行那种圆形。
-  shape?: "square" | "circle";
-  // 尺寸档：`md`（缺省）28×28 是独立控件的尺度；`sm` 20×20 放进 24px 高的行里
-  // （上游折叠行 `.row` 的高度就是 24px，放 28px 会被顶出来）。
-  size?: "md" | "sm";
 }
 
-export function IconButton({
-  label,
-  children,
-  type = "button",
-  shape = "square",
-  size = "md",
-  className,
-  ...rest
-}: IconButtonProps): ReactNode {
+// 转出 ref 是必须的：`Tooltip` 靠 cloneElement 挂 ref 找锚点，函数组件吞掉它的话气泡永远不出现。
+export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(function IconButton(
+  { label, children, type = "button", className, ...rest },
+  ref,
+): ReactNode {
   return (
     <button
+      ref={ref}
       type={type}
       data-role="icon-button"
       aria-label={label}
-      className={classes(
-        css.iconButton,
-        size === "sm" ? css.sm : undefined,
-        shape === "circle" ? css.circle : undefined,
-        className,
-      )}
+      className={classes(css.iconButton, className)}
       {...rest}
     >
       {children}
     </button>
   );
-}
+});

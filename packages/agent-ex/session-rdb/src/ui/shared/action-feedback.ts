@@ -14,7 +14,6 @@ export interface ActionFeedback {
   notify: (message: string) => void;
   // 不发请求的拒绝：本地校验失败也走同一条失败通道，用户看到的与宿主拒绝一样。
   reject: (reason: string) => void;
-  clear: () => void;
 }
 
 export interface RunOptions {
@@ -30,11 +29,6 @@ export function useActionFeedback(describeFailure: (error: unknown) => string): 
   const [notice, setNotice] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-
-  const clear = useCallback(() => {
-    setNotice(null);
-    setFailure(null);
-  }, []);
 
   const notify = useCallback((message: string) => {
     setFailure(null);
@@ -69,5 +63,5 @@ export function useActionFeedback(describeFailure: (error: unknown) => string): 
     [describeFailure],
   );
 
-  return { notice, failure, busy, run, notify, reject, clear };
+  return { notice, failure, busy, run, notify, reject };
 }

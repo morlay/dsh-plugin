@@ -6,6 +6,7 @@
 
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, test } from "@morlay/zephyr-ui/testing";
+import { createRef } from "react";
 import { vi } from "vitest";
 import { Button } from "../controls/Button.tsx";
 import iconCss from "../controls/IconButton.module.css";
@@ -171,7 +172,7 @@ describe("标签输入", () => {
 });
 
 describe("图标按钮", () => {
-  test("没有文字，名字走无障碍名；几何是侧边栏那种方形按钮", () => {
+  test("没有文字，名字走无障碍名；它只服务对话动作行，没有形状 / 尺寸档位", () => {
     render(
       <IconButton label="删除模式 编码模式">
         <span data-testid="glyph" />
@@ -182,8 +183,21 @@ describe("图标按钮", () => {
     expect(button.textContent).toBe("");
     expect(within(button).getByTestId("glyph")).toBeTruthy();
     expect(button.getAttribute("type")).toBe("button");
-    // 外观归 `IconButton.module.css`（方形、无边框那一档）：这里只认它带上了那个类。
+    // 外观（跟上游 `.action` 的那套几何与色阶）归 `IconButton.module.css`：这里只认它带上了那个类。
     expect(button.className).toContain(iconCss.iconButton);
+  });
+
+  // 转出 ref 是它的契约：动作行把两个按钮包在 `Tooltip` 里，而 `Tooltip` 靠挂 ref 找锚点 —— 函数组件
+  // 吞掉 ref 的话气泡永远不出现，且是静默的（没有报错，只是"点了没反应"）。
+  test("ref 落到那个真按钮上（Tooltip 的锚点就是它）", () => {
+    const anchor = createRef<HTMLButtonElement>();
+    render(
+      <IconButton ref={anchor} label="重试">
+        <span />
+      </IconButton>,
+    );
+
+    expect(anchor.current).toBe(screen.getByRole("button", { name: "重试" }));
   });
 });
 

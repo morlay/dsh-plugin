@@ -12,7 +12,6 @@ export interface FailureCopy {
   // 跨实例位点冲突：这个会话在别处运行（该先停掉那边再重试）。
   readonly concurrent: string;
   readonly missing: string;
-  readonly importLive: string;
   readonly importInvalidPackage: string;
   readonly importTooLarge: string;
   readonly other: (reason: string) => string;
@@ -25,7 +24,6 @@ export function failureCopy(t: ConversationManagerTranslate): FailureCopy {
     live: t("failure.live"),
     concurrent: t("failure.concurrent"),
     missing: t("failure.missing"),
-    importLive: t("failure.importLive"),
     importInvalidPackage: t("failure.importInvalidPackage"),
     importTooLarge: t("failure.importTooLarge"),
     other: (reason) => t("failure.other", { reason }),
@@ -46,8 +44,6 @@ export function failureText(error: unknown, copy: FailureCopy): string {
       return copy.concurrent;
     case "SESSION_NOT_FOUND":
       return copy.missing;
-    case "SESSION_IMPORT_LIVE":
-      return copy.importLive;
     case "SESSION_IMPORT_INVALID_PACKAGE":
     // 包里没有上游 format 的 artifact：对用户是同一件事（选的不是会话导出包）。
     case "SESSION_IMPORT_NO_ARTIFACT":

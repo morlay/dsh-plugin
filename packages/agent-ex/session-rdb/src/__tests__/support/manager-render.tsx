@@ -1,6 +1,6 @@
 // 对话管理页 L3 的渲染座：真页面 + 装配给的 face，字典取本包 zh（页面文案的真源同一份）。
 //
-// 为什么单独一份：四个 L3 spec（归档 / 批量导入 / 定位 / 时间窗口）都要渲染同一页，
+// 为什么单独一份：几个 L3 spec（归档 / 批量导入 / 时间窗口）都要渲染同一页，
 // 各抄一份字典插值与渲染只会让「页面怎么装"漂成四份。装配面仍归 `manager-flow.ts`。
 import { render } from "@testing-library/react";
 import { createElement } from "react";

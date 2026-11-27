@@ -217,6 +217,24 @@
   color: var(--dsw-alias-state-error-primary);
 }
 
+/* 原生 checkbox 的两处对齐。
+   「全选本页」是 checkbox + 文字：浏览器按**基线**排 input，和旁边的 `Text` 不在一条线上，
+   所以 label 自己得是 inline-flex（外层那个 Row 是横向布局，管不到 label 内部）。
+   行上的勾选是裸 input，父级 Row 的交叉轴默认 stretch，会被拉高，所以它要 align-self。
+   上游没有 checkbox 原子（zephyr-ui 里一个都没有），同一个页面里的两处就由这一组规则负责。 */
+.selectAll {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.rowSelect {
+  align-self: center;
+  flex: none;
+  margin: 0;
+}
+
 /* 列表区里的空态（搜索结果为空这类）：框架照旧在，只在列表位置上居中那行字。 */
 .listStatus {
   display: grid;
