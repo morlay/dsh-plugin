@@ -20,8 +20,10 @@
 **影响面**
 
 自研组的流式方法：`session/follow` / `session/control`（会话域）、`toolResults`（对话域）、`session/terminal` 之外
-各域的 `mode: "stream"` 方法。目前它们能跑是因为宿主侧 `registerRemoteGroup` 注册的是我们的组、而客户端
-仍走 `Remote.$stream` 的旧路（`LiveSessionRemotes.$stream`）；一旦有人只依赖 `remote.<组>.<流方法>()`，就会拿不到帧。
+各域的 `mode: "stream"` 方法。目前它们能跑是因为客户端那条链**绕开了 `remote.<组>` 的动态面**：
+`LiveSessionRemotes`（`packages/agent/dsh-conversation/src/ui/remote-session.ts`）按上游 `RemoteStream` 的生命周期自己实现流面
+（`{ name, open, ended }` + 逐帧 `generation`），而 `Remote.$stream` 是另一个形状（`args` + 裸帧）；
+一旦有人只依赖 `remote.<组>.<流方法>()`，就会拿不到帧。
 
 **待查方向**
 

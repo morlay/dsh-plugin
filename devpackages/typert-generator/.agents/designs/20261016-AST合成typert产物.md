@@ -17,16 +17,16 @@
 
 - 入口 [`generateTypert`](../../src/index.ts)：`upstreamRoot`（上游 clone，产地里的 `sourceLocation` 相对它）、
   `dtsRoot`（声明树）、`write`（缺省只返回文本，供预演 / 对照）；产物三件的形态见 [`src/index.ts`](../../src/index.ts)。
-- 预演：`pnpm dlx @oxc-node/cli devpackages/typert-generator/src/cli.ts vendor/deepseek-harness target/dts [包名…]`。
+- 预演：`pnpm dlx @oxc-node/cli devpackages/typert-generator/src/cli.ts vendor/deepseek-harness [--dts-root=target/dts] [包名…]`（不给 `--dts-root` 就按 `@local/dts-prepare` 的那条流程就近取声明树）。
 - 判据与用例在 [`src/__tests__/`](../../src/__tests__)（`generate.spec.ts`、`reflection.spec.ts`、
-  `schema.spec.ts`、`upstream-fixtures.spec.ts` 与快照）。
+  `schema.spec.ts`、`contexts-upstream.spec.ts`、`upstream-fixtures.spec.ts`、`upstream-schema-contract.spec.ts` 与快照）。
 
 ## 取舍
 
 - **AST 合成，而不是建类型图**：逐包建一次 tsgo 类型图是分钟级，AST 全量合成只要几秒；代价是每条规则都要自己
   在语法层写清（类型语法映射见 [`src/schema.ts`](../../src/schema.ts)，方法面与产物文本见 [`src/index.ts`](../../src/index.ts)）。
-- **声明树由调用方给，而不是本包生成**：`dtsRoot` 是入参，全仓声明由 `@local/devkit` 的 `generateWorkspaceDts`
-  产出；本包只消费，不决定声明怎么生成。
+- **声明树由调用方给，而不是本包生成**：`dtsRoot` 是入参，全仓声明由 `@local/dts-prepare` 的
+  `generateWorkspaceDts` 产出（`ensureWorkspaceDts` 带进程锁，缺省就按它取）；本包只消费，不决定声明怎么生成。
 - **不读上游 tsconfig**：上游配置文件在 patch 阶段就被删掉，生成器只按 AST 工作——这条约束让生成不依赖上游的
   编译配置面。
 

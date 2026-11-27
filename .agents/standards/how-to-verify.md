@@ -167,13 +167,13 @@
 - **必须门控，且门控有原因**：默认套件里 `skip`、不给假绿；触发方式写在该包 `.agents/standards/`。
   当前两处：
 
-  | 用例                                                                                   | 门控                                    | 没满足时          |
-  | -------------------------------------------------------------------------------------- | --------------------------------------- | ----------------- |
-  | [zephyr-rdb 的 pg 用法用例](../../packages/zephyr/zephyr-rdb/src/__tests__/pg.spec.ts) | `TEST_PG_URL`（CI 的 `check` job 注入） | `describe.skipIf` |
-  | 会话状态类用例（`DSH_HOME`）                                                           | 用 `tempDataDir` 指到临时目录           | 不依赖本机数据    |
+  | 用例                                                                                   | 门控                                                  | 没满足时          |
+  | -------------------------------------------------------------------------------------- | ----------------------------------------------------- | ----------------- |
+  | [zephyr-rdb 的 pg 用法用例](../../packages/zephyr/zephyr-rdb/src/__tests__/pg.spec.ts) | `TEST_PG_URL`（CI 的 `check` job 注入）               | `describe.skipIf` |
+  | 会话状态类用例（`DSH_HOME`）                                                           | 用 `appEnv` 夹具（`createTestingAppEnv`）指到 `.tmp/` | 不依赖本机数据    |
 
 - **真机行为另开一条门控，但没有默认 spec**：要验时新写一条 `*.e2e.spec.ts` 并自带门控
-  （`TEST_SEATBELT=1` + macOS + `sandbox-exec` 探针），属人工门、不是门禁。内核 / 平台差异
+  （`TEST_SEATBELT` + macOS + `sandbox-exec` 探针；当前仓库里没有这样的用例），属人工门、不是门禁。内核 / 平台差异
   （Seatbelt、bwrap、Landlock）在默认套件里只测「我们生成了什么」（假执行器记录 argv），真机是否照做
   放在那条门控里。判据：同一行为的参数断言与内核断言是两条用例。
 - **起本地 Postgres**：`just -f packages/zephyr/zephyr-rdb/tool/pg/justfile test`（先起 compose，宿主端口
@@ -250,8 +250,8 @@
 
 **换装时机**：`useTransport` 必须在**消费方激活之前**（清单顺序 = 激活顺序）。事后换会先建真 socket
 （`[remote] mux 建连`），且首个请求已走错路径。
-本仓的形态是 `support/mock-host.ts` 里的那一行（`{ provide: MockHost, useValue }` + `MockHostTransport`）：
-它的 `onInit` 里 `useTransport(mockTransport(handlers, streams))`，排在消费方之前即可。
+本仓的形态是 [`mock-host.ts`](../../packages/zephyr/zephyr-app/src/testing/mock-host.ts) 里的那一对（`MockHost` +
+`MockHostTransport`）：后者的 `onInit` 里 `this.remote.useTransport(mockTransport(host.handlers, host.streams))`，排在消费方之前即可。
 
 **白名单（接缝外侧的契约替身）**：`class FakeX extends X` 里只有**真正的外部 I/O** 可以留，其余一律按上面的判据清掉。
 

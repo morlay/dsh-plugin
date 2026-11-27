@@ -58,9 +58,9 @@ PostgreSQL 那一半的契约测试只在环境里有真库时跑：
 
 结论：`:memory:` 优先；需要两连接共享或要读 `PRAGMA` / 库文件时，用 `mkdtemp` 的临时库并在 `afterEach` 删除。
 
-| 判据                                                                | 怎么查                                                                    |
-| ------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| 不用 `beforeAll` 建库（用例之间不共享库状态）                       | `grep -rn 'beforeAll' packages/zephyr/zephyr-rdb/src/__tests__` 应为 0    |
-| 落文件的用例用临时目录                                              | `grep -rn 'mkdtemp\\                                                      | tmpdir()' packages/zephyr/zephyr-rdb/src/**tests**` 覆盖全部写文件用例（`database-introspect` 已有） |
-| `:memory:` 只用于单连接用例；跨连接读同一份库必须走文件 + `tempDir` | 评审：一个用例里出现两次 `openDatabase` 时看路径                          |
-| 固定路径不得作为数据根                                              | `grep -rn 'path: "[^:]' src/__tests__` 的命中必须是业务字段值，不是库文件 |
+| 判据                                                                | 怎么查                                                                                                                                     |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| 不用 `beforeAll` 建库（用例之间不共享库状态）                       | `grep -rn 'beforeAll' packages/zephyr/zephyr-rdb/src/__tests__` 应为 0                                                                     |
+| 落文件的用例用临时目录                                              | `grep -rn 'mkdtemp' packages/zephyr/zephyr-rdb/src/__tests__` 覆盖全部写文件用例（`database-introspect` 已有）；`grep -rn 'tmpdir()'` 同上 |
+| `:memory:` 只用于单连接用例；跨连接读同一份库必须走文件 + `tempDir` | 评审：一个用例里出现两次 `openDatabase` 时看路径                                                                                           |
+| 固定路径不得作为数据根                                              | `grep -rn 'path: "[^:]' src/__tests__` 的命中必须是业务字段值，不是库文件                                                                  |

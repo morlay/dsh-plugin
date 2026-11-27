@@ -1,7 +1,7 @@
 # `SESSION_EVENT_REJECTED` 域码与上游契约断言冲突
 
 状态：未销账——域码表里有 `SESSION_EVENT_REJECTED`，落盘路径却原样抛上游的 `SessionFormatUnsupportedError`，wire 上取不到这个码。
-位置：`packages/agent-ex/better-session/src/data/errors.ts`（码表里的 `SESSION_EVENT_REJECTED`）、`packages/agent-ex/better-session/src/data/store/write-path.ts`（`appendBatch` 里 `validateStoredEvents` 之前的那条注释：不换类型、也不往上游错误上挂 `code`）、上游 `packages/agent/dsh-session-persistence/src/testing/contract.ts`（「vocabulary fail-closed」一条按 `toBeInstanceOf(SessionFormatUnsupportedError)` 断言）。
+位置：`packages/agent-ex/session-rdb/src/data/errors.ts`（码表里的 `SESSION_EVENT_REJECTED`）、`packages/agent-ex/session-rdb/src/data/store/write-path.ts`（`appendBatch` 里 `validateStoredEvents` 之前的那条注释：不换类型、也不往上游错误上挂 `code`）、上游 `packages/agent/dsh-session-persistence/src/testing/contract.ts`（「vocabulary fail-closed」一条按 `toBeInstanceOf(SessionFormatUnsupportedError)` 断言）。
 
 **现象**
 

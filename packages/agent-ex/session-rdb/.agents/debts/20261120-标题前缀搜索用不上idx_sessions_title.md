@@ -1,7 +1,7 @@
 # 标题前缀搜索用不上 idx_sessions_title（SQLite 上整表扫）
 
 状态：未销账——前缀段比 `lower(f_title)`，索引建在原列 `f_title` 上，SQLite 的 `EXPLAIN QUERY PLAN` 给 `SCAN t_sessions`；`idx_sessions_title` 当前没有查询读者，留着等量级上来再接。
-位置：`packages/agent-ex/better-session/src/data/store/rows-query.ts`（`sessionRowsSearchCondition` 的两段写法）、`packages/agent-ex/better-session/src/data/entities/v3/sessions.ts`（`idx_sessions_title` 的定义）、`packages/agent-ex/better-session/src/admin/__tests__/search-filter.spec.ts`「前缀段的索引代价：lower(f_title) 用不上原列索引，计划是整表扫（已接受的债）」；PG 同判据见 `packages/agent-ex/better-session/src/admin/__tests__/search-filter.pg.spec.ts`（含 `Index Cond` 对照）。
+位置：`packages/agent-ex/session-rdb/src/data/store/rows-query.ts`（`sessionRowsSearchCondition` 的两段写法）、`packages/agent-ex/session-rdb/src/data/entities/v3/sessions.ts`（`idx_sessions_title` 的定义）、`packages/agent-ex/session-rdb/src/admin/__tests__/search-filter.spec.ts`「前缀段的索引代价：lower(f_title) 用不上原列索引，计划是整表扫（已接受的债）」；PG 同判据见 `packages/agent-ex/session-rdb/src/admin/__tests__/search-filter.pg.spec.ts`（含 `Index Cond` 对照）。
 
 **现象**
 

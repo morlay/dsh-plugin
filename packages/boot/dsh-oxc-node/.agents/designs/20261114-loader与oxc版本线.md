@@ -18,8 +18,8 @@
 - 依赖：`oxc-transform ^0.154.0`、`@oxc-project/runtime ^0.154.0`（`package.json`）；锁 `oxc-transform@0.154.0`。
 - 导出面（`node -e 'const m=require("oxc-transform"); …'` 可复核）：0.154 的 `transformSync` 与 `transform` 都是函数；0.75.1 只有 `transform`。
 - 转译约定：`target: "es2022"`（顶层 await 保得住、装饰器在这里降级）、`decorator: { legacy: true }`、helper 用默认 Runtime 形态，并把 `@oxc-project/runtime/helpers/*` 的 specifier 改写成 `src/helpers/esm/*.js` 的绝对 URL。
-- 冒烟读数：加载 `packages/agent/dsh-agent/src/index.ts` → `LOADED keys: 55`。
-- 桌面链路读数：`just custom desktop` 走到 `[dev] 已装配 153 行` + `[web] GET / → 200`；剩下的失败只有沙箱（`SingletonLock: Operation not permitted`、GPUCache EPERM）。
+- 冒烟读数：加载 `packages/agent/dsh-agent/src/index.ts` 退出码 0（导出个数随包增长，别记数；要看就按决定 4 那条命令现跑）。
+- 桌面链路读数：`just custom desktop` 走到 `[dev] 已装配 N 行` + `[web] GET / → 200`（N 随清单增长，别记数）；剩下的失败只有沙箱（`SingletonLock: Operation not permitted`、GPUCache EPERM）。
 - 事故类（本设计要防的）：依赖被降级（`^0.154.0` → `^0.75.0`）而 `register.mjs` 没跟着改，症状是启动期一句 `SyntaxError: The requested module 'oxc-transform' does not provide an export named 'transformSync'`。
 
 ## 三、模块边界与接口

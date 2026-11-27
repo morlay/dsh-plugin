@@ -3,7 +3,7 @@
 通用规则（证据矩阵、失败处理、发布纪律）见根[如何验证](../../../../../.agents/standards/how-to-verify.md)；
 这里只写本包的接缝、环境门控与落点。
 
-命令入口：`pnpm exec vitest run packages/agent-ex/configurable-sandbox`（整包 9 文件 / 53 通过）、
+命令入口：`pnpm exec vitest run packages/agent-ex/configurable-sandbox`（整包 spec 全绿；文件与用例数会漂，不写死）、
 `pnpm exec oxlint packages/agent-ex/configurable-sandbox`。
 
 ## 常规落点（`src/__tests__/`）

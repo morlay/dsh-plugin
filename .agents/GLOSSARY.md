@@ -17,7 +17,7 @@ _避免使用_：发布清单、白名单
 _避免使用_：生产态、打包态
 
 **只发布态入口**：
-产物存在、只列进 `publishConfig.exports`、顶层 `exports` 不含的出口（如 `./client` 与 `./cordis.patch.yml`）。`./dsh-bundle` 不是这一类：它在顶层 `exports` 里，构建靠它认出 bundle 包。
+产物存在、只列进 `publishConfig.exports`、顶层 `exports` 不含的出口（如 `./client` 与 `./cordis.patch.yml`）。`./dsh-bundle` 不是这一类：bundle 包的顶层 `exports` 是空对象，构建靠固定文件 `src/dsh-bundle.ts` 认出它。
 
 _避免使用_：隐藏入口、私有出口
 

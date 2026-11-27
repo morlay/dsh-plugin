@@ -1,6 +1,6 @@
 # 上游以 side workspace 版本锁定完整代码而非发布版本
 
-状态：已采纳——`vendor/deepseek-harness/` 锁在 `DEEPSEEK_HARNESS_VERSION`（当前 `0.2.2-rc.1`），引用上游的包一律经 `workspace:^` 解析到这份源码
+状态：已采纳——`vendor/deepseek-harness/` 锁在 [`mise.toml`](../../mise.toml) 的 `DEEPSEEK_HARNESS_VERSION`（当前 `0.2.3-alpha.2`），引用上游的包一律经 `workspace:^` 解析到这份源码
 背景：上游 deepseek-harness 处于 pre-release（无兼容承诺）、改动频繁，而插件要扩展它就得读**源码**：服务实现、事件映射、`SessionHandle` 这类持久化契约、live 会话的内存 log。registry 上的发布物只有 `lib/` 与类型声明，读不到这些，也没法打本地补丁。
 
 **决定**
@@ -23,4 +23,4 @@
 - 上游**不构建**：`prebuild` 只做生成物（typert 的 `.ts`）与 native addon 两件事，开发与桌面链直接吃源码（见 [ADR-开发与桌面消费上游源码面而非lib产物](./20261010-开发与桌面消费上游源码面而非lib产物.md)）。
 - 升级 = 改 `mise.toml` 的版本 → `just prepare`（sync → patch → dep → prebuild）→ `just test` / `just lint` / `just build`。
 - `vendor/deepseek-harness/` 删掉后只能靠 `just vendor sync` 重建（`pnpm install` 不会重新 clone）。
-- 本仓库的包引用上游一律写 `workspace:^`：运行期 `import` 的包进 `dependencies`，只在测试 / 装配辅助里用的进 `devDependencies`；只有"宿主必须提供、我们自己不 import"的契约才进 `peerDependencies`（当前只有 `@morlay/zephyr` 的 `@deepseek-ai/cordis`）。
+- 本仓库的包引用上游一律写 `workspace:^`：运行期 `import` 的包进 `dependencies`，只在测试 / 装配辅助里用的进 `devDependencies`；只有"宿主必须提供、我们自己不 import"的契约才进 `peerDependencies`（当前是 `@morlay/zephyr` 与 `@morlay/dsh-session` 的 `@deepseek-ai/cordis`）。

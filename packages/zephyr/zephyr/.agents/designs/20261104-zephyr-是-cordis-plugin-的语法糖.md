@@ -20,7 +20,7 @@
 
 ## 二、现状事实
 
-- **三个出口**：`.` → `packages/zephyr/zephyr/src/index.ts`；`./compat` → `src/compat/index.ts`；`./testing` → `src/testing/index.ts`。三者与 `tsdown.config.ts` 的 `entry` 同名（[规则](../../../../../.agents/standards/describing-facts.md#exports-与代码布局一一对应)）。
+- **三个出口**：`.` → `packages/zephyr/zephyr/src/index.ts`；`./compat` → `src/compat/index.ts`；`./testing` → `src/testing/index.ts`，与 `package.json` 的 `exports` 逐一对应（构建走 devkit，包内**没有** `tsdown.config.ts`；[规则](../../../../../.agents/standards/describing-facts.md#exports-与代码布局一一对应)）。
 - **令牌表在模块里**：`src/token.ts` 用模块级 `Map`（`registered` / `byName`）。同一进程里存在两份 zephyr 就是两张表——`tokenMetaOf` 对未登记的类只按类名派生，`multi` / `alias` 丢失。
 - **名字有两套**：服务名 = 契约类名连字符（`SessionStore` → `session-store`）；行名 = 实现类名连字符（`SessionStoreDefault` → `session-store-default`，见 `rowNameOf`）。`@Injectable({ name })` 额外给一个上游别名（`sessionPersistence`），装配时按别名再发布一份。
 - **服务注册**在 `bootstrapApplication` 里直接用 `ctx.reflect.provide`（派生名 + 别名）；适配行不自己注册，它的契约面来自上游。
@@ -30,22 +30,22 @@
 
 ## 三、模块边界与接口
 
-| 模块                                             | 拥有（职责与不变量）                                                                 | 不拥有（明确排除）                                                    | 依赖方向                 | 接缝 / 适配器                                    |
-| ------------------------------------------------ | ------------------------------------------------------------------------------------ | --------------------------------------------------------------------- | ------------------------ | ------------------------------------------------ |
-| 令牌与注入（`src/token.ts`）                     | 类即令牌、名字派生、上游别名、注入占位与形态标记                                     | 服务的注册与解析（cordis store）；令牌的领域语义                      | 无（不 import 任何域包） | 注入占位是编译期品牌，运行期由装配内核回填       |
-| 装配清单（`src/provider.ts`）                    | 条目形态（类 / `{provide}` / 值 / 工厂 / `toCordis` 产物）、feature 变换、深合并规则 | 条目的**执行顺序**（归装配内核）；插件生命周期                        | ← 令牌                   | `configure` / `without` 是 feature               |
-| 装配内核（`src/bootstrap.ts`）                   | 实例化、注入回填、拓扑排序、逐行 fiber、逆序卸载、诊断快照                           | cordis 的服务名表与 fiber 语义；上游 `apply` 内部；dsh loader / patch | ← cordis、令牌、清单     | `App`（`get` / `tryGet` / `getAll` / `dispose`） |
-| 上游适配（`src/compat/from-cordis.ts`）          | 三种形态（契约+上游 / 只有上游 / 只有契约）、`mount`、deps 读取替换、配置三层合并    | 上游插件的生命周期语义（cordis fiber 管）；行 id（patch / 构建给）    | ← 令牌、`mountRow`       | 适配器 = 每条适配行                              |
-| 行入口（`src/compat/to-cordis.ts`）              | 把 Provider 转成 `{ name, Config?, apply }` 插件对象                                 | 行配置的持久化与写回（dsh loader / settings）                         | ← `mountRow`             | 生产端接缝（dsh Loader）                         |
-| 事件（`src/event-emitter.ts`）                   | 事件的类型面与七种分发调用                                                           | 事件名表、监听者顺序与派发时机（cordis events）                       | ← cordis ctx             | cordis 的事件总线就是接缝，本包不另造            |
-| 诊断与日志（`src/debugger.ts`、`src/logger.ts`） | `DebugSnapshot` 形状、两个契约与默认实现                                             | 日志级别与落盘（CLI / cordis logger）；诊断的呈现                     | ← 令牌                   | 装配面可 `without(Debugger)` 或替换实现          |
-| 编译期覆盖（`src/coverage.ts`）                  | `ProvidersCoverage`：从清单字面量收集必需令牌并比对                                  | 运行期校验（`assertResolvable` 在装配内核里）                         | ← 令牌、清单             | —                                                |
+| 模块                                                   | 拥有（职责与不变量）                                                                                       | 不拥有（明确排除）                                                         | 依赖方向                 | 接缝 / 适配器                                    |
+| ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- | ------------------------ | ------------------------------------------------ |
+| 令牌与注入（`src/token.ts`）                           | 类即令牌、名字派生、上游别名、注入占位与形态标记                                                           | 服务的注册与解析（cordis store）；令牌的领域语义                           | 无（不 import 任何域包） | 注入占位是编译期品牌，运行期由装配内核回填       |
+| 装配清单（`src/provider.ts`）                          | 条目形态（类 / `{provide}` / 值 / 工厂 / 带 `kProvider` 标记的 cordis 插件对象）、feature 变换、深合并规则 | 条目的**执行顺序**（归装配内核）；插件生命周期                             | ← 令牌                   | `configure` / `without` 是 feature               |
+| 装配内核（`src/bootstrap.ts`）                         | 实例化、注入回填、拓扑排序、逐行 fiber、逆序卸载、诊断快照                                                 | cordis 的服务名表与 fiber 语义；上游 `apply` 内部；dsh loader / patch      | ← cordis、令牌、清单     | `App`（`get` / `tryGet` / `getAll` / `dispose`） |
+| 上游适配（`src/compat/from-cordis.ts`）                | 三种形态（契约+上游 / 只有上游 / 只有契约）、`mount`、deps 读取替换、配置三层合并                          | 上游插件的生命周期语义（cordis fiber 管）；行 id（patch / 构建给）         | ← 令牌、`mountRow`       | 适配器 = 每条适配行                              |
+| 插件条目（`src/provider.ts` 的 `PluginProviderEntry`） | 清单里能放「带 `kProvider` 标记的普通 cordis 插件对象」这个形态；`assertDslEntry` 据此放行                 | 生产 `toCordis()` 工厂（**已不存在**：没有函数产出这个形态）；行配置持久化 | 无                       | `mountRow` 与 `AgentScopedRows` 用同一标记       |
+| 事件（`src/event-emitter.ts`）                         | 事件的类型面与七种分发调用                                                                                 | 事件名表、监听者顺序与派发时机（cordis events）                            | ← cordis ctx             | cordis 的事件总线就是接缝，本包不另造            |
+| 诊断与日志（`src/debugger.ts`、`src/logger.ts`）       | `DebugSnapshot` 形状、两个契约与默认实现                                                                   | 日志级别与落盘（CLI / cordis logger）；诊断的呈现                          | ← 令牌                   | 装配面可 `without(Debugger)` 或替换实现          |
+| 编译期覆盖（`src/coverage.ts`）                        | `ProvidersCoverage`：从清单字面量收集必需令牌并比对                                                        | 运行期校验（`assertResolvable` 在装配内核里）                              | ← 令牌、清单             | —                                                |
 
 **接口**（调用方正确使用要知道的）：
 
 ```ts
 // 令牌与注入
-@Injectable(options?: { multi?: boolean; token?: Function; name?: string })
+@Injectable(options?: { multi?: boolean; name?: string; scope?: symbol })
 new InjectionToken<T>(name: string, options?: { multi?: boolean }): TokenClass<T>
 inject<T>(token: TokenClass<T>): T & Required<T>
 inject.optional<T>(token: TokenClass<T>): T | undefined
@@ -59,9 +59,8 @@ without(impl): ProviderFeature
 // 装配
 bootstrapApplication<const L>({ providers: L, timeoutMs? } & ProvidersCoverage<L>): Promise<App>
 
-// 适配与行入口（./compat）
+// 适配（./compat）
 fromCordis(contract, upstream) | fromCordis(upstream) | fromCordis(contract)
-toCordis(provider, options?: { Config }): CordisPluginEntry
 ```
 
 不变量：`inject` 的形态必须与令牌的 `multi` 一致（装配前校验）；`inject(Token)` 的必需性进入编译期检查，`optional` / `all` 不参与；`provide` 的返回类型保留清单字面量（feature 之后仍按原字面量算，属保守方向）。
@@ -79,20 +78,20 @@ toCordis(provider, options?: { Config }): CordisPluginEntry
 
 ## 五、验收判据
 
-| #   | 判据（Done when）                                                                        | 测试面（接缝）                  | 证据（命令 / 用例名）                                                                                         |
-| --- | ---------------------------------------------------------------------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| 1   | 契约 + 实现 + 消费者：注入拿到同一实例，`app.get(契约)` 与注入同一个                     | `bootstrapApplication` + `App`  | `src/__tests__/assembly.spec.ts`「契约 + 实现 + 消费者：bootstrap 之后 inject 拿到同一个实例」                |
-| 2   | 装配顺序由 `inject` 决定，清单顺序颠倒不影响                                             | 同上                            | `assembly.spec.ts`「装配按 `inject` 依赖排序：清单顺序颠倒也不影响」                                          |
-| 3   | `inject.optional` 也参与依赖序（消费者不会拿到适配行空壳）                               | 同上                            | `src/__tests__/optional-inject-order.spec.ts`「消费者排在适配行之前时，它的可选注入也拿到上游面（不是空壳）」 |
-| 4   | 缺必需依赖在**任何 onInit 之前**失败，且编译期就报（`@ts-expect-error`）                 | 同上                            | `assembly.spec.ts`「缺依赖：在任何 onInit 之前就失败，报出谁需要谁」                                          |
-| 5   | 形态误用（`inject` 用在 multi、`inject.all` 用在单值）装配前报错                         | 同上                            | `assembly.spec.ts`「形态用错：…都在装配前报错」                                                               |
-| 6   | `configure` 深合并（对象逐键、数组替换）、`without` 剔除                                 | `provide` 的 feature            | `assembly.spec.ts`「`configure` 深合并 config，`without` 剔除条目」「`configure` 对非对象 config 整体替换」   |
-| 7   | 别名：派生名与 `@Injectable({ name })` 的别名读同一个实例；没写别名不凭空多发            | 装配内核的注册路径              | `assembly.spec.ts` 里「`@Injectable({ name })` 的别名」那一组用例                                             |
-| 8   | 卸载逆序、`onDispose` 时依赖仍可读                                                       | `App.dispose`                   | `assembly.spec.ts`「`dispose`：onDispose 按装配的逆序执行」「`onDispose` 执行时依赖仍可读」                   |
-| 9   | 事件参数表逐事件独立、退订生效、未装配即报错、参数不符编译不过                           | `EventEmitter`                  | `src/__tests__/event-emitter.spec.ts`（5 条用例）                                                             |
-| 10  | 适配行：契约面来自上游、deps 只替换读取、`Service` 子类要 `new`、忘 `mount` 装配期报错   | `fromCordis` / `mount`          | `src/compat/__tests__/from-cordis.spec.ts`（各条 `it`，含「适配行忘了 mount：装配期就报错」）                 |
-| 11  | `toCordis` 产物能被 dsh 行装载：`Config` 默认值生效、`onInit` 被调用、卸载跑 `onDispose` | `toCordis`                      | `src/compat/__tests__/to-cordis.spec.ts`（3 条用例）                                                          |
-| 12  | 上游按名字发布的服务能按同名令牌取到                                                     | 装配内核的 `adoptNamedServices` | `assembly.spec.ts`「上游按名字发布的服务能按同名令牌取到（没有对应的行）」                                    |
+| #   | 判据（Done when）                                                                      | 测试面（接缝）                  | 证据（命令 / 用例名）                                                                                         |
+| --- | -------------------------------------------------------------------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| 1   | 契约 + 实现 + 消费者：注入拿到同一实例，`app.get(契约)` 与注入同一个                   | `bootstrapApplication` + `App`  | `src/__tests__/assembly.spec.ts`「契约 + 实现 + 消费者：bootstrap 之后 inject 拿到同一个实例」                |
+| 2   | 装配顺序由 `inject` 决定，清单顺序颠倒不影响                                           | 同上                            | `assembly.spec.ts`「装配按 `inject` 依赖排序：清单顺序颠倒也不影响」                                          |
+| 3   | `inject.optional` 也参与依赖序（消费者不会拿到适配行空壳）                             | 同上                            | `src/__tests__/optional-inject-order.spec.ts`「消费者排在适配行之前时，它的可选注入也拿到上游面（不是空壳）」 |
+| 4   | 缺必需依赖在**任何 onInit 之前**失败，且编译期就报（`@ts-expect-error`）               | 同上                            | `assembly.spec.ts`「缺依赖：在任何 onInit 之前就失败，报出谁需要谁」                                          |
+| 5   | 形态误用（`inject` 用在 multi、`inject.all` 用在单值）装配前报错                       | 同上                            | `assembly.spec.ts`「形态用错：…都在装配前报错」                                                               |
+| 6   | `configure` 深合并（对象逐键、数组替换）、`without` 剔除                               | `provide` 的 feature            | `assembly.spec.ts`「`configure` 深合并 config，`without` 剔除条目」「`configure` 对非对象 config 整体替换」   |
+| 7   | 别名：派生名与 `@Injectable({ name })` 的别名读同一个实例；没写别名不凭空多发          | 装配内核的注册路径              | `assembly.spec.ts` 里「`@Injectable({ name })` 的别名」那一组用例                                             |
+| 8   | 卸载逆序、`onDispose` 时依赖仍可读                                                     | `App.dispose`                   | `assembly.spec.ts`「`dispose`：onDispose 按装配的逆序执行」「`onDispose` 执行时依赖仍可读」                   |
+| 9   | 事件参数表逐事件独立、退订生效、未装配即报错、参数不符编译不过                         | `EventEmitter`                  | `src/__tests__/event-emitter.spec.ts`（5 条用例）                                                             |
+| 10  | 适配行：契约面来自上游、deps 只替换读取、`Service` 子类要 `new`、忘 `mount` 装配期报错 | `fromCordis` / `mount`          | `src/compat/__tests__/from-cordis.spec.ts`（各条 `it`，含「适配行忘了 mount：装配期就报错」）                 |
+| 11  | 清单只收 DSL 形态：裸 cordis 插件必须经 `fromCordis` / `toCordis` 转换                 | 清单校验 `assertDslEntry`       | `src/__tests__/assembly.spec.ts`「裸 cordis 插件不能直接进装配：必须经 fromCordis / toCordis 转换」           |
+| 12  | 上游按名字发布的服务能按同名令牌取到                                                   | 装配内核的 `adoptNamedServices` | `assembly.spec.ts`「上游按名字发布的服务能按同名令牌取到（没有对应的行）」                                    |
 
 命令：`pnpm exec vitest run packages/zephyr/zephyr`（从仓库根）。
 

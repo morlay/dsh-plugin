@@ -22,5 +22,5 @@
 
 ## 现状与替代验收
 
-- 右栏端到端判据**降级为装配级**（`dsh-conversation/src/ui/__tests__/rightbar-seats.spec.dom.tsx`：两个座位各 1 条 + 渲染期四类崩溃分别 0）；
+- 右栏端到端判据**降级为装配级**（`packages/agent/dsh-conversation/src/ui/__tests__/rightbar-seats.spec.dom.tsx`：两个座位各 1 条 + 渲染期四类崩溃分别 0）；
 - `[data-sidebar-right-panel]` 由**真机验收**（已确认出现）。

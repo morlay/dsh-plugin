@@ -26,12 +26,22 @@
 - **消息动作**：注册到 `conversation.chat.node` 的 `user` / `steering` 两个 key（`priority: -1` 覆盖官方
   内置渲染），在消息动作行上挂「编辑」（撤回该消息及其之后的内容并把全部文本块回填输入框）与「重试此回合」
   （只对已闭合轮次开放）**两个**动作。分叉不在这一行：它属于回合末尾（上游 `TurnTailNodeView` 的
-  `onBranch`）。两个动作**直连上游** remote（`session/create` · `fork` · `prompt` + `workspace/archiveSession`），
+  `onBranch`）。三跳的入口**按层选**：派生走**客户端面** `sessions.fork`（拿到子会话 id 的同一拍就把那
+  一行植入客户端目录，与上游 `onBranch` 同一条路），重放走原始 remote `session/prompt`（它带 requestId
+  去重键），归档走 `uiWorkspace.archiveSession`；`session/create`（空前缀那条罕见分支）仍是 remote。
+  **四步的顺序是体验判据**：`派生 -> 回填草稿 -> openSession(子会话) -> 归档源会话` —— 归档落在切之前
+  的话，`archiveSession` 会对当前主视图调 `clearMain()`，用户看到的是「父会话消失 -> 空态 -> 子会话出现」。
   成功后焦点切到派生出来的子会话（`openSession`），不整页重载。
   撤回的草稿**先写到子会话的草稿位、再切**（切会话是导航触发点，而 `openSession` 是同步签名、异步生效）：
   子会话已被客户端 retain 时写它的输入面（`conversation.input.for(scope).setDraft`）；还没起来时写它的
   **持久草稿位**——用官方的会话 store（`createConversationStore().create(sessionId).actions.setDraft`，
   键与 `view` / `viewRequest` 都由它自己保住），导航把子会话打开时上游 `shellFor` 按 id 读回。
+  派生出来的子会话**不继承源会话的待发输入**（`inbox`）：切点 `turnStartSeq - 1` 就是那条入队事件，
+  而领取在上游 `turn/start` 之后，只继承前缀的话子会话会凭空多出一条「待发送」（还会在下一次唤醒时
+  真的发给模型）。上游 `fork` 里没有一行 inbox 代码（是副作用，不是设计），但**修它不在上游适配层**
+  （`packages/agent/AGENTS.md` ③）——本包派生之后补两跳用户级 wire 把它删掉：`session/projections` 读 id
+  → `session/updateQueue { kind: "remove" }` 逐条删（与 QueueDock 的「删除排队消息」同一条路径），
+  顺序是 fork → 清 → 重放。理由与债见设计记录「派生不继承待发输入」与 `debts/上游fork不配平inbox`。
 - **对话管理页**：`sidebar.panellist` 的 nav 行与 `main` 的 `conversations` key 成对注册——视图 chip
   （会话 / 统计）切换会话视图（搜索 / 分页 / 子代理、时间与归档筛选 / 归档 / 取消归档 / 批量归档 / 导出 /
   导出筛选结果 / 单条与批量删除 / 导入为会话 / 批量导入）与用量统计视图。

@@ -33,15 +33,15 @@ ui 面（`packages/<family>/<pkg>/src/ui/`）按职能分文件，一个文件�
 
 ## 令牌
 
-| 令牌                                  | 什么时候用                                                        | 判据                                                                 |
-| ------------------------------------- | ----------------------------------------------------------------- | -------------------------------------------------------------------- |
-| 契约类 `@Injectable() abstract class` | 有实现类、由清单里的行提供                                        | `inject(Token)` 拿实例；契约住 contract 面或 ui 面的 `*.contract.ts` |
-| `InjectionToken<T>`                   | 没有实现类、由**上游行**在 mount 期按名字发布（如 `uiWorkspace`） | 声明时写真实类型；拿不到类型是债，不写成 `unknown` 就算完            |
+| 令牌                                     | 什么时候用                                                                                             | 判据                                                                                         |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------- |
+| 契约类 `@Injectable() abstract class`    | 有实现类、由清单里的行提供                                                                             | `inject(Token)` 拿实例；契约住 contract 面或 ui 面的 `*.contract.ts`                         |
+| 带上游名的契约类 `@Injectable({ name })` | 上游行按驼峰名读它、而我们的实现要顶上去（如 `uiSession` / `uiWorkspace` / `uiSession.sessionStatus`） | `name` 逐字对齐上游名；不自己 `new InjectionToken`（[如何写](./how-to-write.md) 的令牌一节） |
 
 - **依赖只经 `inject`**：`inject(Token)` / `inject.optional()` / `inject.all()`；不写字符串
   `ctx.get("名字")`、不 `new` 一个令牌就地取服务。
 - **浏览器半不 `new` 上游服务**：上游建在行内部的实例（`new UiWorkspaceService(ctx, …)`）只能由那一行
-  发布成令牌，别处按令牌注入（[`ui-workspace.token.ts`](../../packages/agent/dsh-workspace/src/ui/ui-workspace.token.ts)）。
+  发布成令牌，别处按令牌注入（这些令牌是契约类，住会话域的 `contract/`：`uiSession` / `uiWorkspace` / `uiSession.sessionStatus`）。
 
 ## RPC 端点：名字只在契约上出现
 
@@ -121,8 +121,8 @@ export class CommandPaletteView extends ConversationInputOverlaySlot {
   > 之前它是死页；`session-mode` 同样只有 guide 一条。
 - **判据形态**：每包一条 spec，两段分开断言（`tabs.entries()` 含 id；`tabs.face.guide()` 含 id），
   message 直接写「缺了意味着什么」，CI 红的那一眼就是诊断：
-  [`session-mode/panel-tab.spec.ts`](../../packages/agent-ex/session-mode/src/ui/__tests__/panel-tab.spec.ts)、
-  [`zephyr-desktop-panel/panel-tab.spec.ts`](../../packages/zephyr-desktop/zephyr-desktop-panel/src/ui/__tests__/panel-tab.spec.ts)。
+  [`session-mode/panel-tab.spec.dom.ts`](../../packages/agent-ex/session-mode/src/ui/__tests__/panel-tab.spec.dom.ts)、
+  [`zephyr-desktop-panel/panel-tab.spec.dom.ts`](../../packages/zephyr-desktop/zephyr-desktop-panel/src/ui/__tests__/panel-tab.spec.dom.ts)。
 - **`order` 分档**：上游占 10（files）/ 20（terminal）/ 30（browser），我们的页排其后（session-mode 40、
   桌面浏览器 50）。
 - **`kind` 是判别符，不是 id**：`kind` 不同的两个类型能共存；同一件事的两个实现要**区分 `title`**，
@@ -153,7 +153,7 @@ export class CommandPaletteView extends ConversationInputOverlaySlot {
 
 ## 测试
 
-- **落点**：ui 面各目录下的 `__tests__/*.spec.tsx`，文件头 `// @vitest-environment happy-dom`，`afterEach(cleanup)`。
+- **落点**：ui 面各目录下的 `__tests__/*.spec.dom.ts(x)`；环境由文件名声明（[`vitest.config.ts`](../../vitest.config.ts) 的 projects），不写 `@vitest-environment` 文件头；`cleanup` 由包级 `test` 的 auto fixture 负责，spec 里不写钩子。
 - **ui 的测试走全链路，不 mock 自己的东西**：`bootTwoSided({ createHost, createClient })`（真 host + 真 client，
   `clientWithTransport` 把 `LocalRemote` 接上）——被测对象是「视图 → client → wire → host」这条链，
   把 `Remote` 或自己的服务换成 fake 等于把被测对象换掉，装配与 wire 的问题一律测不出来。

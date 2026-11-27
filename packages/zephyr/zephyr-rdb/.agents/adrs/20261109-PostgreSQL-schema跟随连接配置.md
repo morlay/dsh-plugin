@@ -30,4 +30,4 @@
 - 迁移账本、结构探测、DML 与 DDL 不再可能指向不同 schema；`public` 里不会再出现副本（PG 用例断言 `information_schema` 的落位）。
 - **schema 必须先存在**：本包不自动 `CREATE SCHEMA`（建 schema 的权限与所有权归部署方）；不存在时 DDL 直接报错，而不是悄悄落到 `public`。
 - 用例：`src/__tests__/schema.spec.ts` 盯渲染（DDL / DML / 账本 / 探测 / 删索引 / 表别名，不需要真库），`src/__tests__/pg.spec.ts` 在真库上盯落位与幂等。
-- 本仓库只有这一处 schema 机制：消费方（`packages/agent-ex/better-session` 的 rdb 层）只是把配置透传给 `openDatabase`，不为它再写一套方言用例。
+- 本仓库只有这一处 schema 机制：消费方（`packages/dsh-bundle/better-session` 的 rdb 层）只是把配置透传给 `openDatabase`，不为它再写一套方言用例。

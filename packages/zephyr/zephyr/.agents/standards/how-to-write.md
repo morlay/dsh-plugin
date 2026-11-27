@@ -63,8 +63,7 @@ class SessionStatsDefault extends fromCordis(SessionStatsPlugin) {
   - 需要"每行一个令牌"（动态类，如 `@McpClient(…)`）时用**组合**（借 `fromCordis` 产物的 `mount`），不要继承它再改写令牌。
 - `mount(ctx, config?, deps?)` 的 **deps 只在读取时替换**，不注册进 cordis：上游在 `apply` 现场按名字读的东西从 deps 给；上游把 ctx 交给 cordis 内部（`ctx.plugin(带 static inject 的类)`）时它读的是 store，deps 不生效——那类依赖必须由清单里的行提供。
 - **`onInit` 里必须 `mount`**：忘了 `mount` 的适配行在装配期就报错（契约面为空），不会把空壳漏给消费方。
-- `toCordis(Provider, { Config? })` 只用于「按 cordis 行装配」的部署与搬过来的 spec（例：`packages/agent-ex/better-session/src/cordis.ts`）。生产装配面走 `provideXxx()`，不需要行入口。
-- `toCordis` 的 `Config` 必须是 cordis 的 schema（`~standard.validate`）；普通规范化函数不要传，会在 `resolveConfig` 里炸。
+- **本仓没有 `toCordis()` 工厂**：行装配一律走 `provideXxx()` / `mountRow`。清单里出现普通 cordis 插件对象时，`assertDslEntry` 只认「带 `kProvider` 标记」的 `PluginProviderEntry`（上游插件先用 `fromCordis()` 包成 Provider），裸插件直接报错——判据是 `assembly.spec.ts`「裸 cordis 插件不能直接进装配」。
 
 ## 令牌
 
@@ -84,7 +83,7 @@ class SessionStatsDefault extends fromCordis(SessionStatsPlugin) {
 ## 边界
 
 - **本包不按运行环境分面：包根两端共用**。两端的装配入口都从包根取 DSL 与装配内核（cordis 在浏览器里是合法
-  运行期）；没有"浏览器专用"说明符，判据在 `src/__tests__/entry-shape.spec.ts`，取舍见[包出口设计](../designs/20261113-包出口.md)。
+  运行期）；没有"浏览器专用"说明符，判据是 `package.json` 的 `exports` + `just audit` 的面边界，取舍见[包出口设计](../designs/20261113-包出口.md)。
 - **不拿"浏览器专用面"兜别人的宿主泄漏**：上层若把只属于宿主的包根引进浏览器图，症状是构建期
   `MISSING_EXPORT`（`node:*` 具名导出在替身里不存在），修法在上层换说明符或改值转出——本包不加分面去绕。
 - **不引入全局共享状态**：运行上下文只由配置构造（`AppEnv` 这类值在装配入口显式给）；不在模块作用域存可变单例、不读进程级环境变量做隐式配置。
@@ -147,28 +146,43 @@ class SessionStatsDefault extends fromCordis(SessionStatsPlugin) {
    出来，装配清单里没有以它为令牌的条目；两次读的用途是「另一份副本装过没有」的**存在性探测**，
    `inject` 的「填充期必须有提供者」这条语义在这里不成立。判据见 `hints-injection.spec.ts`。
 
-其中两族有测试守着：`hints-injection.spec.ts`（含「`inject` 在这里不成立」的判据）、
-`api-gateway.spec.ts`（`connection` 晚绑定那条链的装配）。`serve.service.ts` 的准入那一段**没有**
-用例——它只有一个调用点，改它时要自己验（浏览器 cookie 没下发时 `/api/remote.mux` 的 upgrade 会被 401）。
+8. `zephyr-dev/src/internal/server-hmr.ts`（`this.rowCtx?.get("mux-server", false)`）—— **两段 apply**：
+   `devProviders()` 把这一行叠在应用清单**之前**，而 wire 载体（`provideMuxServer()`）在应用清单里；
+   `inject` 的填充期只认同一个清单里的依赖边，跨 apply 求值只会拿到 `undefined` 且不再更新——症状是
+   「传输层忙碌判据静默缺席」（mux 有在途调用时照样换树）。晚绑定读不进依赖图，所以这里按名字取。
+   判据：`zephyr-dev/src/__tests__/server-hmr.spec.ts`「有在途调用时等着，空了才换树」。
+9. `zephyr-app/src/client/connection/connection.service.ts`（`ctx.get("connection", false)` 之后才 `ctx.provide`）
+   —— **发布前的占位检查**，不是「读服务来用」：`connection` 是上游按名字严格读的协议名，我们必须在根 ctx 上
+   按这个名字发布；混合装配里宿主面先在时让位，否则重复注册直接抛。名字会不会被占取决于宿主装了什么，
+   编译期不可知。与第 6 条同族（同一个上游协议名）。**没有用例**。
+10. `zephyr-app/src/client/remote/remote.service.ts`（`this.rowCtx?.get("client-scope-resolver", false)`）—— **三元环**：
+    `RemoteDefault` → `ClientScopeResolver` → `SessionControllerDefault` → `RemoteDefault`；写成 `inject`
+    环上的 fiber 永远停在 pending（症状：客户端一个端点都不发）。晚绑定读不进依赖图。
+    判据：`client/remote/__tests__/answer-wait.spec.ts`（用 `ScopesStub` 当解析面）。
+
+其中四处有用例守着：`api-gateway.spec.ts`（第 4 条）、`hints-injection.spec.ts`（第 7 条）、
+`server-hmr.spec.ts`（第 8 条）、`answer-wait.spec.ts`（第 10 条）；第 5、6、9 条没有用例。
+`serve.service.ts` 的准入那一段**也没有**用例——它只有一个调用点，改它时要自己验（浏览器 cookie 没下发时
+`/api/remote.mux` 的 upgrade 会被 401）。
 
 ### 该用什么
 
-| 场景                                                                                 | 写法                                                                                                                                                 |
-| ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 本行需要某服务                                                                       | `inject(Token)`（字段初始化，填充期解析）                                                                                                            |
-| 可能没有                                                                             | `inject.optional(Token)`                                                                                                                             |
-| 装配完成后才探测                                                                     | `app.get(Token)`（`bootstrapApplication` 的返回值，不是 `ctx.get`）                                                                                  |
-| **按调用方的 ctx 读**（`systemPrompt.context()` 这类「scope 取自调用方」的上游语义） | `ctx.serviceOf(Token)`（框架面提供；内部走 `tokenMetaOf(Token).name`，**断言只活在那一处**）                                                         |
-| 上游只按名字发布、我们没有令牌                                                       | 先**补令牌**（在拥有该服务的域定义），让 `adoptNamedServices` 接上；补了令牌也只有**读法**变了，顺序仍靠行序（见「边界」里 `inject` 的两种顺序语义） |
+| 场景                           | 写法                                                                                                                                                 |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 本行需要某服务                 | `inject(Token)`（字段初始化，填充期解析）                                                                                                            |
+| 可能没有                       | `inject.optional(Token)`                                                                                                                             |
+| 装配完成后才探测               | `app.get(Token)`（`bootstrapApplication` 的返回值，不是 `ctx.get`）                                                                                  |
+| 上游只按名字发布、我们没有令牌 | 先**补令牌**（在拥有该服务的域定义），让 `adoptNamedServices` 接上；补了令牌也只有**读法**变了，顺序仍靠行序（见「边界」里 `inject` 的两种顺序语义） |
 
 ### 判据
 
 ```sh
-grep -rn '\.get("[a-zA-Z]\|reflect\.get(' packages --include='*.ts' --include='*.tsx' | grep -v __tests__ | grep -v 'zephyr/zephyr/src/\(bootstrap\|compat\)'
+grep -rn '\.get("[a-zA-Z]\|reflect\.get(' packages --include='*.ts' --include='*.tsx' --exclude-dir=dist --exclude-dir=node_modules \
+  | grep -v __tests__ | grep -v 'zephyr/zephyr/src/\(bootstrap\|compat\)'
 ```
 
-**期望只剩上面例外清单里的那几处**（当前 5 处：`connection.service.ts` ×2、`serve.service.ts` ×1、
-`schema-form/hints.ts` ×1、`schema-form/index.ts` ×1；`bootstrap.ts` / `compat/` 已被 grep 排除）。
+**期望命中只落在上面例外清单里**（清单已按现状对齐到 1–10 条；多出来的命中就是新写的绕过，按判据重判）。
+`--exclude-dir=dist` 是必需的：产物里有同形代码，不排除就永远假红。
 新出现的行一律按「改不动的才进清单」判，别直接加进来。
 
 ### `reflect.provide` 的例外（只有一种）
@@ -180,8 +194,9 @@ grep -rn '\.get("[a-zA-Z]\|reflect\.get(' packages --include='*.ts' --include='*
 其余情况下「发布服务」都走令牌：清单里的 `{ provide: Token, useValue }`、`@Injectable()` 的 Provider 类、
 或多值 `provide([...])`。
 
-判据：`grep -rn 'reflect\.provide(' packages | grep -v '_test\|__tests__' | grep -v 'zephyr/zephyr/src/\\(bootstrap\\|compat\\)'`
-——期望**只剩**那类「上游协议 key」的发布（当前 3 处，各带理由）。
+判据：`grep -rn 'reflect\.provide(' packages --exclude-dir=dist --exclude-dir=node_modules | grep -v '_test\|__tests__' | grep -v 'zephyr/zephyr/src/\\(bootstrap\\|compat\\)'`
+——期望**只剩两类**：「上游协议 key」的发布（`storageBackendServiceKey(...)` 这种），与上文例外清单第 7 条的
+运行期自注册提示面（`zephyr-ui/src/client/schema-form/index.ts`）。每处都要带理由，别按数字记。
 
 ### 依赖必须显式声明，杜绝动态
 
@@ -204,10 +219,12 @@ grep -rn '\.get("[a-zA-Z]\|reflect\.get(' packages --include='*.ts' --include='*
 
 ```sh
 grep -rnE 'serviceOf|\.get\("[a-zA-Z]|reflect\.get\(' packages --include='*.ts' --include='*.tsx' \
+  --exclude-dir=dist --exclude-dir=node_modules \
   | grep -v __tests__ | grep -vE 'zephyr/zephyr/src/(bootstrap|compat)'
 ```
 
-——**期望只剩上面例外清单里那几处**（`scoped.get(` 属上游 session scope 的 API，不计；但要在调用点注明）。
+——**期望命中只落在上面例外清单里的调用点**（`scoped.get(` 属上游 session scope 的 API，不计；但要在调用点注明）。
+框架面**没有** `serviceOf` 这个 API：全仓只剩 `agent-ex/session-rdb` 里一个文件内的私有 helper，别照旧写法再引一个。
 
 **`-E` 是必需的**：这条判据用 BRE 写时 `|` 是**字面量**而不是「或」——那样它找的是「`serviceOf|…` 这个整体字面量」，
 **恒 0 命中（假绿）**。判据里的正则一律用 `-E`；review 时要专门看一眼「判据自己写错导致永远绿」。

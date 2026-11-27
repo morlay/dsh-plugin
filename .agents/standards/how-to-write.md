@@ -148,10 +148,10 @@
   发布时忘了先构建，发出去的就是旧产物或
   根本没有 `dist`；`devkit` 的 bin 在根上，包目录里 `pnpm exec devkit` 解析得到。判据：`just audit` 的
   「发布包带 prepublishOnly 且调 devkit build」。
-- **`publishConfig.exports` 只在 `private: false` 的包上有意义**：它是**整体替换**，键集合必须覆盖顶层
+- **`publishConfig.exports` 只在发布包上有意义**：它是**整体替换**，键集合必须覆盖顶层
   `exports` 每个键（外加 `./package.json` 与只发布态入口），漏一个键就是发布包少一个面；`private: true`
   的包只写 `exports`，不写 `publishConfig` / `engines.dsh`。
-- **`engines.dsh` 只写在 `private: false` 的包上**：范围与 [`mise.toml`](../../mise.toml) 的
+- **`engines.dsh` 只写在发布包上**（`private` 不是 `true`；`@morlay/dsh-oxc-node` 没有 TS 入口，也不写）：范围与 [`mise.toml`](../../mise.toml) 的
   `DEEPSEEK_HARNESS_VERSION` 同源，跨 major.minor 就换新范围。判据：
   `grep -h '"dsh"' packages/*/*/package.json` 与 `mise.toml` 对照。
 - **应用图标随包走**：`icon.svg` 在应用包根、`files` 里带上，`zephyr.config.ts` 的 `desktop.icon`
@@ -218,9 +218,8 @@
   用 `ctx.get("<契约派生名>", false)` 取，并把「它为什么是晚挂载的」写进同文件注释。
   **判不出「必然就绪」就用调用时读** —— 装配期求值的错只在后挂载时暴露，而那是最难查的一类。
   **跨包消费 + 提供方各自 `apply`（app 清单 vs bundle）→ 不用判，直接调用时读**：bundle 形态下两段是常态，
-  形状就能判。实例：[`editor/service.ts`](../../packages/agent-ex/session-rdb/src/editor/service.ts) 里同一行的两侧结论不同——
-  上游会话端点行在**另一段清单**里，所以按名字在**调用时**读；目录面（`SessionAgentControl`）由同一份清单的
-  拓扑排序保证，可以 `inject.optional`。
+  形状就能判。实例：[`serve.service.ts`](../../packages/zephyr/zephyr-dev/src/http/serve.service.ts) 读 `connection`——
+  那条服务由**另一段清单**（上游宿主行）发布，我们要的 `authorizeIndex` 还只有 host 侧才有，所以按名字在**调用时**读。
   正例：[`branch/index.ts`](../../packages/agent-ex/session-rdb/src/data/store/branch/index.ts) 的 `lookup`
   （三条理由逐条写明，其中一条正是「晚挂载」）；**踩过的形状**：对另一段清单里的服务写
   `inject.optional(SessionControllerService)`，装配期读到 `undefined`，症状是「派生报『装配里没有 sessionController』」，

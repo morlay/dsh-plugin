@@ -5,7 +5,9 @@
 
 **决定**
 
-在 `bootstrapClient` 之前调用 `installStorageShim()`：`createShim` 用内存 `Map` 做唯一真源（`setItem` 之后立刻 `getItem` 必须读得到），每次写排进串行队列刷进 IndexedDB——后端选它是因为浏览器里只有它同时有事务、容量足够、且不要权限；`createWriter` 串行化同一 store 的写入，键的先后顺序因此保持。`drainNative` 把原生现有键搬进 shim，两个 shim 都装上并通过自检之后才清原生。
+在 `bootstrapClient` 之前调用 `installStorageShim()`：`createShim` 用内存 `Map` 做唯一真源（`setItem` 之后立刻 `getItem` 必须读得到），每次写交给 `StorageBackend`（缺省 `idbStorageBackend()`），后者把同一 store 的写入排成串行队列——键的先后顺序因此保持。`drainNative` 把原生现有键搬进 shim，两个 shim 都装上并通过自检之后才清原生。
+
+后端是**接口**而不是写死的 IndexedDB（[`StorageBackend`](../../src/client/storage-shim/storage-shim.service.ts)）：桌面壳可以传一个走主进程 IPC 的实现，从而跨端口 / 跨窗口共享。**那半边还没接**，当前缺省仍是 IndexedDB，它和 `localStorage` 一样按 origin 隔离——所以这一层现在买到的只有「接口稳定 + 同步语义」，不是「跨端口」。
 
 **考虑过的选项**
 
@@ -21,4 +23,5 @@
 - **失败面收在返回值里**：没有 `indexedDB`、开库失败、`defineProperty` 被静默忽略（自检发现）都返回 `{ installed: false, reason }`，调用方保留原生 storage 并记一条 warn——启动链不因此抛错。
 - **两处已知缺口**：原生 `storage` 事件（跨标签页通知）不触发，本装配是单标签页；配额回收与迁移回退都没做。
 - `instanceof Storage` 对 shim 为 `false`（它是六个成员的同步面，不是 DOM 实例）。
-- **判据**：[`storage-shim.spec.ts`](../../src/client/__tests__/storage-shim.spec.ts) 用注入的假后端判同步语义、迁移与回落，不需要真 IndexedDB；对外只有 [`./client` 出口](../../src/client/index.ts) 上的 `installStorageShim` 与 `StorageShim` / `StorageShimResult` 三个名字。
+- **安装是幂等的、可撤销的**：结果带 `migrated`（这次搬了多少个键）与 `dispose`（把两个 `window` 属性还原成安装前的样子）——第二次安装会直接覆盖第一次，两个 app 于是共享一份内存表，所以生命周期归调用方（产品里挂在 `bootstrapClient` 的 `app.dispose` 链尾）。
+- **判据**：[`storage-shim.spec.ts`](../../src/client/__tests__/storage-shim.spec.ts) 用注入的假后端判同步语义、迁移与回落，不需要真 IndexedDB；`storage-shim/__tests__/memory-storage.spec.dom.ts` 判纯内存版的隔离与还原。对外是 [`./client` 出口](../../src/client/index.ts) 上的 `installStorageShim` / `installMemoryStorage` / `idbStorageBackend` 与 `StorageShim` / `StorageShimResult` / `StorageBackend` / `StorageStore` 四个类型。

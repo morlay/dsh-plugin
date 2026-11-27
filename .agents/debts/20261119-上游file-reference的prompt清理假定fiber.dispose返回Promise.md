@@ -1,7 +1,7 @@
 # 上游 `file-reference-local` 的 prompt 清理假定 `fiber.dispose()` 返回 Promise
 
 状态：未销账——等上游修；本仓不修（只是日志噪音）
-位置：`vendor/deepseek-harness/packages/context/file-reference-local/src/index.ts:84`（`disposePrompt`），由它的 `agent/disposed` 监听器触发
+位置：`vendor/deepseek-harness/packages/context/file-reference-local/src/index.ts` 的 `disposePrompt`，由它的 `agent/disposed` 监听器触发
 
 **现象**
 
@@ -21,6 +21,8 @@ const task = fiber.dispose().catch(...)      // ← dispose() 在这条路径上
 ```
 
 `fiber` 来自 `agent.ctx.inject(['systemPrompt','tools'], cb)`。在「agent 正在 teardown」这个时点，`Fiber.dispose()` 拿不到可挂的 Promise（返回 `undefined`），于是同步抛 `reading 'catch'`。走的是 `emit` 分发（同步），cordis 的 `emitDisposed` 把它收成一条 warn。
+
+上游这份实现今天仍是 `fiber.dispose().catch(…)` 不判空（`disposePrompt` 里只有 `fiber === undefined` 的早退，没有对返回值的判空）。
 
 **影响**
 

@@ -1,18 +1,18 @@
 # 桌面开发者模式与主进程 Inspector
 
-状态：设计已对齐（Q1=A / Q2=A），已实现（`feat(zephyr-desktop-shell): 开发者模式与主进程 Inspector`）。
+状态：已实现——`DevMode` / `InspectorPort` / 菜单动作都在代码里，判据见 §四。
 范围：`packages/zephyr-desktop/zephyr-desktop-shell/src/`（调试面、菜单、窗口），以及它读写的 userData 标记。
 非目标：跨 realm 的 CDP inspector（上游 `@deepseek-ai/dsh-experimental-inspector` 那套：Host Worker + 多 realm + Client 只读 Sources）——我们只有一个主进程和一个页面，需要的是「DevTools + 主进程 Node inspector」。
-关联：[桌面两包与单进程壳](../designs/20261110-桌面两包与单进程壳.md) · [desktop 功能面](../../zephyr-desktop-bundle/.agents/designs/20261114-desktop功能面.md)
+关联：[桌面两包与单进程壳](../../../zephyr-desktop-bundle/.agents/designs/20261110-桌面两包与单进程壳.md) · [desktop 功能面](../../../zephyr-desktop-bundle/.agents/designs/20261114-desktop功能面.md)
 
 ## 一、决定
 
-| #   | 议题           | 决定                                                                                                                                                                                                                               | 一句话理由                                                               |
-| --- | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| 1   | 开发者模式     | **可变的运行时状态**（不是只读值）：来源三合一（`ZEPHYR_DESKTOP_DEBUG=1` / `--zephyr-debug` / userData 下的 `debug` 标记），运行期可切，切换即写标记                                                                               | Finder 双击启动没有环境变量也没有参数，「打包后能开」只能靠应用内入口    |
-| 2   | 接口           | `DevMode`：`enabled` / `set(enabled)` / `onChange(listener)`，持久化在它里面；`ShellDebug` 保留为它的只读投影（日志、渲染 console 用）                                                                                             | 三源合并、持久化、订阅收在一处；删掉它，这些会散到 `app.ts` 与 `menu.ts` |
-| 3   | 入口           | 视图菜单一个勾选项（`⌘⇧D` / `Ctrl+Shift+D`），点了即时生效并写标记；`--zephyr-debug` 与标记文件仍可作为启动来源                                                                                                                    | 一个入口，三个来源；菜单是它的唯一写口                                   |
-| 4   | Inspector 接缝 | `InspectorPort`：`open(options?): { port, host, address }` / `close()` / `readonly opened` / `readonly address`（原文写 `readonly open`，与 `open()` 同名不可兼得，落地取名 `opened`）；适配器 `NodeInspector`（`node:inspector`） | 运行期可开可关；只绑 `127.0.0.1`；测试用假适配器，不必真开端口           |
+| #   | 议题           | 决定                                                                                                                                                                                  | 一句话理由                                                               |
+| --- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| 1   | 开发者模式     | **可变的运行时状态**（不是只读值）：来源三合一（`ZEPHYR_DESKTOP_DEBUG=1` / `--zephyr-debug` / userData 下的 `debug` 标记），运行期可切，切换即写标记                                  | Finder 双击启动没有环境变量也没有参数，「打包后能开」只能靠应用内入口    |
+| 2   | 接口           | `DevMode`：`enabled` / `set(enabled)` / `onChange(listener)`，持久化在它里面；`ShellDebug` 保留为它的只读投影（日志、渲染 console 用）                                                | 三源合并、持久化、订阅收在一处；删掉它，这些会散到 `app.ts` 与 `menu.ts` |
+| 3   | 入口           | 视图菜单一个勾选项（`⌘⇧D` / `Ctrl+Shift+D`），点了即时生效并写标记；`--zephyr-debug` 与标记文件仍可作为启动来源                                                                       | 一个入口，三个来源；菜单是它的唯一写口                                   |
+| 4   | Inspector 接缝 | `InspectorPort`（`src/inspector.ts`）：`open(options?): { port, host, address }` / `close()` / `readonly opened` / `readonly address`；适配器 `nodeInspectorOf()`（`node:inspector`） | 运行期可开可关；只绑 `127.0.0.1`；测试用假适配器，不必真开端口           |
 
 | 5 | Inspector 端口 | 缺省 `9229`，被占则顺延（与 `WebServer` 同一条规矩），地址打到 `shell-entry.log` 并可从菜单复制 | 同一台机器上常同时开多份；端口冲突不该是错误 |
 | 6 | 菜单 | 开发者模式开：视图菜单出现 Reload / DevTools / 「打开主进程 Inspector」（勾选）/「复制 Inspector 地址」；关：收起并关掉 Inspector | 两个能力并列、各有开关，互不绑架 |
@@ -37,15 +37,15 @@
 
 ## 四、验收判据
 
-| #   | 判据                                                                              | 证据                                                                                                 |
-| --- | --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| 1   | 打包形态无参数启动：视图菜单没有 Reload / DevTools / Inspector                    | 夹具渲染 `menuTemplateOf`，断言这几项不存在                                                          |
-| 2   | 点一次开发者模式：菜单出现开发项、userData 标记写出、重建菜单后仍为开             | 纯函数 + 临时目录测 `DevMode` 的持久化与订阅                                                         |
-| 3   | 打开 Inspector：端口可连、只绑 `127.0.0.1`、地址出现在返回值与日志行              | 真 `NodeInspector` 起一个随机端口连一次；假适配器测菜单文案                                          |
-| 4   | 关开发者模式：Inspector 关闭、端口释放                                            | 同上，断言 `open === false` 且端口不再监听                                                           |
-| 5   | 退出：不残留监听                                                                  | 进程退出后 `lsof` 无记录（人工门 + 日志）                                                            |
-| 7   | 开发者模式为开时创建窗口**不**自动打开 DevTools（菜单里的 `toggleDevTools` 仍在） | 代码里没有这次调用；真机：开模式后窗口上方没有多出 DevTools 窗口                                     |
-| 6   | 命令行带 `--zephyr-debug` 启动：开发者模式为开、菜单里出现开发项                  | 注入 argv 的纯用例（`DevMode.enabled === true`）+ 真机跑一次（`shell-entry.log` 里 `开发者模式 开`） |
+| #   | 判据                                                                              | 证据                                                                                                           |
+| --- | --------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| 1   | 打包形态无参数启动：视图菜单没有 Reload / DevTools / Inspector                    | `menu.spec.ts`：夹具渲染 `menuTemplateOf`，断言这几项不存在                                                    |
+| 2   | 点一次开发者模式：菜单出现开发项、userData 标记写出、重建菜单后仍为开             | `dev-mode.spec.ts`：临时目录测 `DevMode` 的持久化与订阅                                                        |
+| 3   | 命令行带 `--zephyr-debug` 启动：开发者模式为开、菜单里出现开发项                  | `dev-mode.spec.ts` 注入 argv（`DevMode.enabled === true`）+ 真机跑一次（`shell-entry.log` 里 `开发者模式 开`） |
+| 4   | 打开 Inspector：端口可连、只绑 `127.0.0.1`、地址出现在返回值与日志行              | `inspector.spec.ts`：真 `node:inspector` 起一个随机端口连一次；`dev-tools.spec.ts` 用假适配器测菜单文案        |
+| 5   | 关开发者模式：Inspector 关闭、端口释放                                            | 同上，断言 `opened === false` 且端口不再监听                                                                   |
+| 6   | 退出：不残留监听                                                                  | 进程退出后 `lsof` 无记录（人工门 + 日志）                                                                      |
+| 7   | 开发者模式为开时创建窗口**不**自动打开 DevTools（菜单里的 `toggleDevTools` 仍在） | 代码里没有这次调用；真机：开模式后窗口上方没有多出 DevTools 窗口                                               |
 
 ## 五、取舍与债
 
