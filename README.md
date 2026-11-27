@@ -20,11 +20,11 @@ DeepSeek Harness 的插件工作区：上游 `@deepseek-ai/*` 只读，扩展只
 | `vendor/deepseek-harness/`   | 上游 side workspace：按 `DEEPSEEK_HARNESS_VERSION` 锁定的只读源码副本                                                         |
 
 各包的门面与用法在它自己的 `README.md`。`packages/**` 全部发布（`devpackages/**` 与 `apps/**` 不发布）；
-GitHub Packages 走 CI，npmjs 只经本地 `just publish-npm`（见 [`AGENTS.md`](AGENTS.md) 与[设计 npm 发布线](.agents/designs/20261118-npm发布线.md)）。
+GitHub Packages 走 CI，npmjs 只经本地 `just publish-npm`（见[仓库根规则](AGENTS.md) 与[设计 npm 发布线](.agents/designs/20261118-npm发布线.md)）。
 
 ## 命令
 
 常用入口见 [`justfile`](justfile)（`just --list`）：`just test` / `just lint` / `just build` / `just audit`；组装验证 `just custom build`；
 上游同步与版本见 [`mise.toml`](mise.toml) 与 [`zephyr-upstream-sync`](.agents/skills/zephyr-upstream-sync/SKILL.md)。
 
-agent 工作指引见 [AGENTS.md](AGENTS.md)，记录树的布局与命名见 [`.agents/README.md`](.agents/README.md)。
+agent 工作指引见[仓库根规则](AGENTS.md)，记录树的布局与命名见 [`.agents/README.md`](.agents/README.md)。
