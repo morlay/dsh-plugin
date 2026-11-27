@@ -8,6 +8,7 @@
 import { inject, type Context } from "@morlay/zephyr";
 import { Setting as SettingService } from "@morlay/zephyr-app";
 import { SettingSchema } from "@morlay/zephyr-app";
+import { mergeTree } from "./setting.service.ts";
 
 /** 一个设置项的声明。 */
 export interface SettingOptions {
@@ -75,14 +76,17 @@ export function settingRow<T extends new (...args: any[]) => object>(Base: T): T
     async onInit(ctx: Context): Promise<void> {
       const options = settingOptionsOf(this.constructor);
       // 先应用**持久化**的配置：`settings.json` 里的值在启动时就该生效。
+      // 它是**用户层（diff）**，只含相对「schema 默认 ⊕ 装配层」的差异，所以下面要深合并进 `rowConfig`。
       const persisted = options === undefined ? undefined : this.setting?.snapshot()[options.ns];
       const rowConfig = ((this as unknown as SettingRowBase).rowConfig ?? {}) as Record<
         string,
         unknown
       >;
+      // **深合并而不是浅合并**：用户层只剩差异，浅合并会把 `providers` 这类整段换掉——装配层配好、
+      // 用户没碰过的 provider 会从**运行期**消失（设置页里还在，模型实际不可用）。
       const config =
         typeof persisted === "object" && persisted !== null
-          ? { ...rowConfig, ...persisted }
+          ? mergeTree(rowConfig, persisted as Record<string, unknown>)
           : rowConfig;
       await (this as unknown as SettingRowBase).mount(ctx, config, this.settingDeps());
       if (options?.config !== undefined) {
