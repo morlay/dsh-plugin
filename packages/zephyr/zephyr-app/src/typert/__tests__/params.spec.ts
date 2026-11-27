@@ -62,7 +62,9 @@ describe("宿主面 → wire 面的投影", () => {
   });
 
   test("非方法成员不参与投影：只剩方法键", () => {
-    type Keys = AssertTrue<Equal<keyof DropParam<RequiredFace, AbortSignal>, "run" | "sync" | "lookup">>;
+    type Keys = AssertTrue<
+      Equal<keyof DropParam<RequiredFace, AbortSignal>, "run" | "sync" | "lookup">
+    >;
     const keys: Keys = true;
     expect(keys).toBe(true);
   });
@@ -92,7 +94,9 @@ describe("宿主面 → wire 面的投影", () => {
     type SyncCheck = AssertTrue<Equal<Wire["sync"], () => Promise<string>>>;
     const sync: SyncCheck = true;
     expect(sync).toBe(true);
-    type AsyncCheck = AssertTrue<Equal<Wire["run"], (task: string, signal: AbortSignal) => Promise<void>>>;
+    type AsyncCheck = AssertTrue<
+      Equal<Wire["run"], (task: string, signal: AbortSignal) => Promise<void>>
+    >;
     const asyncCheck: AsyncCheck = true;
     expect(asyncCheck).toBe(true);
   });

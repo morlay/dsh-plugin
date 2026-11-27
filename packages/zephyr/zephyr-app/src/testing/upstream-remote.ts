@@ -63,7 +63,9 @@ export async function mountUpstreamRemote(reply: unknown = {}): Promise<Upstream
   // 运行时是同一个 cordis，声明不是：同一个文件的相对 specifier 与包名 specifier 会被 TS 当成两个模块，
   // 类型口径见[`how-to-write`](../../../../../.agents/standards/how-to-write.md) 的类型一节。
   // 桥接只在这个测试出口里做一次，写法与 `compat/from-cordis.ts` 的同名桥接一致。
-  const mountPlugin = app.ctx.plugin.bind(app.ctx) as unknown as (value: unknown) => Promise<unknown>;
+  const mountPlugin = app.ctx.plugin.bind(app.ctx) as unknown as (
+    value: unknown,
+  ) => Promise<unknown>;
   await mountPlugin(UpstreamRemotePlugin);
   const ctx = app.ctx as unknown as { get(name: string): unknown };
   const remote = ctx.get("remote") as {

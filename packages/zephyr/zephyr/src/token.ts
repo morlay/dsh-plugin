@@ -265,7 +265,6 @@ export function isValueToken(token: object): boolean {
   return metaOfClass(token)?.value === true;
 }
 
-
 /**
  * 这个类/对象是否已登记为令牌（`@Injectable` 或 `InjectionToken`）。
  * @param token - 待判断的值。

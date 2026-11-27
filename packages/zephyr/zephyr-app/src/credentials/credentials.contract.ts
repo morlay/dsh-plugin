@@ -35,7 +35,9 @@ type CredentialsFace = Pick<
  * 会报 TS2720。类本身已经 `implements CredentialsFace`（`Pick` 出来的全量面），所以这条守卫只需要钉住
  * 「`Pick` 的键集合 = 上游的键集合」。
  */
-export type CredentialsCovered = AssertTrue<AssertCoveredStrict<CredentialProvider, CredentialsFace>>;
+export type CredentialsCovered = AssertTrue<
+  AssertCoveredStrict<CredentialProvider, CredentialsFace>
+>;
 
 @Injectable({ name: "credentials" })
 export abstract class Credentials implements CredentialsFace {

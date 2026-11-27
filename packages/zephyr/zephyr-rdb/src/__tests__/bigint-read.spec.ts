@@ -54,6 +54,16 @@ describe("大整数读", () => {
         readBigInts(fragment('SELECT "f_at" FROM "t_counters"')),
       );
       expect(rows[0]?.f_at).toBe(BIG);
+
+      // 4) 同一列走三条路径、类型相同：片段带着投影的列定义，`read` 与上面两条一致
+      //    （调用方不打任何标记）。
+      const viaRead = await database.read<{ at: bigint; hits: number; active: boolean }>(
+        table.select({ at: table.f_at, hits: table.f_hits, active: table.f_active }).toFragment(),
+      );
+      expect(typeof viaRead[0]?.at, "bigint 列在 read 上也是 BigInt").toBe("bigint");
+      expect(viaRead[0]?.at).toBe(created?.f_at);
+      expect(viaRead[0]?.hits, "integer 列在 read 上是 number").toBe(created?.f_hits);
+      expect(viaRead[0]?.active, "boolean 列在 read 上是 boolean").toBe(created?.f_active);
     } finally {
       await database.close();
     }

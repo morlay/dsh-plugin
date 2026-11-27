@@ -29,6 +29,16 @@ async function mount(shape: { readonly bootstrap: boolean; readonly clientModule
   if (shape.bootstrap) {
     await mkdir(resolved.layout.root, { recursive: true });
     await writeFile(resolved.layout.bootstrap, "export default [];\n", "utf8");
+    // 产物自带源码面 loader（`preview` 只认闭包里那一份，见 `preview-loader.spec.ts`）：
+    // 这里给一个什么都不做的替身，用例的落点是产物校验与装配那一步，不是转译。
+    const loader = join(resolved.layout.root, "node_modules", "@morlay", "dsh-oxc-node");
+    await mkdir(loader, { recursive: true });
+    await writeFile(
+      join(loader, "package.json"),
+      '{ "name": "@morlay/dsh-oxc-node", "version": "0.0.0", "exports": { ".": "./register.mjs" } }',
+      "utf8",
+    );
+    await writeFile(join(loader, "register.mjs"), "export {};\n", "utf8");
   }
   if (shape.clientModules) {
     await mkdir(resolved.layout.clientModules, { recursive: true });

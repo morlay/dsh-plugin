@@ -92,12 +92,13 @@ describe("registerRemoteGroup 的流式分派", () => {
 class DemoParamsEndpoint {
   /** 多形参流：wire 传 `{ sessionId, path }`，宿主必须收到**两个位置实参** + 信号。 */
   @Remote({ mode: "stream", parameters: ["sessionId", "path"] })
-  async *changes(
-    sessionId: string,
-    path: string,
-    signal: AbortSignal,
-  ): AsyncGenerator<unknown> {
-    yield { got: "positional", sessionId, path, isSignal: typeof signal.addEventListener === "function" };
+  async *changes(sessionId: string, path: string, signal: AbortSignal): AsyncGenerator<unknown> {
+    yield {
+      got: "positional",
+      sessionId,
+      path,
+      isSignal: typeof signal.addEventListener === "function",
+    };
   }
 
   /** 显式 `parameters: []` 的零参流（`session/control` 的形状）：只吃信号。 */
@@ -136,9 +137,7 @@ describe("registerRemoteGroup 的流式 `parameters`", () => {
     }
     // 回归判据：`(sessionId, path, signal)` 三个位置实参。整份 args 当请求时这里会是
     // `sessionId: { sessionId, path }`、`path: <signal>` —— `attachWait` 就这么炸过。
-    expect(frames).toEqual([
-      { got: "positional", sessionId: "s1", path: "/tmp", isSignal: true },
-    ]);
+    expect(frames).toEqual([{ got: "positional", sessionId: "s1", path: "/tmp", isSignal: true }]);
     controller.abort();
   });
 

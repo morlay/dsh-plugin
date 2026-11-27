@@ -237,7 +237,11 @@ describe("草稿模型", () => {
   });
 
   test("host 不服务这个 namespace 时 available=false", () => {
-    const scope = new ConfigFormInMemory({ status: "unavailable", value: undefined, revision: undefined });
+    const scope = new ConfigFormInMemory({
+      status: "unavailable",
+      value: undefined,
+      revision: undefined,
+    });
     const { shell } = model(scope, z.object({ retry: z.number() }));
 
     expect(shell()).toMatchObject({ available: false, dirty: false, invalid: false });

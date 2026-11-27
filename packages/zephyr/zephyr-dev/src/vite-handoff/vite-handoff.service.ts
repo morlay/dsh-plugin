@@ -129,8 +129,12 @@ export class ViteHandoffDefault extends ViteHandoff {
   }
 
   async dispose(): Promise<void> {
-    // `startViteDev` 返回的 handoff 没有 dispose（vite 的 server 由它自己按需重启），这里只清引用。
+    // 收尾要**关掉 vite 那个 server**（文件监听、HMR 的 ws、它自己的子进程）：只清引用的话
+    // 事件循环永远不空，`zephyr dev` 收尾后进程还在，只能靠 `process.exit(0)` 强退。
+    const started = this.started ?? (await this.starting?.catch(() => undefined));
     this.started = undefined;
+    this.starting = undefined;
+    await started?.close();
   }
 }
 

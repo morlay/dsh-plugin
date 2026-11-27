@@ -29,7 +29,6 @@ export type Uncovered<Upstream, Contract> = Exclude<
  */
 export type AssertTrue<T extends true> = T;
 
-
 /** 上游成员里，契约同名成员**赋值不过去**的那些（契约的值放不进上游要求的位置）；`never` 表示全可赋值。 */
 export type Unassignable<Upstream, Contract> = {
   [K in keyof Upstream & keyof Contract]: [Contract[K]] extends [Upstream[K]] ? never : K;
@@ -92,8 +91,9 @@ export type MismatchedWireMembers<Face, Contract> = {
  * **wire 面守卫**：键要覆盖（同 {@link AssertCoveredStrict}），且每个同名成员的**形参双向相等**、
  * 返回可比上游更窄。用于「契约就是 wire」的端点契约（上游宿主类的投影见 `typert/params.ts`）。
  */
-export type AssertWireFace<Face, Contract> = Uncovered<Face, Contract> extends never
-  ? MismatchedWireMembers<Face, Contract> extends never
-    ? true
-    : MismatchedWireMembers<Face, Contract>
-  : Uncovered<Face, Contract>;
+export type AssertWireFace<Face, Contract> =
+  Uncovered<Face, Contract> extends never
+    ? MismatchedWireMembers<Face, Contract> extends never
+      ? true
+      : MismatchedWireMembers<Face, Contract>
+    : Uncovered<Face, Contract>;

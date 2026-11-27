@@ -42,7 +42,11 @@ export interface TwoSided {
 export function hostInvokerOf(host: App) {
   const handlers = host.get(RemoteHandlers);
   const gateway = host.tryGet(TypertGateway);
-  return async (endpoint: string, payload: Readonly<Record<string, unknown>>, signal?: AbortSignal) => {
+  return async (
+    endpoint: string,
+    payload: Readonly<Record<string, unknown>>,
+    signal?: AbortSignal,
+  ) => {
     // 路由与线上同一口径：自研 `@RemoteGroup` 在 `RemoteHandlers` 里，上游 `@Remote` 服务
     // （`terminal/*`、`settings/*` 这些适配行）在 typert 网关上。少了后一条，全链路用例只能看见自研组。
     if (handlers.has(endpoint)) return handlers.invoke(endpoint, payload, signal);
@@ -57,7 +61,12 @@ export function hostInvokerOf(host: App) {
       signal: signal ?? new AbortController().signal,
       principal: { kind: "owner" },
     } as never;
-    const result = await gateway.dispatchWire(endpoint, { args: payload }, signal ?? new AbortController().signal, peer);
+    const result = await gateway.dispatchWire(
+      endpoint,
+      { args: payload },
+      signal ?? new AbortController().signal,
+      peer,
+    );
     if (result.ok) return result.value;
     throw new Error(`[remote] ${endpoint} 失败：${result.error.code}：${result.error.message}`);
   };
@@ -154,8 +163,5 @@ export function clientWithTransport(
   host: App,
   extra: readonly ProviderEntry[],
 ): readonly ProviderEntry[] {
-  return [
-    ...provideLocalRemote(hostInvokerOf(host), hostStreamOpenerOf(host)),
-    ...extra,
-  ];
+  return [...provideLocalRemote(hostInvokerOf(host), hostStreamOpenerOf(host)), ...extra];
 }

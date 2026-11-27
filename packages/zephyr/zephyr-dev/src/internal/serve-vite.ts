@@ -39,6 +39,13 @@ export interface ViteHandoff {
   serve: (req: IncomingMessage, res: ServerResponse) => boolean;
   /** 让 vite 渲染一份 HTML（插件的 `transformIndexHtml` 会在这里注入入口 script）。 */
   transformHtml: (html: string) => Promise<string>;
+  /**
+   * 关掉这个 dev server：文件监听、HMR 的 WebSocket、以及 vite 自己的子进程一起收。
+   *
+   * 不关的后果不是「内存多一点」：这些句柄让事件循环永远不空，`zephyr dev` 收尾后进程还在，
+   * 只能靠 `process.exit(0)` 强退（见 `zephyr-dev/.agents/adrs` 的 dev 句柄决定）。
+   */
+  close: () => Promise<void>;
 }
 
 /**
@@ -231,6 +238,10 @@ export async function startViteDev(ctx: Context, options: ViteDevOptions): Promi
   };
   return {
     serve,
+    // **当前**实例：vite 自己 `restart()` 后是新 server，关旧的等于没关（旧的那个还在跑）。
+    close: async () => {
+      await (current ?? server).close();
+    },
     transformHtml: async (html: string) =>
       addZephyrPrefix(await server.transformIndexHtml(`${base}/`, html)),
     // 通道真挂着才算有 HMR：关掉开关与没有同源 http server 是同一件事（页面都不该注入客户端）。

@@ -6,6 +6,8 @@
 // 它跑的是 `<outputDir>/bootstrap.mjs`——**生产态那一份装配**（不是应用清单）：
 // 静态目录投递与部署值都在里面，preview 与桌面壳因此跑的是同一个入口。
 import { access } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { inject, Injectable, Logger, type App } from "@morlay/zephyr";
 import { Command, type CommandInput } from "../command.ts";
@@ -35,7 +37,7 @@ export class PreviewCommand extends Command {
   async run(_input: CommandInput): Promise<number> {
     // 启动前校验：产物缺哪一样都当场报错，**不回退到现场编译**（判据 7）。
     await assertArtifacts(this.resolved.layout);
-    await installSourceLoader();
+    await installSourceLoader(this.resolved.layout.root);
     const app = await bootFromArtifact(this.resolved.layout.bootstrap, this.mode);
     this.logger.info("[preview] 已起在产物上：%s", this.resolved.layout.root);
     // 访问地址：期望端口被占时宿主会顺延，实际值由 `bootstrap.mjs` 回写到同进程环境（`ZEPHYR_SERVER_URL`）。
@@ -96,16 +98,43 @@ async function assertArtifacts(layout: {
 }
 
 /**
- * 装本仓库的 TS 运行时入口。
+ * 闭包自带的那份 loader 的绝对路径。
  *
  * 闭包里的包仍以**源码面**发布（`exports` 指 `src/*.ts`），而 Node 内建的类型剥离拒绝进入
  * `node_modules`（`@oxc-node/core` 也刻意放行那类文件）。`@morlay/dsh-oxc-node` 就是为此存在的：
  * 它自己注册 hooks、直接调 `oxc-transform`。
+ *
+ * 从**闭包**解析（不是仓库）：`build` 的冒烟就是这么解析的（`builder.ts` 的 `smokeClosure`）。
+ * 两边都从闭包取，才不会出现「冒烟红、preview 绿」那种两份 loader 各说各话。
+ * @param closureRoot - 闭包根（产物目录，`node_modules` 在它下面）。
+ * @returns loader 入口的绝对路径。
+ * @throws CliError 闭包里没有它（说清缺的是哪个包、找的是哪个目录）。
+ */
+export function sourceLoaderPathOf(closureRoot: string): string {
+  let entry: string | undefined;
+  try {
+    entry = createRequire(join(closureRoot, "package.json")).resolve("@morlay/dsh-oxc-node");
+  } catch {
+    entry = undefined;
+  }
+  // **只认闭包里那一份**：Node 的解析会向父目录逐级找，CLI 自己就装在仓库里——
+  // 不核对归属，闭包缺 loader 时会静默拿到仓库那份，正是这条要消掉的两种口径。
+  if (entry === undefined || !entry.startsWith(closureRoot)) {
+    throw new CliError(
+      `闭包里没有 @morlay/dsh-oxc-node（${closureRoot}/node_modules）：它是加载源码面产物必需的转译器（解析到的是 ${entry ?? "空"}）。`,
+    );
+  }
+  return entry;
+}
+
+/**
+ * 装闭包自带的那份 TS 运行时入口。
+ * @param closureRoot - 闭包根（产物目录）。
  * @throws CliError 装不上（缺依赖时要说清是哪一步）。
  */
-async function installSourceLoader(): Promise<void> {
+async function installSourceLoader(closureRoot: string): Promise<void> {
+  const entry = sourceLoaderPathOf(closureRoot);
   // 按**变量**动态 import：它只有 `register.mjs`（没有类型声明），字面量形式会让 tsc 要求一份 d.ts。
-  const entry: string = "@morlay/dsh-oxc-node";
   const failure = await import(entry).then(
     () => undefined,
     (error: unknown) => (error instanceof Error ? error.message : String(error)),

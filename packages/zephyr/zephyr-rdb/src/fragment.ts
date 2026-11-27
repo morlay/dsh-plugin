@@ -1,4 +1,5 @@
 import type { DialectName } from "./dialect.ts";
+import type { ColumnDef } from "./defs.ts";
 
 // 片段里的一步：要么是一段 SQL 文本，要么是一个绑定参数。
 // 参数不在片段里决定占位符——渲染时按方言给 `?` 或 `$n`。
@@ -11,7 +12,26 @@ export type FragPart =
 
 // SQL 片段是**惰性的迭代器**（与 Golang `sqlfrag` 的 `iter.Seq2[string, []any]` 对齐）：
 // 组合时不拼字符串，只有渲染 / 执行时才逐段展开。可重复消费（每次调用重新生成）。
-export type Fragment = () => Iterable<FragPart>;
+export interface Fragment {
+  (): Iterable<FragPart>;
+  /**
+   * 这条语句返回的列声明（别名 → 列定义）。
+   *
+   * 读路径用它在**执行层**归一值：同一列走 `select`、`RETURNING`、`read` 得到同一种 JS 类型。
+   * 手写片段通常没有它（SQL 文本里看不出列类型），那些值原样返回驱动给的样子。
+   */
+  readonly columns?: Readonly<Record<string, ColumnDef>> | undefined;
+}
+
+// 给片段带上列声明：`select` 的投影由此把类型一路带到执行层（值归一的唯一 home 在这里）。
+export function withColumns(
+  source: Fragment,
+  columns: Readonly<Record<string, ColumnDef>>,
+): Fragment {
+  const wrapped: Fragment = () => source();
+  Object.defineProperty(wrapped, "columns", { value: columns, configurable: true });
+  return wrapped;
+}
 
 // 一段纯文本；`only` 限定只在某个方言里出现（SQLite 不支持的行锁等）。
 export function text(value: string, options: { only?: DialectName } = {}): Fragment {

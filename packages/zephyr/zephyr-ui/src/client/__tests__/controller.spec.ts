@@ -94,7 +94,9 @@ describe("行配置控制器", () => {
         }),
       ),
     ]);
-    const scope = new ConfigFormInMemory({ value: { retry: 1, tags: ["a", "b"], models: { chat: "m" } } });
+    const scope = new ConfigFormInMemory({
+      value: { retry: 1, tags: ["a", "b"], models: { chat: "m" } },
+    });
     const { state } = mounted("row", scope, describeFace);
 
     expect(state()).toMatchObject({
@@ -233,10 +235,14 @@ describe("行配置控制器", () => {
 
   test("schema rehydrate 不了或段根不是对象时不给页面", () => {
     const broken = fakeDescribe([{ ...view("row", z.object({})), schema: "nonsense" as never }]);
-    expect(mounted("row", new ConfigFormInMemory(), broken).state()).toMatchObject({ configured: false });
+    expect(mounted("row", new ConfigFormInMemory(), broken).state()).toMatchObject({
+      configured: false,
+    });
 
     const notObject = fakeDescribe([view("row", z.string())]);
-    expect(mounted("row", new ConfigFormInMemory(), notObject).state()).toMatchObject({ configured: false });
+    expect(mounted("row", new ConfigFormInMemory(), notObject).state()).toMatchObject({
+      configured: false,
+    });
   });
 
   test("secret 槽按路径标出来（值本身不回传）", () => {
@@ -276,7 +282,9 @@ describe("字段的候选值", () => {
       ),
     });
     const describeFace = fakeDescribe([view("session-mode", schema)]);
-    const scope = new ConfigFormInMemory({ value: { models: { coding: { provider: "a", model: "m1" } } } });
+    const scope = new ConfigFormInMemory({
+      value: { models: { coding: { provider: "a", model: "m1" } } },
+    });
     const { controller, state } = mounted("session-mode", scope, describeFace, {
       selectFor: (path) => {
         if (path.length !== 3) return undefined;
@@ -439,7 +447,9 @@ describe("按 role 认领的候选源", () => {
       ),
     });
     const describeFace = fakeDescribe([view("session-mode", schema)]);
-    const scope = new ConfigFormInMemory({ value: { models: { coding: { provider: "a", model: "m1" } } } });
+    const scope = new ConfigFormInMemory({
+      value: { models: { coding: { provider: "a", model: "m1" } } },
+    });
     // 具名源是业务注册的：这里给两个，第二个声明依赖 provider。
     const sources: Record<string, SelectSpec> = {
       "llm-providers": { options: () => [{ value: "a" }, { value: "b" }] },

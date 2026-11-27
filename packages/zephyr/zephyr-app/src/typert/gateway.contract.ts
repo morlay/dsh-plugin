@@ -25,9 +25,7 @@ export type InvokeRemoteRequest = Parameters<UpstreamGateway["invoke"]>[0];
  * 手抄过一次（`agentId: string`），而上游是 branded 的 `RemoteEventAgentId`——同名不同型，
  * 只核键的守卫看不见（严格守卫一开就报 `getPendingRemoteEvents`）。
  */
-export type PendingRemoteEventInfo = ReturnType<
-  UpstreamGateway["getPendingRemoteEvents"]
->[number];
+export type PendingRemoteEventInfo = ReturnType<UpstreamGateway["getPendingRemoteEvents"]>[number];
 
 /** 一段流：逐帧给出、带取消。 */
 export type RemoteStream = AsyncIterable<unknown>;

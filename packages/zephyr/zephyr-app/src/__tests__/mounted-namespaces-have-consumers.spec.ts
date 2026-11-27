@@ -20,7 +20,8 @@ const CONSUMERS: Readonly<Record<string, string>> = {
   subagents: "dsh-conversation 的 remote-session（whenNamespace: subagents）",
   sessionReferenceResolver: "上游 ui-reference（remote.sessionReferenceResolver）",
   commands: "上游 ui-commands（remote.commands）",
-  workspaceFiles: "上游 ui-sidebar-documentpreview / ui-open-in-app（inject: remote.workspaceFiles）",
+  workspaceFiles:
+    "上游 ui-sidebar-documentpreview / ui-open-in-app（inject: remote.workspaceFiles）",
   workspace: "上游 ClientWorkspaceModel 与我们的 workspace-controller（remote.workspace）",
   terminal: "我们的终端消费方（remote.terminal.attach）",
 };
@@ -34,7 +35,8 @@ async function walkSources(onFile: (file: string, text: string) => void): Promis
   const walk = async (dir: string): Promise<void> => {
     const entries = await readdir(dir, { withFileTypes: true });
     for (const entry of entries) {
-      if (entry.name === "node_modules" || entry.name === "dist" || entry.name === "target") continue;
+      if (entry.name === "node_modules" || entry.name === "dist" || entry.name === "target")
+        continue;
       if (entry.name === "__tests__") continue;
       const file = join(dir, entry.name);
       if (entry.isDirectory()) await walk(file);
@@ -48,7 +50,9 @@ async function walkSources(onFile: (file: string, text: string) => void): Promis
 async function groupNamesOfContracts(): Promise<Map<string, string>> {
   const found = new Map<string, string>();
   await walkSources((_file, text) => {
-    for (const match of text.matchAll(/@RemoteGroup\(\{ name: "([^"]+)" \}\)[\s\S]{0,200}?class (\w+)/g)) {
+    for (const match of text.matchAll(
+      /@RemoteGroup\(\{ name: "([^"]+)" \}\)[\s\S]{0,200}?class (\w+)/g,
+    )) {
       const [, group, cls] = match;
       if (group !== undefined && cls !== undefined) found.set(cls, group);
     }

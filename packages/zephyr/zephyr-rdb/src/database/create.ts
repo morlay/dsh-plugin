@@ -1,6 +1,7 @@
-import type { Catalog, TableDef } from "../defs.ts";
+import type { Catalog, ColumnDef, TableDef } from "../defs.ts";
 import { createDialect, type Dialect } from "../dialect.ts";
 import { render, type Fragment } from "../fragment.ts";
+import { normalizeValue } from "../table/normalize.ts";
 import { indexCatalog, type CatalogIndex } from "../catalog.ts";
 import { createTableHandle } from "../table/handle.ts";
 import { canceledError, classifyError } from "../error.ts";
@@ -114,12 +115,23 @@ export function createDatabase(
       throw classifyError(error, dialect.name);
     }
   };
+  // 片段声明了列定义时按声明归一（与 `RETURNING` 同一个 house 的 `normalizeValue`）：
+  // 同一列走 `select` / `RETURNING` / `read` 得到同一种 JS 类型，调用方不必知道驱动给了什么。
+  const normalizeRow = (columns: Readonly<Record<string, ColumnDef>>, row: unknown): unknown => {
+    if (row === null || typeof row !== "object") return row;
+    const record = row as Record<string, unknown>;
+    for (const [alias, column] of Object.entries(columns)) {
+      if (alias in record) record[alias] = normalizeValue(column, record[alias]);
+    }
+    return record;
+  };
   // 流式读的观测：完成、出错或调用方提前 break 都发一条（带实际消费的行数）。
   const observeStream = async function* <T>(
     query: Fragment,
     queryOptions: QueryOptions | undefined,
   ): AsyncIterable<T> {
     const rendered = render(query, dialect.name);
+    const columns = query.columns;
     const started = performance.now();
     let rows = 0;
     let failure: unknown;
@@ -133,7 +145,7 @@ export function createDatabase(
       for await (const row of source) {
         throwIfAborted(queryOptions?.signal);
         rows += 1;
-        yield row as T;
+        yield (columns === undefined ? row : normalizeRow(columns, row)) as T;
       }
     } catch (error) {
       failure = error;

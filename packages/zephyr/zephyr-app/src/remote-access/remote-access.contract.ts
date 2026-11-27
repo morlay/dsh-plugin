@@ -39,4 +39,6 @@ type Upstream = InstanceType<typeof RemoteAccessService>;
  * TS2720（"Did you mean to extend … and inherit its members as a subclass?"）。签名守卫在这里等价：
  * 漏成员或签名对不上，编译期都会报出成员名（诊断的第二行）。
  */
-export type RemoteAccessCovered = AssertTrue<AssertCoveredStrict<InstanceType<typeof RemoteAccessService>, RemoteAccess>>;
+export type RemoteAccessCovered = AssertTrue<
+  AssertCoveredStrict<InstanceType<typeof RemoteAccessService>, RemoteAccess>
+>;

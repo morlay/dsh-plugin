@@ -619,10 +619,7 @@ async function hasModuleSyntax(entry: string): Promise<boolean> {
  * @param external - 外置名单。
  * @returns 是否外置。
  */
-function isExternalSpecifier(
-  specifier: string,
-  external: readonly (string | RegExp)[],
-): boolean {
+function isExternalSpecifier(specifier: string, external: readonly (string | RegExp)[]): boolean {
   return external.some((entry) =>
     typeof entry === "string" ? entry === specifier : entry.test(specifier),
   );

@@ -26,5 +26,8 @@ export function provideLocalRemote(
   // `config` 就是构造函数那**一个**实参：两个执行面装在一个对象里（类行的造法只有一种）。
   const faces = { call, ...(openStream === undefined ? {} : { openStream }) };
   // 两行一起给：`LocalRemote` 是上游组的注册表适配，`LocalTransportDefault` 是传输。
-  return [...provideLocalTransport(faces), { provide: LocalRemote, config: faces }] as readonly ProviderEntry[];
+  return [
+    ...provideLocalTransport(faces),
+    { provide: LocalRemote, config: faces },
+  ] as readonly ProviderEntry[];
 }

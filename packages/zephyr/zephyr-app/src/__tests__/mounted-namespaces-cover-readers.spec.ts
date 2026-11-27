@@ -21,7 +21,8 @@ import { describe, expect, test } from "@morlay/zephyr/testing";
  * 这些组的 descriptor 来自上游（`TYPERT_REMOTE` 产物），不是我们的契约，所以扫源码推不出组名。
  */
 const UPSTREAM_MOUNTED: Readonly<Record<string, string>> = {
-  session: "dsh-session 的 client 行 `$mount(SESSION_CONTROLLER_REMOTE)`（上游 session-controller）",
+  session:
+    "dsh-session 的 client 行 `$mount(SESSION_CONTROLLER_REMOTE)`（上游 session-controller）",
   agentTeams: "dsh-agent-team 的 ui 行自己挂上游那份（`agent-team.ui.ts` 的 onInit：先挂面再装行）",
 };
 
@@ -44,7 +45,9 @@ describe("`remote.<组>` 的读与挂", () => {
     const contractGroups = new Map<string, string>();
     const mounted = new Set<string>();
     await walkSources((_file, text) => {
-      for (const match of text.matchAll(/@RemoteGroup\(\{ name: "([^"]+)" \}\)[\s\S]{0,200}?class (\w+)/g)) {
+      for (const match of text.matchAll(
+        /@RemoteGroup\(\{ name: "([^"]+)" \}\)[\s\S]{0,200}?class (\w+)/g,
+      )) {
         const [, group, cls] = match;
         if (group !== undefined && cls !== undefined) contractGroups.set(cls, group);
       }

@@ -20,7 +20,8 @@ import type { LocalRemoteFaces, StreamOpener } from "./local-remote.ts";
 function faceOf(faces: LocalRemoteFaces): RemoteTransportFace {
   const openStream: StreamOpener | undefined = faces.openStream;
   return {
-    invoke: async (endpoint, payload, signal) => await faces.call(endpoint, argsOf(payload), signal),
+    invoke: async (endpoint, payload, signal) =>
+      await faces.call(endpoint, argsOf(payload), signal),
     openStream: (endpoint, payload, signal): RemoteStreamFace => {
       if (openStream === undefined) throw new Error(`[transport] ${endpoint} 没有接流式执行面`);
       const source = openStream(endpoint, argsOf(payload), signal);
@@ -36,7 +37,9 @@ function faceOf(faces: LocalRemoteFaces): RemoteTransportFace {
  */
 function argsOf(payload: object): Readonly<Record<string, unknown>> {
   const args = (payload as { readonly args?: unknown }).args;
-  return typeof args === "object" && args !== null ? (args as Readonly<Record<string, unknown>>) : {};
+  return typeof args === "object" && args !== null
+    ? (args as Readonly<Record<string, unknown>>)
+    : {};
 }
 
 /** 进程内传输（测试 / 无 wire 的装配用）。 */

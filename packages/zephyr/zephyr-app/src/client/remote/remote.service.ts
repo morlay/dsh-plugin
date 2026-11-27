@@ -505,7 +505,9 @@ export class RemoteDefault extends Remote {
           // 上游 unary 方法在 descriptor 上声明了 `cancellation` 时，宿主 handler 会读 `signal.aborted`；
           // 调用方给了就用它的，没给就铸一个「永不 abort」的（**不补超时**：上游没要求，超时会误杀长跑调用）。
           const needsSignal = this.cancellations.has(endpoint);
-          const callerSignal = needsSignal ? (args[declared.length] as AbortSignal | undefined) : undefined;
+          const callerSignal = needsSignal
+            ? (args[declared.length] as AbortSignal | undefined)
+            : undefined;
           const signal = needsSignal ? (callerSignal ?? new AbortController().signal) : undefined;
           const value = await this.transport.invoke(endpoint, { args: namedArgsOf(args) }, signal);
           // 幂等：传输实现（测试替身、本地直连）可能已经给了 `RemoteResult`，别包第二层。

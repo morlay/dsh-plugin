@@ -262,7 +262,7 @@ PostgreSQL 门控的用例自动跳过（照源包的 `describe.skipIf` 门控�
 - 不做 ORM 的关系映射、查询缓存、跨库事务编排；`raw(sql, params)` 是唯一的逃生口。
 
 设计与取舍见 [`.agents/designs/`](./.agents/designs)：
-[`20261120-完整库设计.md`](./.agents/designs/20261120-完整库设计.md)、
-[`20261103-业务侧接口与不做项.md`](./.agents/designs/20261103-业务侧接口与不做项.md)、
-[`20261103-文件内分层.md`](./.agents/designs/20261103-文件内分层.md)、
-[`20261120-读写通道的作用域与失败面.md`](./.agents/designs/20261120-读写通道的作用域与失败面.md)。
+[完整库设计](./.agents/designs/20261120-完整库设计.md)、
+[业务侧接口与不做项](./.agents/designs/20261103-业务侧接口与不做项.md)、
+[文件内分层](./.agents/designs/20261103-文件内分层.md)、
+[读写通道的作用域与失败面](./.agents/designs/20261120-读写通道的作用域与失败面.md)。

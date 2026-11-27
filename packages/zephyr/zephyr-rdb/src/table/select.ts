@@ -1,11 +1,18 @@
-import type { TableDef } from "../defs.ts";
+import type { ColumnDef, TableDef } from "../defs.ts";
 import { assertSupported } from "../dialect.ts";
-import { concat, fragment, only, readBigInts, text, type Fragment } from "../fragment.ts";
+import {
+  concat,
+  fragment,
+  only,
+  readBigInts,
+  text,
+  withColumns,
+  type Fragment,
+} from "../fragment.ts";
 import { and, columnSql, type ColumnRef, type Condition, type ExprOperand } from "../expr.ts";
 import { forUpdate as forUpdateSql, withCtes, type Cte } from "../compound.ts";
 import type { Database } from "../database/types.ts";
 import type { Aggregate, Projection } from "./types.ts";
-import { normalizeValue } from "./normalize.ts";
 
 // 表达式的片段：方言相关的表达式自带片段，普通的按 `sql` + 绑定参数编。
 function exprFragment(expression: ExprOperand): Fragment {
@@ -98,16 +105,17 @@ export function selectQuery<T>(
     offset?: number | undefined;
   } = { joins: [], ctes: [], distinct: false, order: [], group: [] };
 
-  // 结果行的值归一：`bigint` 与 `boolean` 统一成声明给调用方的 JS 类型。
-  // SQLite 的 INTEGER 由驱动给 number（BOOLEAN 也一样给 0/1），PostgreSQL 的 int8 已经是 BigInt、
-  // BOOLEAN 已经是 true/false——读出来的类型不能跟着驱动走，否则同一份表定义在两种方言下值类型不同。
-  const normalize = (row: Record<string, unknown>): T => {
+  // 投影里能指出列定义的那些别名（别名 → 列定义）：随片段带到执行层，值归一在**那一处**发生。
+  // 表达式列（`count()` / `sum()` 之类）没有列定义，原样返回驱动给的值。
+  const columnsOfProjection = (): Record<string, ColumnDef> => {
+    const columns: Record<string, ColumnDef> = {};
     for (const [alias, entry] of Object.entries(projection)) {
       if (entry.kind !== "column") continue;
       const owner = entry.table === undefined ? table : tableOf(entry.table);
-      row[alias] = normalizeValue(owner?.columns[entry.name], row[alias]);
+      const column = owner?.columns[entry.name];
+      if (column !== undefined) columns[alias] = column;
     }
-    return row as T;
+    return columns;
   };
 
   const tableOf = (name: string): TableDef | undefined => {
@@ -187,7 +195,11 @@ export function selectQuery<T>(
     if (state.lock !== undefined) parts.push(state.lock);
     const statement = withCtes(state.ctes, concat(parts, " "));
     // 投影里有 bigint 列时整条语句按 BigInt 读；其它 INTEGER 列（integer / boolean）由归一还原。
-    return Object.keys(projection).some(isBigintColumn) ? readBigInts(statement) : statement;
+    const marked = Object.keys(projection).some(isBigintColumn)
+      ? readBigInts(statement)
+      : statement;
+    // 列定义随片段走：`database.read(query.toFragment())` 与 `for await (query)` 得到同一套值类型。
+    return withColumns(marked, columnsOfProjection());
   };
 
   const query: SelectQuery<T> = {
@@ -235,9 +247,9 @@ export function selectQuery<T>(
     },
     toFragment,
     async *[Symbol.asyncIterator]() {
-      for await (const row of database.iterate<Record<string, unknown>>(toFragment())) {
-        yield normalize(row);
-      }
+      // 值归一不在这里：片段带着列定义，执行层（`database.iterate`）统一归一——
+      // 同一个 home，三条路径（投影 / `RETURNING` / `read`）才可能给出同一种类型。
+      for await (const row of database.iterate<T>(toFragment())) yield row;
     },
   };
   return query;
