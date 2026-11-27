@@ -41,10 +41,6 @@ export {
   type SessionEditorTranslate,
 } from "./session-editor/locales.ts";
 export { SessionEditorStore } from "./session-editor/session-editor.store.ts";
-export { SessionEditorEndpointClient } from "./session-editor/session-editor-endpoint.client.ts";
 export { SessionAdminEndpointClient } from "./conversation-manager/session-admin-endpoint.client.ts";
-export type {
-  EditableMessageBlock,
-  SessionEditorFace,
-} from "./session-editor/session-editor.face.ts";
+export type { SessionEditorFace } from "./session-editor/session-editor.face.ts";
 export { UserMessageNodeView } from "./session-editor/user-message.view.tsx";

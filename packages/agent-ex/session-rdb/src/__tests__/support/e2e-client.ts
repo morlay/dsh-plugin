@@ -1,4 +1,4 @@
-// 全链路用例的**浏览器半**装配（薄封装）：真 store + 真端点客户端 + 真「进程内传输」（`LocalRemote`）。
+// 全链路用例的**浏览器半**装配（薄封装）：真 store + 上游端点客户端 + 真「进程内传输」（`LocalRemote`）。
 //
 // 换掉的只有「怎么到达宿主」——线上是 mux socket，这里是同一进程里的 `RemoteHandlers.invoke`
 // （仓库认可的传输接缝，`@morlay/zephyr-app/testing` 的 `clientWithTransport`）。业务侧全是真实现。
@@ -12,7 +12,6 @@ import { Locale, Remote } from "@morlay/zephyr-app/client";
 import { clientWithTransport } from "@morlay/zephyr-app/testing";
 import { SessionEditorStore } from "../../ui/session-editor/session-editor.store.ts";
 import { SessionEndpointClient } from "@morlay/dsh-session/ui";
-import { SessionEditorEndpointClient } from "../../ui/session-editor/session-editor-endpoint.client.ts";
 import { NS, zh } from "../../ui/session-editor/locales.ts";
 import type { SessionEditorKey } from "../../ui/session-editor/locales.ts";
 import { mountRows, type MountedRows, type RowEntry } from "./base.ts";
@@ -101,8 +100,7 @@ export async function startClient(host: App): Promise<Client> {
   const rows = [
     { provide: SessionController, useValue: composer },
     { provide: Locale, useValue: localeStub },
-    SessionEditorEndpointClient,
-    // 分叉直连上游 `session/fork`：这一行负责 `$mount` 上游那份 descriptor，`remote.session` 才有面。
+    // 三个动作都直连上游：这一行负责 `$mount` 上游 `session` 那份 descriptor（`remote.session` 才有面）。
     SessionEndpointClient,
     SessionEditorStore,
   ] as readonly RowEntry[];

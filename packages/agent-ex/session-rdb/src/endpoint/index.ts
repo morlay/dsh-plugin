@@ -7,7 +7,6 @@
 export type { SessionStoreFailure } from "../contract/session-failure.contract.ts";
 export * from "./branch.ts";
 export * from "./session-admin-endpoint.ts";
-export * from "./session-editor-endpoint.ts";
-// 分支面的配平算法（两端都要的纯函数）在这里；**契约本身**（`SessionBranch` 等数据层原语）走
+// 配平算法（两端都要的纯函数）在这里；**数据层原语**（会话日志的读写面）走
 // `@morlay/session-rdb/contract`——在这里转出等于给同一批符号造第二个 home。
 export * from "./balance.ts";

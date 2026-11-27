@@ -6,7 +6,6 @@ import {
   SESSION_FORMAT_VERSION,
   SessionId,
   sessionFormatLogFilename,
-  type SessionEvent,
 } from "@morlay/dsh-session/contract";
 import { SessionPersistence } from "@morlay/dsh-session-persistence";
 import { RemoteHandlers } from "@morlay/zephyr-app";
@@ -14,15 +13,11 @@ import type { RemoteResultWire } from "@morlay/zephyr-app/remote";
 import { strToU8 } from "fflate";
 import { describe, expect, test } from "@morlay/session-rdb/testing";
 import { onTestFinished } from "vitest";
-import { SessionControllerService } from "@morlay/dsh-conversation/contract";
-import { mountRows } from "../../__tests__/support/base.ts";
-import { rows, startHarness } from "../../__tests__/support/host.ts";
+import { startHarness } from "../../__tests__/support/host.ts";
 import { openInitializedSqlite } from "../../__tests__/support/sqlite.ts";
 import { zipOf } from "../../__tests__/support/zip.ts";
 import {
-  headerEvent,
   meta,
-  oneTurnLog,
   oneTurnLogStepFirst,
   turnLog,
   twoTurnLog,
@@ -88,181 +83,7 @@ async function corruptEvent(entry: Wired, id: string, seq: number): Promise<void
   }
 }
 
-// 「没有可用的重放入口」这条路径要先过「能不能重放」的模型配置检查（装配里已有目录行，见
-// `SessionAgentControlDefault`）：给种子补一条请求头，判据才落在「没有重放入口」这个码上。
-function withModelConfig(log: readonly SessionEvent[]): SessionEvent[] {
-  return [...log, headerEvent(log.length)];
-}
-
-describe("sessionEditor 组", () => {
-  // edit 现在走「派生」：不再就地截断，父会话的日志在任何失败下都不被动。
-  test("edit 派生失败时父会话日志一条都不动（不再就地截断）", async () => {
-    const entry = await start();
-    await seed(entry, "edit-target", oneTurnLogStepFirst());
-    const before = (
-      await (async () => {
-        const reader = await entry.persistence.open(SessionId("edit-target"), "read");
-        try {
-          return (await reader.read()).events;
-        } finally {
-          await reader.close();
-        }
-      })()
-    ).map((event) => event.seq);
-
-    const result = await entry.handlers.invoke("sessionEditor/edit", {
-      request: {
-        sessionId: "edit-target",
-        eventSeq: 2,
-        blockIndex: 0,
-        text: "改过的输入",
-        cascade: "drop",
-      },
-    });
-
-    // 派生在本装配里起不来（替身 controller 不建真会话）：显式失败，而不是「截断了却没写回」。
-    expect(errorCodeOf(result), "派生失败要带域码").toBeDefined();
-    const after = await (async () => {
-      const reader = await entry.persistence.open(SessionId("edit-target"), "read");
-      try {
-        return (await reader.read()).events;
-      } finally {
-        await reader.close();
-      }
-    })();
-    expect(
-      after.map((event) => event.seq),
-      "父会话日志必须一条不动",
-    ).toEqual(before);
-  });
-
-  test("rewind 截断到指定边界，响应里没有排队条数", async () => {
-    const entry = await start();
-    await seed(entry, "rewind-target");
-
-    const result = await entry.handlers.invoke("sessionEditor/rewind", {
-      request: { sessionId: "rewind-target", toBoundary: 5 },
-    });
-
-    expect(valueOf<{ queuedTurns: number }>(result).queuedTurns).toBe(0);
-    const reader = await entry.persistence.open(SessionId("rewind-target"), "read");
-    const events = (await reader.read()).events;
-    await reader.close();
-    expect(events.map((event) => event.seq)).toEqual([0, 1, 2, 3, 4, 5]);
-  });
-
-  // fork 的执行体是上游 `session/fork`：这里判的是**这一段转发**（请求原样递过去、响应回来的 id 照传），
-  // 上游那条链自己的语义由 `session-editor.fork.spec` 的全链路判据钉（它装真 `provideApiSession()`）。
-  test("fork 把请求原样转给上游，响应里给上游铸的会话 id", async () => {
-    const seen: unknown[] = [];
-    const app = await mountRows([
-      ...rows,
-      {
-        provide: SessionControllerService,
-        useValue: {
-          fork: async (request: unknown) => {
-            seen.push(request);
-            return { sessionId: "upstream-child" };
-          },
-        },
-      },
-    ]);
-    onTestFinished(() => app.dispose());
-    const entry = {
-      handlers: app.get(RemoteHandlers),
-      persistence: app.get(SessionPersistence),
-    };
-    await seed(entry, "fork-target", oneTurnLogStepFirst());
-
-    const result = await entry.handlers.invoke("sessionEditor/fork", {
-      request: { sessionId: "fork-target", atSeq: 4 },
-    });
-
-    expect(valueOf<{ sessionId: string }>(result).sessionId).toBe("upstream-child");
-    expect(seen).toEqual([{ sessionId: "fork-target", atSeq: 4 }]);
-  });
-
-  test("业务失败包成 `ok: false`，错误码带到 wire 上", async () => {
-    const entry = await start();
-
-    const result = await entry.handlers.invoke("sessionEditor/edit", {
-      request: {
-        sessionId: "absent",
-        eventSeq: 2,
-        blockIndex: 0,
-        text: "x",
-        cascade: "truncate",
-      },
-    });
-
-    expect(errorCodeOf(result)).toBe("gateway/invoke-failed");
-  });
-
-  test("recall 撤回一条用户消息（首轮退到 -1，日志清空）", async () => {
-    const entry = await start();
-    await seed(entry, "recall-target", oneTurnLogStepFirst());
-
-    const result = await entry.handlers.invoke("sessionEditor/recall", {
-      request: { sessionId: "recall-target", eventSeq: 2 },
-    });
-
-    expect(valueOf<{ sessionId: string }>(result).sessionId).toBe("recall-target");
-    const reader = await entry.persistence.open(SessionId("recall-target"), "read");
-    const events = (await reader.read()).events;
-    await reader.close();
-    expect(events).toEqual([]);
-  });
-
-  test("没有重放入口时 retry 不截断日志：显式失败带码", async () => {
-    const entry = await start();
-    await seed(entry, "retry-target", withModelConfig(twoTurnLog()));
-
-    const result = await entry.handlers.invoke("sessionEditor/retry", {
-      request: { sessionId: "retry-target", turn: 2, cascade: "truncate" },
-    });
-
-    expect(errorCodeOf(result)).toBe("SESSION_EDITOR_REPLAY_UNAVAILABLE");
-
-    const reader = await entry.persistence.open(SessionId("retry-target"), "read");
-    const events = (await reader.read()).events;
-    await reader.close();
-    expect(events).toHaveLength(13);
-  });
-});
-
 describe("sessionAdmin 组", () => {
-  // 列表按「最近活动」倒序（`f_last_event_at`）：编辑动作只截断日志、不改这一列的话，被改动的会话会按
-  // **创建时间**沉到列表后面——现场就是「重试过的会话掉进折叠的其余会话里」。
-  test("rewind 之后被改动的会话在 rows 里排到最前", async () => {
-    const entry = await start();
-    // older：事件时间 0..5；newer：事件时间 0..11（同一份 `meta.createdAt`，靠最后事件时间分先后）。
-    await seed(entry, "row-older", withModelConfig(oneTurnLog()));
-    await seed(entry, "row-newer", withModelConfig(twoTurnLog()));
-
-    const orderOf = async (): Promise<string[]> => {
-      const value = valueOf<{ items: { sessionId: string }[] }>(
-        await entry.handlers.invoke("sessionAdmin/rows", { request: { page: 1, pageSize: 10 } }),
-      );
-      return value.items.map((item) => item.sessionId);
-    };
-
-    expect(await orderOf(), "先决条件：newer 的活动时间更晚").toEqual(["row-newer", "row-older"]);
-
-    // 没有运行中的 agent 也能跑的动作：截断一次日志（不改「创建时间」，只让最近活动前进）。
-    expect(
-      errorCodeOf(
-        await entry.handlers.invoke("sessionEditor/rewind", {
-          request: { sessionId: "row-older", toBoundary: 5 },
-        }),
-      ),
-    ).toBeUndefined();
-
-    expect(await orderOf(), "改动是「现在」发生的活动，列表要按它重新排序").toEqual([
-      "row-older",
-      "row-newer",
-    ]);
-  });
-
   test("rows 给出会话行（含标题与归档标记）并按页返回", async () => {
     const entry = await start();
     await seed(entry, "row-1");

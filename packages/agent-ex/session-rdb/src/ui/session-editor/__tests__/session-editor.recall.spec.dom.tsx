@@ -1,17 +1,13 @@
-// **撤回的全链路**：happy-dom 里真点「编辑」→「撤回并编辑」→ 真 wire（`sessionEditor/recall`）→ 真会话库。
+// **撤回的全链路**：happy-dom 里真点「编辑」→「撤回并编辑」→ store → 三个上游 remote（空前缀走
+// `session/create`，再 `session/prompt` + `workspace/archiveSession`）→ 真会话库。
 //
-// 判据全部**读库**：日志截到边界、投影检查点（`sessionProjectionCache`）的水位同步前进、
-// **重开实例**后仍是撤回后的样子（撤回是持久化事实，不是内存状态）。
+// 判据全部**读库**：父会话一条不动（旧实现会把日志截到边界）、子会话是**全新的空会话**（不含要撤的那条）、
+// 重放进去的是草稿。
 import { SessionId } from "@morlay/dsh-session/contract";
-import { DatabaseSync } from "node:sqlite";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { fireEvent, screen } from "@testing-library/react";
 import { describe, expect, test } from "@morlay/session-rdb/testing";
 import { onTestFinished } from "vitest";
-import { SessionProjectionCacheRdb } from "@morlay/session-rdb";
-import { startClient } from "../../../__tests__/support/e2e-client.ts";
+import { startClient, type Client } from "../../../__tests__/support/e2e-client.ts";
 import { startHost, type Host } from "../../../__tests__/support/e2e-host.ts";
 import { nodeOf, renderUserMessage } from "../../../__tests__/support/e2e-render.tsx";
 import { waitFor } from "../../../__tests__/support/wait.ts";
@@ -23,90 +19,98 @@ function threeTurnLog() {
 }
 
 const seqsOf = (events: readonly { seq: unknown }[]): number[] =>
-  events.map((e) => e.seq as number);
+  events.map((event) => event.seq as number);
 
-// 检查点行里的水位（`turnOutline` 这一行就是消息流折叠的位置）。
-function watermarkOf(dbPath: string, id: string): number | undefined {
-  const db = new DatabaseSync(dbPath);
-  try {
-    const row = db
-      .prepare(
-        "SELECT f_seq FROM t_session_projcache_row WHERE f_session_id = ? AND f_key = 'turnOutline'",
-      )
-      .get(id) as { f_seq: number } | undefined;
-    return row?.f_seq;
-  } finally {
-    db.close();
-  }
+interface Inserted {
+  readonly content?: readonly { readonly type?: string; readonly text?: string }[];
+  readonly source?: { readonly kind?: string; readonly rpcId?: string };
 }
 
-function outlineOf(host: Host, id: string): number[] | undefined {
-  const cache = host.ctx.get("sessionProjectionCache") as SessionProjectionCacheRdb | undefined;
-  const header = host.ctx.sessions.get(SessionId(id))?.header ?? meta(id, "/work");
-  const outline = cache?.cachedSnapshot(header)?.values["turnOutline"];
-  return Array.isArray(outline)
-    ? outline.map((entry) => (entry as { turn: number }).turn)
-    : undefined;
+function insertedOf(events: readonly { type: string; data: unknown }[]): Inserted[] {
+  return events.flatMap((event) =>
+    event.type !== "agent/inbox/spliced"
+      ? []
+      : ((event.data as { inserted?: readonly Inserted[] }).inserted ?? []),
+  );
+}
+
+const textOf = (message: Inserted | undefined): string =>
+  (message?.content ?? []).map((block) => block.text ?? "").join("");
+
+// live 写路径是异步批量：读库前先把所有 live 会话的缓冲排空。
+async function flushAll(host: Host): Promise<void> {
+  for (const live of host.ctx.sessions.list()) await host.ctx.sessions.flush(live);
+}
+
+// 派生出来的那个会话（排除父会话）：id 由服务端铸，只能从库里找。
+async function childIdOf(host: Host, parentId: string): Promise<string> {
+  const rows = await waitFor(
+    async () => {
+      await flushAll(host);
+      return await host.persistence.list();
+    },
+    (rows) => rows.some((row) => String(row.header.id) !== parentId),
+    "撤回没有在库里落下子会话",
+  );
+  return String(rows.find((row) => String(row.header.id) !== parentId)?.header.id);
+}
+
+async function boot(id: string): Promise<{ host: Host; client: Client }> {
+  const host = await startHost({ apiSession: true });
+  onTestFinished(() => host.dispose());
+  const live = host.ctx.sessions.create(SessionId(id), {
+    meta: meta(id, "/work"),
+    seed: threeTurnLog(),
+  });
+  await host.ctx.sessions.flush(live);
+  const client = await startClient(host.app);
+  onTestFinished(() => client.dispose());
+  return { host, client };
 }
 
 describe("撤回：点编辑 → 撤回并编辑", () => {
   test(
-    "日志截到边界、检查点水位同步前进、重开实例后仍是撤回后的样子",
+    "父会话一条不动、子会话是全新的空会话、重放的是草稿",
     { timeout: 90_000 },
     async () => {
-      // 数据根由**用例**持有：撤回要验「重开实例」，第一次 dispose 不能把库删掉。
-      const root = await mkdtemp(join(tmpdir(), "better-session-recall-"));
-      onTestFinished(() => rm(root, { recursive: true, force: true }));
-      const host = await startHost({ root });
-      onTestFinished(() => host.dispose());
-      const id = "recall-target";
-      const live = host.ctx.sessions.create(SessionId(id), {
-        meta: meta(id, "/work"),
-        seed: threeTurnLog(),
-      });
-      await host.ctx.sessions.flush(live);
-      host.agentDirectory.attach(live);
-      const client = await startClient(host.app);
-      onTestFinished(() => client.dispose());
+      const parentId = "recall-target";
+      const { host, client } = await boot(parentId);
+      const before = await host.eventsOf(parentId);
+      // 三轮（seq 0..17）+ 上游补的一条 session/end-seed（seq 18）。
+      expect(seqsOf(before)).toEqual([
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18,
+      ]);
 
-      // 撤回前：检查点把三轮都折进去了（水位在最后一条 turn/end 上）。
-      const beforeWatermark = await waitFor(
-        () => watermarkOf(host.dbPath, id),
-        (seq) => seq !== undefined && seq >= 17,
-        "撤回前检查点没有写到位",
-      );
-      if (beforeWatermark === undefined) throw new Error("撤回前检查点没有写到位");
-      expect(outlineOf(host, id)).toEqual([1, 2, 3]);
-
-      const before = await host.eventsOf(id);
-      renderUserMessage({ node: nodeOf(before, 8), face: client.store.faceOf(id) });
+      // 撤**第一条**消息：它的轮起点就是 seq 0，所以是空前缀（走 create，全新会话）。
+      renderUserMessage({ node: nodeOf(before, 2), face: client.store.faceOf(parentId) });
       fireEvent.click(screen.getByLabelText("编辑"));
       fireEvent.click(screen.getByText("撤回并编辑"));
 
-      // ① 日志截到边界：第一个回合的 turn/end 之后什么都不剩。
-      const truncated = await waitFor(
-        () => host.eventsOf(id),
-        (events) => events.length === 6,
-        "撤回没有把日志截到边界",
-      );
-      expect(seqsOf(truncated)).toEqual([0, 1, 2, 3, 4, 5]);
+      // ① 子会话在库里。
+      const childId = await childIdOf(host, parentId);
+      expect(childId).not.toBe(parentId);
+      await flushAll(host);
+      const child = await host.eventsOf(childId);
 
-      // ② 检查点**同步前进**：水位不越过新的 head，折叠结果只剩第一个回合。
-      const afterWatermark = await waitFor(
-        () => watermarkOf(host.dbPath, id),
-        (seq) => seq !== undefined && seq <= 5,
-        "撤回后检查点水位没有跟着截断（读路径会继续喂撤回前的快照）",
-      );
-      expect(afterWatermark).toBeLessThan(beforeWatermark);
-      expect(outlineOf(host, id)).toEqual([1]);
+      // ② 父会话一条不动：撤回不再就地截断（旧实现会把日志截到第一个回合的 turn/end）。
+      expect(seqsOf(await host.eventsOf(parentId))).toEqual(seqsOf(before));
 
-      // ③ 重开实例（同一个库文件）：撤回是持久化事实。
-      await host.dispose();
-      const reopened = await startHost({ root });
-      onTestFinished(() => reopened.dispose());
-      expect(seqsOf(await reopened.eventsOf(id))).toEqual([0, 1, 2, 3, 4, 5]);
-      expect(outlineOf(reopened, id)).toEqual([1]);
-      expect(watermarkOf(reopened.dbPath, id)).toBeLessThanOrEqual(5);
+      // ③ 重放的是草稿：该消息的文本原样进了子会话（带着自己铸的 requestId）。
+      const replayed = insertedOf(child);
+      expect(replayed.map(textOf)).toEqual(["turn 1 input"]);
+      expect(replayed[0]?.source?.kind).toBe("user");
+      expect(replayed[0]?.source?.rpcId).toMatch(
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u,
+      );
+
+      // 全新会话：子会话里没有父会话那些轮（要撤的那条原文不在里面）。
+      expect(child.some((event) => event.type === "user/message")).toBe(false);
+
+      // 草稿也回填到了输入框（与重放的是同一份文本）。
+      expect(client.composer.drafts).toEqual([{ sessionId: parentId, text: "turn 1 input" }]);
+
+      // 归档失败（装配里没挂 workspace 组）也不报失败：动作仍是生效的。
+      expect(screen.queryByRole("alert")).toBeNull();
     },
   );
 });

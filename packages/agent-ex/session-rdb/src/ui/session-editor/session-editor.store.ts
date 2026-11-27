@@ -1,20 +1,22 @@
 // 会话编辑的浏览器半状态：按会话懒建一个控制器，界面只拿它的那几个动作。
 //
-// 动作成功后只重建该会话的窗口（rewind 让客户端的 seq 基线失效），不整页重载；会话列表由宿主的事件流收敛。
+// 动作 = 一次派生 + N 次重放 + 一次归档，全走上游四个 remote（`session/create` · `fork` · `prompt` ·
+// `workspace/archiveSession`）；后端的 `sessionEditor/*` 中间层不再参与（锚点换算本来就只有前端知道）。
+// 成功后只重建该会话的窗口，不整页重载；会话列表由宿主的事件流收敛。
 import { inject, Injectable, Logger } from "@morlay/zephyr";
 import { SessionController } from "@morlay/dsh-conversation/contract";
 import { SessionId } from "@morlay/dsh-session/endpoint";
 import { Locale, Remote } from "@morlay/zephyr-app/client";
 import { remoteNamespaceOf } from "@morlay/zephyr-app/client/remote";
-import type { EditableMessageBlock, SessionEditorFace } from "./session-editor.face.ts";
-import { SessionEditorEndpointClient } from "./session-editor-endpoint.client.ts";
+import type { PromptContentPart } from "@morlay/dsh-session/endpoint";
+import {
+  deriveAndReplay,
+  type DeriveDeps,
+  type DerivedSession,
+  type MessageContentBlock,
+} from "./session-editor.derive.ts";
+import type { SessionEditorFace } from "./session-editor.face.ts";
 import { NS, type SessionEditorTranslate } from "./locales.ts";
-
-// 一次动作的在线结果：`ok` 是 wire 的结果封装，缺它按宿主给的原样值算成功（本地直连替身）。
-interface WireOutcome {
-  readonly ok?: boolean;
-  readonly error?: { readonly message?: string };
-}
 
 // 字典面按结构使用（字典名只在本包注册）。
 interface Dictionaries {
@@ -36,13 +38,42 @@ function serviceOf(scope: object, name: string): unknown {
   return get?.call(scope, name);
 }
 
+/**
+ * 锚点：该轮 `turn/start` 之前的那一条 seq（上游 `fork` 的 `atSeq` 是**含**切点）。
+ *
+ * `undefined` 在这里是【我们的空前缀 -> 走 `create`】，
+ * 不是上游 `fork(undefined)` 的「最新完成回合前缀」—— 这个偏移是有意的（否则「编辑第一条」没法表达）。
+ * 用 `turnStartSeq - 1` 而不是 `eventSeq - 1`：后者等于 `turn/start` 自己，会让子会话里留下一条孤立的
+ * `turn/start`（该轮的 user 被撤掉了）；`turnStartSeq - 1` 落在上一轮的 `turn/end` 上。
+ * @param turnStartSeq - 该轮 `turn/start` 的 seq。
+ * @returns `fork` 的切点；首轮（`turn/start` 就是 seq 0）给 `undefined`。
+ */
+function anchorOf(turnStartSeq: number): number | undefined {
+  return turnStartSeq === 0 ? undefined : turnStartSeq - 1;
+}
+
+/**
+ * 上游组方法的应答：`RemoteResult`（`{ ok, value }`）取 `value`，失败抛。
+ * @param result - 上游方法的原样返回值。
+ * @param what - 端点名（报错文案用）。
+ * @returns 应答里的值。
+ * @throws 上游回了失败，或应答里没有值。
+ */
+function valueOf<T>(result: unknown, what: string): T {
+  const outcome = result as
+    | { readonly ok?: boolean; readonly value?: T; readonly error?: { readonly message?: string } }
+    | undefined;
+  if (outcome === undefined) throw new Error(`${what}：没有应答`);
+  if (outcome.ok === false) throw new Error(outcome.error?.message ?? `${what} 失败`);
+  if (outcome.value === undefined) throw new Error(`${what}：没有返回值`);
+  return outcome.value;
+}
+
 @Injectable()
 export class SessionEditorStore {
-  private readonly endpoint = inject(SessionEditorEndpointClient);
-
   private readonly sessions = inject(SessionController);
 
-  /** 上游 `remote`：我们自己的组转发走 `transport`，分叉这类**上游能力**走它的 namespace 面。 */
+  /** 上游 `remote`：派生三跳都走它的 namespace 面（`session` / `workspace`）。 */
   private readonly remote = inject(Remote);
 
   private readonly logger = inject(Logger);
@@ -62,7 +93,6 @@ export class SessionEditorStore {
 
   private newController(sessionId: string): SessionEditorController {
     return new SessionEditorController(
-      this.endpoint,
       this.sessions,
       this.remote,
       this.logger,
@@ -78,7 +108,6 @@ class SessionEditorController {
   private pending = false;
 
   constructor(
-    private readonly endpoint: SessionEditorEndpointClient,
     private readonly sessions: SessionController,
     private readonly remote: Remote,
     private readonly logger: Logger,
@@ -86,77 +115,190 @@ class SessionEditorController {
     private readonly sessionId: SessionId,
   ) {
     this.face = {
-      retry: (turn, cascade) =>
-        this.mutate(() => this.endpoint.retry({ sessionId, turn, cascade })),
-      recall: (message, texts) => this.recallAndEdit(message, texts),
-      // 单跳：直接调上游 `session/fork`（`fork` 是三跳里唯一不需要 `prompt` 的那个）。
+      // 重试 = 从该轮的 `turn/start` 之前派生 + 重放这条输入：父会话一条不动（不截断、不重写）。
+      retry: (turnStartSeq, replay) =>
+        this.deriveApplied({ atSeq: anchorOf(turnStartSeq), replay: [replay] }),
+      // 撤回 = 同形：重放的草稿就是回填 composer 的那份文本（两个用处同一份，不各拼一次）。
+      recall: (texts, turnStartSeq) => this.recallAndEdit(texts, turnStartSeq),
+      // 分叉：单跳（分叉不重放、不归档），直接调上游 `session/fork`。
       fork: (atSeq) =>
-        this.mutate(async () => {
-          const result = await this.sessionFace().fork({
-            sessionId,
-            ...(atSeq === undefined ? {} : { atSeq }),
-          });
-          // 上游组方法返回 `RemoteResult`（`{ ok, value }`）：失败要抛，成功取 `value`。
-          const outcome = result as { ok?: boolean; value?: { sessionId?: unknown }; error?: { message?: string } };
-          if (outcome?.ok === false) throw new Error(outcome.error?.message ?? "分叉失败");
-          return outcome?.value?.sessionId;
-        }),
+        this.applied(async () =>
+          valueOf(await this.sessionFace().fork({ sessionId: this.sessionId, atSeq }), "session/fork"),
+        ),
       editorT: this.t,
     };
   }
 
   /**
-   * `remote.session` 那一面（上游 controller）。
+   * `remote.session` 那一面（上游 controller）：派生三跳里的 `create` / `fork` / `prompt` 都在它上面。
    *
-   * `fork` 直接调它：分叉是**上游能力**，不必绕 `sessionEditor/fork` 端点（那是 D2 要删的孤儿）。
-   * 缺了**不静默**——面没挂上就抛在调用处。
+   * 缺了**不静默**：面没挂上就抛在调用处（`SessionEditorEndpointClient` 之外，那一面由
+   * `SessionEndpointClient` 的 `$mount` 发布）。
    * @returns 上游 `session` namespace 的调用面。
    */
   private sessionFace(): {
-    fork(request: { sessionId: SessionId; atSeq?: number }): Promise<unknown>;
+    create(request: Record<string, never>): Promise<unknown>;
+    fork(request: { readonly sessionId: SessionId; readonly atSeq?: number }): Promise<unknown>;
+    prompt(request: {
+      readonly requestId: string;
+      readonly sessionId: SessionId;
+      readonly mode: "queue";
+      readonly content: readonly PromptContentPart[];
+    }): Promise<unknown>;
   } {
     const face = remoteNamespaceOf(this.remote, "session") as
-      | { fork(request: { sessionId: SessionId; atSeq?: number }): Promise<unknown> }
+      | {
+          create(request: Record<string, never>): Promise<unknown>;
+          fork(request: { readonly sessionId: SessionId; readonly atSeq?: number }): Promise<unknown>;
+          prompt(request: {
+            readonly requestId: string;
+            readonly sessionId: SessionId;
+            readonly mode: "queue";
+            readonly content: readonly PromptContentPart[];
+          }): Promise<unknown>;
+        }
       | undefined;
     if (face === undefined) {
-      throw new Error('remote.session 还没有挂载：装配里要装 `SessionEndpointClient`（它 $mount 上游那份）');
+      throw new Error("remote.session 还没有挂载：装配里要装 `SessionEndpointClient`（它 $mount 上游那份）");
     }
     return face;
   }
 
-  private async recallAndEdit(
-    message: EditableMessageBlock,
-    texts: readonly string[],
-  ): Promise<boolean> {
-    const applied = await this.mutate(
-      () => this.endpoint.recall({ sessionId: this.sessionId, eventSeq: message.eventSeq }),
-      () => {
-        this.setComposerDraft(texts.join("\n\n"));
-      },
-    );
-    if (applied) this.returnViewportToEnd();
-    return applied;
+  /**
+   * `remote.workspace` 那一面（上游 controller）：归档只有这一跳。
+   *
+   * 同样不静默：没挂上就抛在调用处，由 `deriveAndReplay` 折成 `parentArchiveFailed`（部分成功，不回滚）。
+   * @returns 上游 `workspace` namespace 的调用面。
+   */
+  private workspaceFace(): {
+    archiveSession(request: { readonly sessionId: SessionId }): Promise<unknown>;
+  } {
+    const face = remoteNamespaceOf(this.remote, "workspace") as
+      | { archiveSession(request: { readonly sessionId: SessionId }): Promise<unknown> }
+      | undefined;
+    if (face === undefined) {
+      throw new Error("remote.workspace 还没有挂载：装配里要装 `WorkspaceEndpointClient`（它 $mount 上游那份）");
+    }
+    return face;
   }
 
-  private async mutate(run: () => Promise<unknown>, onApplied?: () => void): Promise<boolean> {
-    if (this.pending) return false;
+  /**
+   * 派生四件 + 一个 id 铸造器（一次绑好，四个动作共用同一个口径）。
+   *
+   * 面在**调用时**取（`remoteNamespaceOf` 是 Reflect 读）：缺面时抛出点就落在这个动作上，不漂到别的动作。
+   * @returns `deriveAndReplay` 的依赖。
+   */
+  private deriveDeps(): DeriveDeps {
+    return {
+      create: async (request) =>
+        valueOf(await this.sessionFace().create(request), "session/create"),
+      fork: async (request) =>
+        valueOf(
+          await this.sessionFace().fork({
+            sessionId: SessionId(request.sessionId),
+            atSeq: request.atSeq,
+          }),
+          "session/fork",
+        ),
+      prompt: async (request) =>
+        valueOf(
+          await this.sessionFace().prompt({ ...request, sessionId: SessionId(request.sessionId) }),
+          "session/prompt",
+        ),
+      archive: async (request) =>
+        valueOf(
+          await this.workspaceFace().archiveSession({ sessionId: SessionId(request.sessionId) }),
+          "workspace/archiveSession",
+        ),
+      // 每条 prompt 的去重键**各铸一个**：重复会让第二条被上游当成同一条拒掉。
+      mintRequestId: () => crypto.randomUUID(),
+    };
+  }
+
+  /**
+   * 一次派生 + 重放 + 归档。
+   * @param plan - 切点与要重放的用户内容。
+   * @returns 是否已生效（归档失败仍是生效）。
+   */
+  private async deriveApplied(plan: {
+    readonly atSeq: number | undefined;
+    readonly replay: readonly (readonly MessageContentBlock[])[];
+  }): Promise<boolean> {
+    const derived = await this.mutate(async () =>
+      await deriveAndReplay(this.deriveDeps(), {
+        sourceId: String(this.sessionId),
+        atSeq: plan.atSeq,
+        replay: plan.replay,
+      }),
+    );
+    if (derived === undefined) return false;
+    this.reportPartial(derived);
+    return true;
+  }
+
+  /**
+   * 撤回：派生 + 重放草稿，生效后把草稿回填到输入框并把视口送回底部。
+   * @param texts - 这条消息的全部文本块。
+   * @param turnStartSeq - 该轮 `turn/start` 的 seq。
+   * @returns 是否已生效。
+   */
+  private async recallAndEdit(
+    texts: readonly string[],
+    turnStartSeq: number,
+  ): Promise<boolean> {
+    const draft = texts.join("\n\n");
+    const derived = await this.mutate(
+      async () =>
+        await deriveAndReplay(this.deriveDeps(), {
+          sourceId: String(this.sessionId),
+          atSeq: anchorOf(turnStartSeq),
+          replay: [[{ type: "text", text: draft }]],
+        }),
+      () => {
+        this.setComposerDraft(draft);
+      },
+    );
+    if (derived === undefined) return false;
+    this.reportPartial(derived);
+    this.returnViewportToEnd();
+    return true;
+  }
+
+  /**
+   * 部分成功只报不滚：子会话已经派生好了，报成整体失败会让用户重做一遍（多出孤儿会话）。
+   * @param derived - 派生结果。
+   */
+  private reportPartial(derived: DerivedSession): void {
+    if (derived.parentArchiveFailed !== true) return;
+    this.logger.warn("新会话已派生，但源会话没能归档（列表里它还在）：%s", String(this.sessionId));
+  }
+
+  // 门控：一次动作在途时不接受第二次（撤回会换掉会话，重试会派生新会话，都不能发两次）。
+  private async applied<T>(run: () => Promise<T>, onApplied?: () => void): Promise<boolean> {
+    return (await this.mutate(run, onApplied)) !== undefined;
+  }
+
+  /**
+   * 跑一次动作：在途门控 + 成功后重建窗口 + 失败吞成 `false`（唯一出口）。
+   * @param run - 动作本身（返回它自己的结果，原样透传给调用方）。
+   * @param onApplied - 生效后的本地副作用（回填草稿这类）。
+   * @returns 动作的结果；在途或被吞掉的失败给 `undefined`。
+   */
+  private async mutate<T>(run: () => Promise<T>, onApplied?: () => void): Promise<T | undefined> {
+    if (this.pending) return undefined;
     this.pending = true;
     try {
-      const outcome = (await run()) as WireOutcome | undefined;
-      if (outcome === undefined) throw new Error("sessionEditor 未接通：装配里没有 remote 面");
-      if (outcome.ok === false) {
-        throw new Error(outcome.error?.message ?? "会话编辑失败");
-      }
+      const value = await run();
       onApplied?.();
       try {
         await this.rebuildWindow();
       } catch (error: unknown) {
         this.logger.warn("会话编辑已生效，但窗口重建失败：%o", error);
       }
-      return true;
+      return value;
     } catch (error: unknown) {
       this.logger.warn("会话编辑失败：%o", error);
-      return false;
+      return undefined;
     } finally {
       this.pending = false;
     }
@@ -168,7 +310,7 @@ class SessionEditorController {
       | { session?: { resync?: () => Promise<void> } }
       | undefined;
     const resync = binding?.session?.resync;
-    if (typeof resync === "function") {
+    if (typeof resync === 'function') {
       await resync.call(binding?.session);
       return;
     }
@@ -186,7 +328,7 @@ class SessionEditorController {
     conversation?.input?.for(scoped).setDraft(text);
   }
 
-  // 撤回把窗口换短，而消息流只在读者贴底时跟随：撤回的下一步是改完再发，所以这里无条件送到底。
+  // 派生把会话换短（新会话），而消息流只在读者贴底时跟随：下一步是改完再发，所以这里无条件送到底。
   private returnViewportToEnd(): void {
     const scrollport = globalThis.document?.querySelector<HTMLElement>(
       "[data-conversation-scroll]",

@@ -10,16 +10,14 @@ import * as server from "@morlay/session-rdb/server";
 
 describe("包出口", () => {
   test("包根出契约 + 默认实现（装配函数在 ./server，root 不 import server/）", () => {
-    // 契约面。
-    expect(typeof root.SessionBranch).toBe("function");
-    expect(typeof root.SessionEditor).toBe("function");
+    // 契约面（编辑/分支已下线：动作走前端 + 上游，只剩数据面与 agent 目录面）。
+    expect(typeof root.SessionAgentControl).toBe("function");
     expect(typeof root.SessionPersistence).toBe("function");
     // 能力探测是契约的一部分（消费方在边界处探一次）。
     expect(typeof root.asRdbStore).toBe("function");
     // 默认实现随包根导出（`abstract class Xxx` + `XxxDefault` 是标准搭配）。
     expect(typeof root.SessionPersistenceRdb).toBe("function");
     expect(typeof root.SessionQueryRdb).toBe("function");
-    expect(typeof root.SessionEditorDefault).toBe("function");
     expect(typeof root.StorageTakeoverDefault).toBe("function");
     // **装配函数不在包根**：它有 server 面，装配面只从 `./server` 取。
     expect(root).not.toHaveProperty("provideBetterSession");
@@ -27,19 +25,16 @@ describe("包出口", () => {
     expect(root).not.toHaveProperty("Events");
   });
 
-  test("./endpoint 出两组 remote 契约与两端共用的值", () => {
-    expect(typeof endpoint.SessionEditorEndpoint).toBe("function");
+  test("./endpoint 出 remote 契约与两端共用的值", () => {
     expect(typeof endpoint.SessionAdminEndpoint).toBe("function");
-    // 配平算法是两端共用的纯函数。
+    // 配平算法是两端共用的纯函数（读路径与导入都要它）。
     expect(typeof endpoint.balanceRewindPrefix).toBe("function");
-    expect(typeof endpoint.rewindKeepLength).toBe("function");
     expect(endpoint.SESSION_BRANCH_VERSION_SCHEMA).toBe(1);
   });
 
   test("./server 出宿主面的装配函数与端点实现", () => {
     // **一个面一个装配函数**：行清单在包里写全，装配面只写这一句。
     expect(typeof server.provideBetterSession).toBe("function");
-    expect(typeof server.SessionEditorEndpointDefault).toBe("function");
     expect(typeof server.SessionAdminEndpointDefault).toBe("function");
     // 清单本身可展开（装配面只写 `...provideXxx()`），且两组端点行都在里面。
     const names = server.provideBetterSession().map((entry) => {
@@ -47,7 +42,6 @@ describe("包出口", () => {
       const record = entry as { readonly provide?: { readonly name?: string } };
       return record.provide?.name ?? "";
     });
-    expect(names).toContain("SessionEditorEndpointDefault");
     expect(names).toContain("SessionAdminEndpointDefault");
     expect(names).toContain("StorageTakeoverDefault");
   });

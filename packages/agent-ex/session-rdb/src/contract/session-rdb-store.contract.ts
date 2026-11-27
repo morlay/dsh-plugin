@@ -1,11 +1,10 @@
-// RDB 后端的**能力面**：`sessionPersistence` 契约之外的那几件（分支端口、管理面动作、行级读）。
+// RDB 后端的**能力面**：`sessionPersistence` 契约之外的那几件（管理面动作、行级读）。
 //
 // 为什么不是一个独立令牌：一个实例只能占一个令牌，而 `sessionPersistence` 那个令牌已被上游契约固定。
 // 所以这一面在契约上声明成普通接口，由 `sessionPersistence` 的实现提供，消费方在边界处探测一次。
 import type { SessionEvent, SessionHeader } from "@morlay/dsh-session/contract";
 import type { Condition } from "@morlay/zephyr-rdb";
 import type { BatchItemResult } from "./batch-result.contract.ts";
-import type { BranchPort } from "./branch-port.contract.ts";
 import type { EventRow, ReadModel, SessionRow } from "./data-shapes.contract.ts";
 import type { EventFilterColumns, SessionFilterColumns } from "./data-shapes.contract.ts";
 import type {
@@ -86,14 +85,11 @@ export interface SessionImportBatchResult {
 export type SessionEventLocatorQuery = Omit<SessionLocateRequest, "sessionId">;
 
 export interface SessionRdbStore {
-  // 后端就绪（分支端口与 live 路由都先等它）。
+  // 后端就绪（live 路由先等它）。
   readonly ready: Promise<void>;
 
   // 一致性检查：派生统计表与事件行对不对得上（只读、只报告；修不修由调用方决定）。
   checkConsistency(): Promise<ConsistencyReport>;
-
-  // 分支能力要的行级端口。
-  branchPort(): BranchPort;
 
   // 读面：会话行 / 事件行的条件查询（筛选下推到 SQL 用的就是它）。
   readModel(): ReadModel;
@@ -196,16 +192,16 @@ export interface SessionRdbStore {
   // 卸载时关掉后端。
   close(): Promise<void>;
 
-  // live 会话内存 log 的失效钩子（导入 / 撤回后复用）。
+  // live 会话内存 log 的失效钩子（整段替换日志之后复用）。
   resetLiveDerivedState(session: unknown): void;
 }
 
 // 能力探测：`sessionPersistence` 的实现不是 RDB 后端时给出**指名**的失败，而不是让调用方读到 `undefined`。
 export function asRdbStore(persistence: unknown): SessionRdbStore {
   const candidate = persistence as Partial<SessionRdbStore> | undefined;
-  if (candidate === undefined || typeof candidate.branchPort !== "function") {
+  if (candidate === undefined || typeof candidate.readModel !== "function") {
     throw new Error(
-      "本装配的 sessionPersistence 不是 RDB 后端：分支与编辑编排需要 @morlay/session-rdb 的存储实现",
+      "本装配的 sessionPersistence 不是 RDB 后端：管理面与行级读需要 @morlay/session-rdb 的存储实现",
     );
   }
   return candidate as SessionRdbStore;

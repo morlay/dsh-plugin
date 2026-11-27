@@ -5,7 +5,6 @@ import { onTestFinished } from "vitest";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 
 import {
   SessionId,
@@ -43,47 +42,6 @@ async function waitFor<T>(read: () => T | undefined, timeoutMs = 3000): Promise<
 }
 
 describe("session title as session data", () => {
-  test("maintains the title column from title events and rewinds it", async () => {
-    const root = await tempDir("session-title-");
-    const dbPath = join(root, "sessions.sqlite");
-    const ctx = createCtx();
-    const fiber = await mountOnto(ctx, { config: { type: "sqlite", path: dbPath } });
-    try {
-      const id = SessionId("titled");
-      ctx.sessions.create(id, {
-        meta: meta("titled"),
-        seed: [...oneTurnLog(), titleEvent("第一个标题", 6)],
-      });
-      const live = ctx.sessions.get(id)!;
-      await ctx.sessions.flush(live);
-
-      const db = new DatabaseSync(dbPath);
-      try {
-        const row = db
-          .prepare("SELECT f_title, f_title_seq FROM t_sessions WHERE f_session_id = 'titled'")
-          .get() as { f_title: string; f_title_seq: number };
-        expect(row.f_title).toBe("第一个标题");
-        expect(row.f_title_seq).toBe(6);
-      } finally {
-        db.close();
-      }
-
-      await ctx.sessionBranch.rewind(id, 5);
-      const after = new DatabaseSync(dbPath);
-      try {
-        const row = after
-          .prepare("SELECT f_title, f_title_seq FROM t_sessions WHERE f_session_id = 'titled'")
-          .get() as { f_title: string | null; f_title_seq: number | null };
-        expect(row.f_title).toBeNull();
-        expect(row.f_title_seq).toBeNull();
-      } finally {
-        after.close();
-      }
-    } finally {
-      await fiber.dispose();
-    }
-  });
-
   test("serves the title straight from the session row when no checkpoint row exists", async () => {
     const root = await tempDir("session-title-");
     const dbPath = join(root, "sessions.sqlite");

@@ -4,9 +4,18 @@
 import type { SessionLogOffset } from "@morlay/dsh-session/contract";
 import type { SessionEvent, SessionHeader, SessionId } from "@morlay/dsh-session/contract";
 import type { RdbBackendTracker } from "./handles.ts";
-import type { BranchLog } from "./branch/port.ts";
 
-export type RdbLogView = BranchLog;
+/** 读出来的一份日志（句柄面只看这些字段）。 */
+export interface RdbLogView {
+  meta: SessionHeader;
+  inheritedEventCount: number;
+  events: SessionEvent[];
+  tornFrom?: number;
+  incarnation: string;
+  revision: number;
+  storedCount: number;
+  migrated: boolean;
+}
 
 export interface RdbStoreHost {
   readonly tracker: RdbBackendTracker;

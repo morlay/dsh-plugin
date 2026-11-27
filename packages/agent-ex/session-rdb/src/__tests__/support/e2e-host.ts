@@ -52,9 +52,8 @@ import { SessionPersistenceRdb } from "@morlay/session-rdb";
 import {
   SessionAdminEndpointDefault,
   SessionAgentControlDefault,
-  SessionEditorEndpointDefault,
 } from "@morlay/session-rdb/server";
-import { SessionAgentControl, SessionEditor, SessionEditorDefault } from "@morlay/session-rdb";
+import { SessionAgentControl } from "@morlay/session-rdb";
 import type { App } from "@morlay/zephyr";
 import { AgentLoopDefault, ToolExecutorNative } from "@morlay/dsh-agent-loop";
 import { createCtx, mountRows, type MountedContext, type RowEntry, type RowList } from "./base.ts";
@@ -210,8 +209,6 @@ export interface Host {
   readonly persistence: SessionPersistenceRdb;
   /** 真 wire 路由表：端点行就是往它注册的。 */
   readonly handlers: RemoteHandlers;
-  /** 真编辑编排（`sessionEditor` 面）。 */
-  readonly editor: SessionEditorDefault;
   /** `agents` 替身（模型 / agent 环的响应）。 */
   readonly agentDirectory: AgentDirectoryStub;
   /** 本包的控制面：它的目录来自**契约令牌**注入（不是按服务名现读）。 */
@@ -240,9 +237,7 @@ export interface HostOptions {
 // 端点与编辑编排的那几行：清单在这里，装配在 base（`mountRows`）。
 const endpointRows: readonly RowEntry[] = [
   SessionAgentControlDefault as RowEntry,
-  SessionEditorDefault as RowEntry,
   RemoteHandlersDefault as RowEntry,
-  SessionEditorEndpointDefault as RowEntry,
   // 对话管理页的动作面也走真 wire：L3 的批量删除 / 过滤 / 搜索都经它到真库。
   SessionAdminEndpointDefault as RowEntry,
 ];
@@ -289,7 +284,6 @@ export async function startHost(options: HostOptions = {}): Promise<Host> {
   );
   // 面的取法与消费方一致：按契约令牌拿，不按行的构造面拿。
   const handlers = wired.get(RemoteHandlers);
-  const editor = wired.get(SessionEditor) as SessionEditorDefault;
   const control = wired.get(SessionAgentControl);
 
   const persistence = fiber.persistence;
@@ -300,7 +294,6 @@ export async function startHost(options: HostOptions = {}): Promise<Host> {
     dbPath,
     persistence,
     handlers,
-    editor,
     agentDirectory,
     control,
     workspaces,

@@ -68,35 +68,6 @@ describe("并发写", () => {
     }
   });
 
-  test("另一个实例提交之后，rewind 被写者位点守卫拒绝（不是静默截掉那段）", async () => {
-    const { first, second } = await twoInstances();
-    try {
-      const seed = await first.persistence.create(meta("rewound", "/work"));
-      await seed.append(oneTurnLogStepFirst());
-      await seed.close();
-
-      // second 打开写句柄（认领 head = 5），之后 first 又提交了一轮（head 变 11）。
-      const reader = await second.persistence.open(SessionId("rewound"), "write");
-      await reader.close();
-      const writer = await first.persistence.open(SessionId("rewound"), "write");
-      await writer.append(secondTurn());
-      await writer.close();
-
-      // second 仍按 seq 5 撤回：它的位点已经过期，必须拒绝，而不是把 first 的事件当尾部删掉。
-      await expect(second.branch.rewind(SessionId("rewound"), 5)).rejects.toThrow(
-        /another writer/u,
-      );
-
-      const after = await first.persistence.open(SessionId("rewound"), "read");
-      const events = (await after.read()).events;
-      await after.close();
-      expect(events).toHaveLength(12);
-    } finally {
-      await first.dispose();
-      await second.dispose();
-    }
-  });
-
   test("同一实例内的写所有权是单持有者：重复 open write 被拒", async () => {
     const { first } = await twoInstances();
     try {

@@ -25,7 +25,7 @@ import { memo, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { Feedback } from "../shared/feedback.tsx";
 import { MessageIconActions } from "../vendor/dsh-client-ui-chat/client/chat/MessageIconActions.tsx";
-import type { EditableMessageBlock, SessionEditorFace } from "./session-editor.face.ts";
+import type { SessionEditorFace } from "./session-editor.face.ts";
 
 type UserImage = Extract<UserMessageNode["content"][number], { type: "image" }>;
 
@@ -109,56 +109,47 @@ export const UserMessageNodeView = memo(function UserMessageNodeView({
   editorT,
 }: Props): ReactNode {
   const data = node.data;
-  // 撤回回填的文本：该消息的全部文本块（撤回截断整条消息，只回填首块会丢内容）。
+  // 撤回的草稿：该消息的全部文本块（只回填首块会丢内容）。它同时也是重放进去的那份内容。
   const recallTexts = contentParts(data.content).texts;
-  const [confirmingRecall, setConfirmingRecall] = useState<EditableMessageBlock | null>(null);
+  const [confirmingRecall, setConfirmingRecall] = useState(false);
   const [confirmingRetry, setConfirmingRetry] = useState(false);
   // 动作失败要落在消息行上：只写 logger 的话，用户看到的与「点了没反应」完全一样。
   const [actionFailed, setActionFailed] = useState(false);
-  // 在途：确认按钮不可重复触发（撤回会截断日志，重试会重放回合，都不能发两次）。
+  // 在途：确认按钮不可重复触发（两个动作都会派生新会话，都不能发两次）。
   const [acting, setActing] = useState(false);
 
   const turnLocation =
     node.location.kind === "turn" || node.location.kind === "step" ? node.location.turn : undefined;
   const turn = turnLocation?.turn;
-  // 重试只对已闭合轮次开放（未闭合 / 无闭合边界的轮次服务端无法重放）。
+  // 该轮的起点（`turn/start` 的 seq）：三个动作的锚点都由它一行减法得出，不再读 events。
+  const turnStartSeq = turnLocation?.start?.seq;
+  // 重试只对已闭合轮次开放（未闭合 / 无闭合边界的轮次无法派生）。
   const retryable = turnLocation?.status === "closed";
-  // 编辑目标：第一个文本块（与时间线编辑面的 blockIndex 对齐）。
-  const textBlockIndex = data.content.findIndex(
-    (block) => (block as { type?: string }).type === "text",
-  );
-  const textBlock =
-    textBlockIndex === -1 ? undefined : (data.content[textBlockIndex] as { text?: string });
-  // 编辑（撤回）只要求存在可编辑文本块：轮外消息同样可撤回，服务端按消息自身位置截断。
+  // 撤回要回填草稿：没有文本块就没有可回填的东西。
+  const editable = recallTexts.length > 0;
+  // 编辑（撤回）与重试共用一个门槛：该轮有 `turn/start` 才有可派生的锚点。
+  // 轮外的消息两样都没有：没有 `turn/start` 的轮不该有动作行。
   const onEdit =
-    textBlock === undefined
-      ? undefined
-      : (): void => {
-          setConfirmingRecall({
-            key: node.anchorSeq + ":" + String(textBlockIndex),
-            ...(turn === undefined ? {} : { turn }),
-            eventSeq: node.anchorSeq,
-            blockIndex: textBlockIndex,
-            kind: "user",
-            text: textBlock.text ?? "",
-            time: data.time,
-          });
-        };
+    editable && turnStartSeq !== undefined
+      ? (): void => {
+          setConfirmingRecall(true);
+        }
+      : undefined;
   // 重试先弹确认（会抛弃该回合及其后的内容）。
   const onRetry =
-    retryable && turn !== undefined
+    retryable && turn !== undefined && turnStartSeq !== undefined
       ? (): void => {
           setConfirmingRetry(true);
         }
       : undefined;
   return (
     <>
-      {confirmingRecall === null ? null : (
+      {!confirmingRecall || turnStartSeq === undefined ? null : (
         <Modal
           open
           onClose={() => {
             if (acting) return;
-            setConfirmingRecall(null);
+            setConfirmingRecall(false);
           }}
           title={editorT("edit.title")}
           closeLabel={editorT("cancel")}
@@ -169,7 +160,7 @@ export const UserMessageNodeView = memo(function UserMessageNodeView({
                 variant="outline"
                 disabled={acting}
                 onClick={() => {
-                  setConfirmingRecall(null);
+                  setConfirmingRecall(false);
                 }}
               >
                 {editorT("cancel")}
@@ -179,16 +170,15 @@ export const UserMessageNodeView = memo(function UserMessageNodeView({
                 disabled={acting}
                 aria-busy={acting}
                 onClick={() => {
-                  const target = confirmingRecall;
                   setActionFailed(false);
                   setActing(true);
-                  void recall(target, recallTexts)
+                  void recall(recallTexts, turnStartSeq)
                     .then((applied) => {
                       if (!applied) setActionFailed(true);
                     })
                     .finally(() => {
                       setActing(false);
-                      setConfirmingRecall(null);
+                      setConfirmingRecall(false);
                     });
                 }}
               >
@@ -198,7 +188,7 @@ export const UserMessageNodeView = memo(function UserMessageNodeView({
           }
         />
       )}
-      {!confirmingRetry || turn === undefined ? null : (
+      {!confirmingRetry || turn === undefined || turnStartSeq === undefined ? null : (
         <Modal
           open
           onClose={() => {
@@ -226,7 +216,7 @@ export const UserMessageNodeView = memo(function UserMessageNodeView({
                 onClick={() => {
                   setActionFailed(false);
                   setActing(true);
-                  void retry(turn, "truncate")
+                  void retry(turnStartSeq, data.content)
                     .then((applied) => {
                       if (!applied) setActionFailed(true);
                     })

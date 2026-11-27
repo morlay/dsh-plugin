@@ -26,15 +26,17 @@ export interface MessageNode {
 interface TurnBounds {
   readonly turn: number;
   readonly startSeq: number;
+  /** 该轮 turn/start 那条事件本身：节点的动作锚点就是它的 seq。 */
+  readonly start: SessionEvent<"turn/start">;
   readonly endSeq?: number;
 }
 
 function turnsOf(events: readonly SessionEvent[]): TurnBounds[] {
   const turns: TurnBounds[] = [];
-  let open: { turn: number; startSeq: number } | undefined;
+  let open: { turn: number; startSeq: number; start: SessionEvent<"turn/start"> } | undefined;
   for (const event of events) {
     if (event.type === "turn/start") {
-      open = { turn: event.data.turn, startSeq: event.seq as number };
+      open = { turn: event.data.turn, startSeq: event.seq as number, start: event };
       continue;
     }
     if (event.type === "turn/end" && open !== undefined && event.data.turn === open.turn) {
@@ -76,6 +78,7 @@ export function nodeOf(events: readonly SessionEvent[], seq: number): MessageNod
             turn: {
               turn: bounds.turn,
               status: bounds.endSeq === undefined ? "open" : "closed",
+              start: bounds.start,
               steps: [{}],
             },
           },

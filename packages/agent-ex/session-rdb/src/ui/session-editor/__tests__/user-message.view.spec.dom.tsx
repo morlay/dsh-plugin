@@ -1,5 +1,5 @@
-// 入口门控：编辑（撤回）只要求存在可编辑文本块——轮外消息也能撤回；重试只对已闭合轮次开放。
-// 两个入口都先弹确认再把操作交给注入的动作面。
+// 入口门控：撤回要「该轮有 turn/start + 有文本块」，重试要「该轮闭合 + 有 turn/start」。
+// 两个入口都先弹确认，再把动作与它的锚点（该轮 turn/start 的 seq）交给注入的动作面。
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, test } from "@morlay/session-rdb/testing";
@@ -19,15 +19,25 @@ function editorT(key: keyof typeof zh, params?: Record<string, unknown>): string
   );
 }
 
-function closedTurn(): unknown {
-  return { kind: "turn", turn: { turn: 1, status: "closed", steps: [{}] } };
+// 一轮的位置事实：`start` 是该轮 `turn/start` 那条事件（锚点从它来），`status` 决定能不能重试。
+function turnOf(options: { status: 'open' | 'closed'; startSeq?: number }): unknown {
+  return {
+    kind: "turn",
+    turn: {
+      turn: 1,
+      status: options.status,
+      ...(options.startSeq === undefined
+        ? {}
+        : { start: { type: "turn/start", seq: options.startSeq, time: 0, data: { turn: 1 } } }),
+    },
+  };
 }
 
-function openTurn(): unknown {
-  return { kind: "turn", turn: { turn: 1, status: "open", steps: [{}] } };
-}
-
-function nodeOf(options: { content?: readonly unknown[]; location?: unknown; anchorSeq?: number }) {
+function nodeOf(options: {
+  content?: readonly unknown[];
+  location?: unknown;
+  anchorSeq?: number;
+}) {
   return {
     key: "user:4",
     kind: "user",
@@ -35,7 +45,7 @@ function nodeOf(options: { content?: readonly unknown[]; location?: unknown; anc
     target: "chat",
     anchorSeq: options.anchorSeq ?? 4,
     visibility: "visible",
-    location: options.location ?? closedTurn(),
+    location: options.location ?? turnOf({ status: "closed", startSeq: 3 }),
     data: {
       kind: "user",
       seq: options.anchorSeq ?? 4,
@@ -108,7 +118,7 @@ describe("UserMessageNodeView 的入口门控", () => {
     });
   });
 
-  test("有文本块的 user 消息：确认后把该块交给 recall", async () => {
+  test("有 turn/start 的闭合轮：确认后把全部文本块与该轮起点交给 recall", async () => {
     const spies = faces();
     renderNode(nodeOf({}), spies);
 
@@ -121,47 +131,45 @@ describe("UserMessageNodeView 的入口门控", () => {
     await waitFor(() => {
       expect(screen.queryByRole("dialog")).toBeNull();
     });
-    expect(spies.recall.mock.calls[0]?.[0]).toMatchObject({
-      kind: "user",
-      eventSeq: 4,
-      blockIndex: 0,
-      text: "hello",
-      turn: 1,
-    });
+    expect(spies.recall.mock.calls[0]).toEqual([["hello"], 3]);
     expect(spies.retry).not.toHaveBeenCalled();
     // 分叉**不在这条动作行**：它属于回合末尾（上游 `TurnTailNodeView` 的 `onBranch`）。
     // 这一行只有三个按钮：上游内置的「复制」+ 编辑 + 重试——多一个就是又把它塞回来了。
     expect(screen.getAllByRole("button")).toHaveLength(3);
   });
 
-  test("无文本块（只有图片）的消息没有编辑入口", () => {
+  test("无文本块（只有图片）的消息没有编辑入口，但重试还在", () => {
     const spies = faces();
     renderNode(nodeOf({ content: [{ type: "image", attachment: { id: "a" } }] }), spies);
     expect(screen.queryByLabelText("编辑")).toBeNull();
+    expect(screen.getByLabelText("重试此回合")).not.toBeNull();
   });
 
-  test("轮外消息（location 无轮次归属）同样可撤回，但不提供重试", () => {
+  // 判据：没有 turn/start 的轮（`location` 缺 `start`）不该有两个动作入口 —— 锚点都算不出来。
+  test("该轮没有 turn/start 时，重试与编辑都不在 DOM 里", () => {
+    const spies = faces();
+    renderNode(nodeOf({ location: turnOf({ status: "closed" }) }), spies);
+    expect(screen.queryByLabelText("编辑")).toBeNull();
+    expect(screen.queryByLabelText("重试此回合")).toBeNull();
+  });
+
+  test("轮外消息（location 无轮次归属）同样没有动作入口", () => {
     const spies = faces();
     renderNode(nodeOf({ location: { kind: "session" } }), spies);
-
-    const edit = screen.getByLabelText("编辑");
+    expect(screen.queryByLabelText("编辑")).toBeNull();
     expect(screen.queryByLabelText("重试此回合")).toBeNull();
-
-    fireEvent.click(edit);
-    fireEvent.click(screen.getByText("撤回并编辑"));
-    expect(spies.recall.mock.calls[0]?.[0]).not.toHaveProperty("turn");
   });
 
-  test("重试只对已闭合轮次开放，并带 truncate 级联", () => {
+  test("重试只对已闭合轮次开放，并把该轮起点与这条消息的内容交上去", () => {
     const closed = faces();
     renderNode(nodeOf({}), closed);
     fireEvent.click(screen.getByLabelText("重试此回合"));
     fireEvent.click(screen.getByText("确认重试"));
-    expect(closed.retry).toHaveBeenCalledWith(1, "truncate");
+    expect(closed.retry.mock.calls[0]).toEqual([3, [{ type: "text", text: "hello" }]]);
 
     cleanup();
     const open = faces();
-    renderNode(nodeOf({ location: openTurn() }), open);
+    renderNode(nodeOf({ location: turnOf({ status: "open", startSeq: 3 }) }), open);
     expect(screen.queryByLabelText("重试此回合")).toBeNull();
   });
 
@@ -178,6 +186,6 @@ describe("UserMessageNodeView 的入口门控", () => {
     );
     fireEvent.click(screen.getByLabelText("编辑"));
     fireEvent.click(screen.getByText("撤回并编辑"));
-    expect(spies.recall.mock.calls[0]?.[1]).toEqual(["第一块", "第二块"]);
+    expect(spies.recall.mock.calls[0]?.[0]).toEqual(["第一块", "第二块"]);
   });
 });

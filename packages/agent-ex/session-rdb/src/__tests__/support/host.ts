@@ -11,7 +11,6 @@ import { AgentLoop } from "@morlay/dsh-agent-loop/contract";
 import { loopTestProviders } from "@morlay/dsh-agent-loop/testing";
 import { SessionStore } from "@morlay/dsh-session";
 import { SessionPersistence } from "@morlay/dsh-session-persistence";
-import { SessionBranch } from "@morlay/session-rdb/contract";
 import { provideSession, provideSessionProjection } from "@morlay/dsh-session/server";
 import { AppEnv, RemoteHandlersDefault } from "@morlay/zephyr-app";
 import { createTestingAppEnv } from "@morlay/zephyr-app/testing";
@@ -53,7 +52,6 @@ export interface HarnessWithAgent {
 export interface Instance {
   readonly app: MountedRows;
   readonly persistence: SessionPersistence;
-  readonly branch: SessionBranch;
   readonly sessions: SessionStore;
   dispose(): Promise<void>;
 }
@@ -82,7 +80,6 @@ export async function startAt(root: string): Promise<Instance> {
   return {
     app,
     persistence: app.get(SessionPersistence),
-    branch: app.get(SessionBranch),
     sessions: app.get(SessionStore),
     dispose: () => app.dispose(),
   };

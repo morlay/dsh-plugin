@@ -13,8 +13,7 @@
 //
 // **装配期错误的约定**（本文件与 query.ts 一致）：清单里缺本包依赖的服务是装配错误，抛裸 `Error` 并以
 // `session-rdb: ` 开头（它不是域失败，不该占一个 wire 域码）；只有运行期失败才带 `SessionStoreError` 的域码。
-import { SessionId, SessionLogOffset } from "@morlay/dsh-session/contract";
-import type { SessionPersistenceCreateOptions } from "@morlay/dsh-session-persistence/contract";
+import { SessionId, SessionLogOffset, type Session } from "@morlay/dsh-session/contract";
 import { inject, Injectable, type Context, type OnInit, type OnDispose } from "@morlay/zephyr";
 import { SessionAgentControl } from "../contract/session-agent-control.contract.ts";
 import type {
@@ -34,15 +33,12 @@ import type {
   SessionRepairAction,
   SessionRepairValue,
 } from "../endpoint/session-admin-endpoint.ts";
-import type { BranchPort } from "../data/store/branch/port.ts";
-import { SessionBranch } from "../contract/session-branch.contract.ts";
-import { replaceLiveSessionLog } from "../data/store/branch/index.ts";
+import { replaceLiveSessionLog, SessionBranchRdb } from "../data/store/branch/index.ts";
 import { RdbPersistenceCore } from "../data/store/persistence-core.ts";
 import { checkConsistency, type ConsistencyReport } from "./consistency.ts";
 import { locateSessionEvents } from "./locate.ts";
 import { createRepair } from "./repair.ts";
 import { createMaintenance } from "./maintenance.ts";
-import { createBranchPort } from "./branch-port.ts";
 import { createImporter } from "./import-export/index.ts";
 import { DEFAULT_CONFIG, type RdbConfig } from "../data/store/persistence-core.ts";
 import { failureCodeOf } from "../data/errors.ts";
@@ -59,11 +55,11 @@ export class SessionPersistenceRdb
 
   private readonly agents = inject.optional(SessionAgentControl);
 
-  // 分支行与本行**互相依赖**：本行把行级端口交给分支行（`admin/branch-port.ts`），分支行把派生状态
-  // 失效钩子交回本行。两条注入边成环，内核跳过回边、两边都在**调用时**才用对方，所以可选注入即可。
-  private readonly branchRow = inject.optional(SessionBranch);
+  // 派生状态的失效钩子住在数据层的行上（`data/store/branch/index.ts`）：本行不认识它，只在导入换掉整段
+  // 日志之后按需调一次。可选注入——没有这一行时钩子缺席，导入照常进行（退化路径）。
+  private readonly derivedStateRow = inject.optional(SessionBranchRdb);
 
-  // 管理面端口：门面把这些入口交给运维动作 / 分支端口 / 导入（它们不认识本类）。
+  // 管理面端口：门面把这些入口交给运维动作 / 导入（它们不认识本类）。
   private readonly ops = createMaintenance({
     ready: () => this.opened,
     backend: () => this.backendOf(),
@@ -75,18 +71,6 @@ export class SessionPersistenceRdb
     logger: () => this.logger,
   });
 
-  private readonly branch = createBranchPort({
-    ready: () => this.opened,
-    backend: () => this.backendOf(),
-    writeGuard: this.writeGuard,
-    readLog: (id, options, signal) => this.readLog(id, options ?? {}, signal),
-    create: (meta, options) => this.create(meta, options as SessionPersistenceCreateOptions),
-    readStoredRevision: (id) => this.readPath().readStoredRevision(id),
-    resetWriterAfterRewind: (id, cursor, inheritedEventCount) => {
-      this.tracker.writerOf(id)?.resetAfterRewind(cursor, inheritedEventCount);
-    },
-    resetLiveDerivedState: (session) => this.resetLiveDerivedState(session),
-  });
 
   private readonly repair = createRepair({
     ready: () => this.opened,
@@ -224,10 +208,6 @@ export class SessionPersistenceRdb
     return { items };
   }
 
-  branchPort(): BranchPort {
-    return this.branch;
-  }
-
   async checkConsistency(): Promise<ConsistencyReport> {
     await this.opened;
     return await checkConsistency(this.backendOf().database);
@@ -240,7 +220,7 @@ export class SessionPersistenceRdb
 
   // 覆盖导入等整段替换内存 log 的路径复用 rewind 的失效钩子；钩子的实现在分支行（它读投影与 token-meter）。
   resetLiveDerivedState(session: unknown): void {
-    derivedStateResetter(this.branchRow)?.(session);
+    this.derivedStateRow?.resetLiveDerivedState(session as Session);
   }
 
   private async stopAgent(id: SessionId): Promise<void> {
@@ -249,15 +229,4 @@ export class SessionPersistenceRdb
     agent.cancel?.({ kind: "user" }, { keepInbox: true });
     await agent.whenIdle();
   }
-}
-
-// 分支行上的派生状态失效钩子（契约只声明分支原语，这个钩子是数据面内部的协作口）。
-// 判据是"有没有这个方法"，不是"是不是某个类"：可选能力缺席时这里就是 undefined。
-function derivedStateResetter(branch: unknown): ((session: unknown) => void) | undefined {
-  if (typeof branch !== "object" || branch === null) return undefined;
-  const candidate = (branch as { resetLiveDerivedState?: unknown }).resetLiveDerivedState;
-  if (typeof candidate !== "function") return undefined;
-  return (session) => {
-    candidate.call(branch, session);
-  };
 }

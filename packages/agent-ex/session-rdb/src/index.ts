@@ -5,16 +5,14 @@
 export * from "./contract/index.ts";
 export { asRdbStore } from "./contract/session-rdb-store.contract.ts";
 
-// 默认实现（同进程端口）：会话落盘 / storage KV 后端接管 / 分支 / 查询 / 编辑编排。
+// 默认实现（同进程端口）：会话落盘 / storage KV 后端接管 / 派生状态失效 / 查询。
 export { SessionPersistenceRdb, type RdbConfig } from "./admin/store.ts";
 export { SessionQueryRdb } from "./admin/query.ts";
-export { SessionEditorDefault } from "./editor/service.ts";
 export { SessionBranchRdb } from "./data/store/branch/index.ts";
 export { SessionProjectionCacheRdb } from "./storage/projection-cache.service.ts";
 
-// 实现细节与纯函数：编辑计划、日志编解码、读视图修复、KV 域接管。
+// 实现细节与纯函数：日志编解码、读视图修复、KV 域接管。
 // 从源包搬来的 spec 直接引用这几件（源包的 `artifact.ts` / `backend.ts` 就是同一个位置）。
-export * from "./editor/plan.ts";
 export {
   findSurfaceRepairs,
   needsShapeAdoption,
@@ -34,13 +32,10 @@ export type { StorageRepository } from "./contract/storage-repository.contract.t
 export type { Backend, EventRow, SessionRow } from "./data/backend.ts";
 export { WriteGuard } from "./data/write-guard.ts";
 export {
-  SessionBranchRdbProvider,
-  locateTurnEnd,
   truncateLiveSession,
   liveEventsOf,
   replaceLiveSessionLog,
 } from "./data/store/branch/index.ts";
-export type { BranchPort } from "./data/store/branch/port.ts";
 export { openRdbBackend } from "./data/store/open.ts";
 export { DEFAULT_BUSY_TIMEOUT_MS, SCHEMA_VERSION, type JournalMode } from "./data/version.ts";
 export {

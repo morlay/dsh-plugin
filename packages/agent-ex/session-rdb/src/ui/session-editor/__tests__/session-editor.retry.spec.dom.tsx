@@ -1,104 +1,109 @@
-// **重试的全链路**：happy-dom 里真点「重试此回合」→ 真 wire（`sessionEditor/retry`）→ 真编辑编排 → 真会话库。
+// **重试的全链路**：happy-dom 里真点「重试此回合」→ store → 三个上游 remote（`session/fork` + `session/prompt`
+// + `workspace/archiveSession`）→ 真会话库。
 //
-// 判据全部**读库 / 读 agent 面**：该回合的用户输入被排进重放队列（`followup` 收到它）、旧回复从日志里消失、
-// 新回复落在同一回合。换掉的只有模型输出（`AgentDirectoryStub` 的固定回复）。
+// 判据全部**读库**：子会话在库里、父会话一条不动（旧实现下这两条必红 —— 那时是就地截断）、
+// 重放的那条输入带着自己铸的 requestId 落进子会话。
+// 装配里**没挂** workspace 组：所以这一次的归档是真的失败 —— 子会话仍在库里，动作仍报生效（只报不滚）。
 import { SessionId } from "@morlay/dsh-session/contract";
 import { fireEvent, screen } from "@testing-library/react";
 import { describe, expect, test } from "@morlay/session-rdb/testing";
 import { onTestFinished } from "vitest";
 import { startClient, type Client } from "../../../__tests__/support/e2e-client.ts";
-import { MOCK_REPLY_PREFIX, startHost, type Host } from "../../../__tests__/support/e2e-host.ts";
+import { startHost, type Host } from "../../../__tests__/support/e2e-host.ts";
 import { nodeOf, renderUserMessage } from "../../../__tests__/support/e2e-render.tsx";
 import { waitFor } from "../../../__tests__/support/wait.ts";
 import { meta, twoTurnLog } from "@morlay/dsh-session/testing";
 
+const seqsOf = (events: readonly { seq: unknown }[]): number[] =>
+  events.map((event) => event.seq as number);
+
+// 铸出来的 prompt 去重键：形状是 UUID（每条各自铸一个，不是复用一个常量）。
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
+
+interface Inserted {
+  readonly id: string;
+  readonly content?: readonly { readonly type?: string; readonly text?: string }[];
+  readonly source?: { readonly kind?: string; readonly rpcId?: string };
+}
+
+// 库里所有「进过收件箱」的消息（`agent/inbox/spliced` 的 inserted）：重放的那条就在这里。
+function insertedOf(events: readonly { type: string; data: unknown }[]): Inserted[] {
+  return events.flatMap((event) =>
+    event.type !== "agent/inbox/spliced"
+      ? []
+      : ((event.data as { inserted?: readonly Inserted[] }).inserted ?? []),
+  );
+}
+
+const textOf = (message: Inserted | undefined): string =>
+  (message?.content ?? []).map((block) => block.text ?? "").join("");
+
+// 把 live 会话的缓冲排空，再从库里读（live 写路径是异步批量，读库前必须先 flush）。
+async function flushAll(host: Host): Promise<void> {
+  for (const live of host.ctx.sessions.list()) await host.ctx.sessions.flush(live);
+}
+
+// 从库里找派生出来的那个会话（排除父会话）：子会话由服务端铸 id。
+async function childIdOf(host: Host, parentId: string): Promise<string> {
+  const rows = await waitFor(
+    async () => {
+      await flushAll(host);
+      return await host.persistence.list();
+    },
+    (rows) => rows.some((row) => String(row.header.id) !== parentId),
+    "重试没有在库里落下子会话",
+  );
+  return String(rows.find((row) => String(row.header.id) !== parentId)?.header.id);
+}
+
 async function boot(id: string): Promise<{ host: Host; client: Client }> {
-  const host = await startHost();
+  const host = await startHost({ apiSession: true });
   onTestFinished(() => host.dispose());
   const live = host.ctx.sessions.create(SessionId(id), {
     meta: meta(id, "/work"),
     seed: twoTurnLog(),
   });
   await host.ctx.sessions.flush(live);
-  host.agentDirectory.attach(live);
   const client = await startClient(host.app);
   onTestFinished(() => client.dispose());
   return { host, client };
 }
 
-// 一条消息的第一个文本块（可选链只到终点，不做「取到就继续访问」）。
-function firstTextOf(content: readonly unknown[] | undefined): string | undefined {
-  const block = content?.[0] as { text?: string } | undefined;
-  return block?.text;
-}
-
-// 库里所有 assistant/message 的 id 与正文：断言「旧回复消失、新回复出现」用它。
-function repliesOf(
-  events: readonly { type: string; data: unknown }[],
-): Array<{ id: string; text: string }> {
-  return events.flatMap((event) => {
-    if (event.type !== "assistant/message") return [];
-    const message = (
-      event.data as {
-        message: { id: string; content: readonly { text?: string }[] };
-      }
-    ).message;
-    return [{ id: message.id, text: message.content.map((block) => block.text ?? "").join("") }];
-  });
-}
-
-describe("重试：点重试 → 该回合的用户输入进队列、旧回复消失", () => {
+describe("重试：点重试 → 派生新会话、重放该轮输入、父会话一条不动", () => {
   test(
-    "先停 agent、旧回复从日志消失、排队的那条输入被重放成新回复",
-    { timeout: 60_000 },
+    "子会话在库里、父会话事件条数不变、重放的那条输入带着自己的 requestId",
+    { timeout: 90_000 },
     async () => {
-      const { host, client } = await boot("retry-target");
-      const before = await host.eventsOf("retry-target");
-      expect(repliesOf(before)).toEqual([
-        { id: "t1-u1-a", text: "answer to turn 1 input" },
-        { id: "t2-u1-a", text: "answer to second turn" },
-      ]);
+      const parentId = "retry-target";
+      const { host, client } = await boot(parentId);
+      const before = await host.eventsOf(parentId);
+      // 两个闭合回合（seq 0..11）+ 上游在种子之后补的一条 `session/end-seed`（seq 12）。
+      // 第二轮的 user 消息在 seq 8，该轮的 turn/start 在 seq 6。
+      expect(seqsOf(before)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
 
-      renderUserMessage({ node: nodeOf(before, 8), face: client.store.faceOf("retry-target") });
+      renderUserMessage({ node: nodeOf(before, 8), face: client.store.faceOf(parentId) });
       fireEvent.click(screen.getByLabelText("重试此回合"));
       fireEvent.click(screen.getByText("确认重试"));
 
-      // ① 动日志之前先停住正在跑的 agent（否则截断会与在途 turn 抢同一份 log）。
-      //    点击是 `void retry(...)`，所以这里等事实到位，不等一个同步副作用。
-      const cancels = await waitFor(
-        () => host.agentDirectory.cancels,
-        (entries) => entries.length === 1,
-        "重试前没有先停住正在跑的 agent",
-      );
-      expect(cancels).toEqual([{ id: SessionId("retry-target"), cause: { kind: "user" } }]);
+      // ① 子会话在库里（读库断言，不是「不抛算过」）。
+      const childId = await childIdOf(host, parentId);
+      expect(childId).not.toBe(parentId);
+      const child = await host.eventsOf(childId);
 
-      // ② 该回合的用户输入被排进重放队列：替身目录收到的就是它（原文克隆）。
-      const queued = await waitFor(
-        () => host.agentDirectory.followups,
-        (followups) => followups.length === 1,
-        "重试没有把用户输入排进队列",
-      );
-      const queuedInput = queued[0];
-      expect(
-        firstTextOf(
-          queuedInput === undefined ? undefined : (queuedInput.content as readonly unknown[]),
-        ),
-      ).toBe("second turn");
+      // ② 父会话一条不动：没有截断（旧实现会把第二个回合整段裁掉）。
+      expect(seqsOf(await host.eventsOf(parentId))).toEqual(seqsOf(before));
 
-      // ③ 旧回复从日志里消失、新回复由（替身）模型写在同一个回合上——读库。
-      const after = await waitFor(
-        () => host.eventsOf("retry-target"),
-        (events) =>
-          events.length === 12 &&
-          events.at(-1)?.type === "turn/end" &&
-          repliesOf(events).every((reply) => !reply.id.startsWith("t2-")),
-        "重试后旧回复仍在日志里",
-      );
-      const replies = repliesOf(after);
-      expect(replies.map((reply) => reply.id)).not.toContain("t2-u1-a");
-      expect(replies.at(-1)?.text).toBe(MOCK_REPLY_PREFIX + "second turn");
-      // 第一个回合原样保留。
-      expect(replies[0]).toEqual({ id: "t1-u1-a", text: "answer to turn 1 input" });
+      // ③ 重放的是该轮的用户输入，且它带着**自己铸的** requestId（去重键不是常量）。
+      const replayed = insertedOf(child);
+      expect(replayed.map(textOf)).toEqual(["second turn"]);
+      expect(replayed[0]?.source?.kind).toBe("user");
+      expect(replayed[0]?.source?.rpcId).toMatch(UUID);
+
+      // 切点 = 该轮之前：子会话继承了第一个回合（6 条），之后才是重放。
+      expect(child.slice(0, 6)).toEqual(before.slice(0, 6));
+
+      // 归档真的失败了（装配里没挂 workspace 组），但动作仍报生效：行上没有失败提示。
+      expect(screen.queryByRole("alert")).toBeNull();
     },
   );
 });

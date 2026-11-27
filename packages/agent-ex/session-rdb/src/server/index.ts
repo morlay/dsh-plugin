@@ -5,9 +5,6 @@
 export { provideBetterSession } from "./better-session.provide.ts";
 export { SessionBalance, provideSessionBalance } from "./balance.provide.ts";
 
-// `../endpoint/` 契约的宿主实现（注册到 wire）。
-export { SessionEditorEndpointDefault } from "./session-editor-endpoint.service.ts";
-
 // 运行中 agent 目录的适配行（`SessionAgentControl` 的实现）。
 export { SessionAgentControlDefault } from "./session-agent-control.service.ts";
 export { SessionAdminEndpointDefault } from "./session-admin-endpoint.service.ts";
