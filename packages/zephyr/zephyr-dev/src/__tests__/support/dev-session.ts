@@ -57,7 +57,8 @@ export async function mountDev(
   const app = await bootstrapApplication({
     providers: [
       Env,
-      // 端口/地址写在值行里（`WebStartupDefault` 读环境变量，并行用例会互相抢 3080）。
+      // 端口/地址写在值行里（不碰 `WebStartupDefault` 的缺省 3080：并行用例会互相抢；
+      // 换成自定义实现同时验证「`WebStartup` 契约可替换」）。
       ...provideWeb(without(WebStartupDefault)),
       { provide: WebStartup, useValue: { values: { port: 0, host: "127.0.0.1" } } },
       // 宿主运行时：dev 行要 WebServer（端口）；wire 载体由上游 api-gateway 注册（要 webServer）。

@@ -4,6 +4,7 @@
 // 但它们不能反向依赖 apps（依赖方向是 包 → 框架，apps 在最上面）。清单仍由调用方给——
 // 这个 helper 只负责"起得来、拿得到端口、拆得干净"，不替任何一层决定装什么。
 import { bootstrapApplication, type App, type ProviderEntry } from "@morlay/zephyr";
+import { configureWebStartup } from "../web/provide.ts";
 import { WebServer } from "../web/web-server.contract.ts";
 
 /** `mountFullApp` 的输入。 */
@@ -34,10 +35,12 @@ export interface FullApp {
  * @returns 行树、访问基址与幂等 dispose。
  */
 export async function mountFullApp(options: MountFullAppOptions): Promise<FullApp> {
-  // `WebStartupDefault` 读 `process.env.PORT`（缺省 3080）：不设就会被并行 spec 抢同一个端口。
-  process.env.PORT = String(options.port ?? 0);
+  // 端口走**配置面**（`configureWebStartup({ port })`）：`WebStartup` 的值只从配置来，
+  // 写 `process.env.PORT` 对它没有作用——那会让夹具与生产变成两套口径。
+  // 缺省 `0`（随机端口）才不会让并行 spec 抢同一个端口；清单里没有 `WebStartupDefault`
+  // （通常经 `provideWeb()`）时这一步是空操作，端口由那份清单自己的 `WebStartup` 决定。
   const app = await bootstrapApplication({
-    providers: options.providers,
+    providers: configureWebStartup({ port: options.port ?? 0 }).apply(options.providers),
     timeoutMs: options.timeoutMs ?? 60_000,
   });
   const server = app.get(WebServer) as { port?: number };

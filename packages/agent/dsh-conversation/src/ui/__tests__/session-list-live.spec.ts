@@ -25,6 +25,7 @@ import { provideUpload } from "@morlay/dsh-upload";
 import { provideWorkspace } from "@morlay/dsh-workspace/server";
 import { SubprocessDefault } from "@morlay/dsh-shell";
 import {
+  configureWebStartup,
   CredentialsInMemory,
   provideApiGateway,
   provideConnection,
@@ -57,10 +58,10 @@ async function temporaryRoot(): Promise<string> {
 
 /** 起宿主栈（与 dev 同形的那些行）。 */
 async function bootHost(root: string): Promise<App> {
-  vi.stubEnv("PORT", "0");
   const app = await bootstrapApplication({
     providers: [
-      ...provideWeb(),
+      // 随机端口：`WebStartup` 的端口只从配置面来，并行 spec 才不会互相抢。
+      ...provideWeb(configureWebStartup({ port: 0 })),
       CredentialsInMemory,
       ...provideConnection(),
       ...provideTypert(),

@@ -15,6 +15,7 @@ import type { InvokeRemoteRequest } from "../typert/gateway.contract.ts";
 import { AppEnv } from "@morlay/zephyr-app";
 import { describe, expect, test as base } from "@morlay/zephyr-app/testing";
 import {
+  configureWebStartup,
   CredentialsInMemory,
   WebServer,
   provideApiGateway,
@@ -25,9 +26,6 @@ import {
 } from "@morlay/zephyr-app/testing";
 import { Typert } from "../typert/typert.contract.ts";
 import { TypertGateway } from "../typert/gateway.contract.ts";
-
-// 随机端口：`WebStartupDefault` 读 `process.env.PORT`（缺省 3080），并行跑的 web spec 会互相抢。
-process.env.PORT ??= "0";
 
 /**
  * 本文件的一份装配：`typert` + `remoteAccess` + `connection` + `api-gateway`（三条用例读同一份面）。
@@ -42,7 +40,8 @@ const test = base.extend<GatewayFixtures>({
   async app({ appEnv }, use) {
     const app = await bootstrapApplication({
       providers: [
-        ...provideWeb(),
+        // 随机端口：`WebStartup` 的端口只从配置面来，并行跑的 web spec 才不会互相抢。
+        ...provideWeb(configureWebStartup({ port: 0 })),
         ...provideTypert(),
         ...provideRemoteAccess(),
         ...provideConnection(),

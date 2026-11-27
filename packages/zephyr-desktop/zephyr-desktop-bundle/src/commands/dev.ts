@@ -204,8 +204,9 @@ export class DesktopDevCommand extends Command {
   private startDevServer(port: number): ChildProcess {
     // 用 `pnpm exec` 而不是 `node <cli.ts>`：开发期 CLI 是 TS（要靠 pnpm 注入的 oxc 注册钩子），
     // 发布形态是 dist 里的 js。两条路对调用方的写法一致。
-    // 端口走**外部环境**：`WebStartupDefault` 读 `PORT`（它的值不是构造参数，`configure` 对它无效）。
-    // 桌面形态因此永远拿随机端口，不会和别的 dev server 撞。
+    // 端口经 `PORT` 交给 `zephyr dev`：环境变量是**启动器给的默认值**，CLI 会把它折叠进
+    // `CliModeValues.port` 再 `configureWebStartup({ port })` 下发给 `WebStartup`
+    // （`--port` 优先，这里不给 flag）。桌面形态因此永远拿随机端口，不会和别的 dev server 撞。
     return spawn("pnpm", ["exec", "zephyr", "dev", this.mode.workspace], {
       stdio: "inherit",
       env: { ...process.env, PORT: String(port) },

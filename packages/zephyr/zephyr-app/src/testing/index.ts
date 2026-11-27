@@ -14,7 +14,7 @@ export { provideAppEnv } from "../app-env/provide.ts";
 export { provideConnection } from "../connection/provide.ts";
 export { provideRemoteAccess } from "../remote-access/provide.ts";
 export { provideTypert } from "../typert/provide.ts";
-export { provideWeb } from "../web/provide.ts";
+export { configureWebStartup, provideWeb } from "../web/provide.ts";
 export { WebServer } from "../web/web-server.contract.ts";
 export { WebServerDefault } from "../web/web-server.service.ts";
 export { WebStartup } from "../web/web-startup.contract.ts";

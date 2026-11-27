@@ -8,9 +8,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AppEnv } from "@morlay/zephyr-app";
 import { bootstrapApplication, type App } from "@morlay/zephyr";
-import { vi } from "vitest";
-import { muxTransport, type RemoteFetch, type RemoteTransportFace } from "@morlay/zephyr-app/client";
 import {
+  muxTransport,
+  type RemoteFetch,
+  type RemoteTransportFace,
+} from "@morlay/zephyr-app/client";
+import {
+  configureWebStartup,
   CredentialsInMemory,
   createTestingAppEnv,
   WebServer,
@@ -38,8 +42,6 @@ export interface WireApp {
  */
 export async function mountWireApp(): Promise<WireApp> {
   const root = await mkdtemp(join(tmpdir(), "zephyr-app-wire-"));
-  // `WebStartupDefault` 读 `process.env.PORT`（缺省 3080）：并行 spec 会抢同一个端口。
-  vi.stubEnv("PORT", "0");
   let app: App | undefined;
   let disposed: Promise<void> | undefined;
   try {
@@ -47,7 +49,8 @@ export async function mountWireApp(): Promise<WireApp> {
       providers: [
         { provide: AppEnv, useValue: createTestingAppEnv({ root }) },
         CredentialsInMemory,
-        ...provideWeb(),
+        // 端口走**配置面**（随机端口）：并行 spec 才不会抢同一个端口。
+        ...provideWeb(configureWebStartup({ port: 0 })),
         ...provideConnection(),
         ...provideTypert(),
         ...provideApiGateway(),

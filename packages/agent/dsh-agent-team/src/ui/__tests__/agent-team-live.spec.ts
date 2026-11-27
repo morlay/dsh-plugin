@@ -25,6 +25,7 @@ import { provideSessionPersistence } from "@morlay/dsh-session-persistence";
 import { provideShell } from "@morlay/dsh-shell/server";
 import { SandboxPolicyDefault, provideSandbox } from "@morlay/dsh-sandbox";
 import {
+  configureWebStartup,
   provideApiGateway,
   provideConnection,
   provideMuxServer,
@@ -54,12 +55,12 @@ describe("智能体团队开关（真宿主 + 真浏览器半）", { timeout: 12
   test("浏览器调 remote.agentTeams.setEnabled 之后，宿主的 agentTeam 投影翻过来", async () => {
     const root = await mkdtemp(join(tmpdir(), "dsh-agent-team-live-"));
     onTestFinished(() => rm(root, { recursive: true, force: true }));
-    vi.stubEnv("PORT", "0");
 
     const host = await bootstrapApplication({
       providers: [
         // wire：`/api` 的 rpc 与 `/api/remote.mux` 的 upgrade（浏览器的事件流走它）。
-        ...provideWeb(),
+        // 随机端口：`WebStartup` 的端口只从配置面来，并行 spec 才不会互相抢。
+        ...provideWeb(configureWebStartup({ port: 0 })),
         ...provideConnection(),
         ...provideRemoteAccess(),
         ...provideTypert(),

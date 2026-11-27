@@ -26,9 +26,14 @@ export interface CliModeValues {
   readonly dataDirSpec: string;
   /** 配置文件绝对路径。 */
   readonly configFile: string;
-  /** `--port` 给了就是它。 */
+  /**
+   * 监听端口：**启动器折叠后的那一份**（`--port` ⊕ 环境变量 `PORT`）。
+   *
+   * 环境变量是「启动器给的默认值」，折叠只在 `run.ts` 里做一次——框架层不读环境变量，
+   * 装配面只拿这个值去 `configureWebStartup({ port })`。都没有就是 `undefined`（框架缺省 3080）。
+   */
   readonly port?: number;
-  /** `--host` 给了就是它。 */
+  /** 监听地址：同上（`--host` ⊕ 环境变量 `HOST`），缺省 `127.0.0.1`。 */
   readonly host?: string;
   /**
    * 打包形态（桌面壳的随包产物）：**由启动器判定**，装配面不读环境变量。

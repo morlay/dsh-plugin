@@ -40,7 +40,7 @@ export { provideLoggerExporter } from "./logger-exporter/provide.ts";
 export { provideRemoteAccess } from "./remote-access/provide.ts";
 export { RemoteAccess } from "./remote-access/remote-access.contract.ts";
 export { provideTypert } from "./typert/provide.ts";
-export { provideWeb } from "./web/provide.ts";
+export { configureWebStartup, provideWeb } from "./web/provide.ts";
 // **生产态**的装配行（`bootstrap.mjs` 调它）：静态目录投递。不引开发运行时那个包。
 export { productionProviders, type ProductionOptions } from "./production.provide.ts";
 export { StaticClientAssets } from "./client-assets/static-client-assets.service.ts";

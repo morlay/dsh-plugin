@@ -34,9 +34,14 @@ export interface DevOptions {
    * 调用方再抄一遍就是同一事实两个 home；显式给了就核对（不一致同样是装配错误）。
    */
   readonly devFiles?: readonly string[];
-  /** 期望的监听端口（`--port`）；缺省或 `0` 时以系统分配到的为准。 */
+  /**
+   * 期望的监听端口（`--port`，与 `WebStartup.values.port` 同一份）。
+   *
+   * 这里**只用来核对**：值已经由启动器 `configureWebStartup({ port })` 下发给树里的 `WebStartup`，
+   * 本函数不改任何监听值。缺省或 `0` 时以系统分配到的为准。
+   */
   readonly port?: number;
-  /** 期望的监听地址（`--host`）。 */
+  /** 期望的监听地址（`--host`，同上：只核对，不下发）。 */
   readonly host?: string;
 }
 
@@ -135,6 +140,8 @@ function report(app: App, options: DevOptions, url: string, devFiles: readonly s
     devFiles.length === 0 ? "(空 = 全部预编译)" : devFiles.join(", "),
   );
   const actual = new URL(url);
+  // 期望值来自命令行（`--port` / `--host`），**已经**经配置面交给 `WebStartup`（启动器负责折叠与下发）；
+  // 因此两者不一致只剩一种解释：期望端口被占用，宿主顺延到了相邻端口（`WebServer` 上面已报过那一条）。
   const expected = [
     options.port === undefined || options.port === 0 || options.port === Number(actual.port)
       ? undefined
@@ -145,7 +152,7 @@ function report(app: App, options: DevOptions, url: string, devFiles: readonly s
   ].filter((item): item is string => item !== undefined);
   if (expected.length === 0) return;
   logger.warn(
-    "[dev] 命令行给的 %s 与监听值 %s 不一致：监听值来自 WebStartup（环境变量 PORT / HOST），不是命令行 flag。",
+    "[dev] 命令行给的是 %s，实际监听 %s：期望端口被占用时宿主会顺延（见上面的端口告警），以实际地址为准。",
     expected.join(", "),
     url,
   );

@@ -12,6 +12,7 @@ import { onTestFinished, vi } from "vitest";
 import { muxTransport, type RemoteFetch } from "@morlay/zephyr-app/client";
 import { AppEnv } from "@morlay/zephyr-app";
 import {
+  configureWebStartup,
   CredentialsInMemory,
   createTestingAppEnv,
   WebServer,
@@ -35,12 +36,12 @@ interface Host {
 async function boot(): Promise<Host> {
   const root = await mkdtemp(join(tmpdir(), "zephyr-app-remote-events-"));
   onTestFinished(() => rm(root, { recursive: true, force: true }));
-  vi.stubEnv("PORT", "0");
   const app = await bootstrapApplication({
     providers: [
       { provide: AppEnv, useValue: createTestingAppEnv({ root }) },
       CredentialsInMemory,
-      ...provideWeb(),
+      // 随机端口：`WebStartup` 的端口只从配置面来，并行 spec 才不会互相抢。
+      ...provideWeb(configureWebStartup({ port: 0 })),
       ...provideConnection(),
       ...provideTypert(),
       ...provideApiGateway(),

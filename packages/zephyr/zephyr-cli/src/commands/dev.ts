@@ -7,7 +7,7 @@
 import { join } from "node:path";
 import { bootstrapApplication, inject, Injectable, Logger, type App } from "@morlay/zephyr";
 import { devProviders, startDev, type DevSession } from "@morlay/zephyr-dev/node";
-import { DevHmr } from "@morlay/zephyr-app";
+import { configureWebStartup, DevHmr } from "@morlay/zephyr-app";
 import { Command, type CommandInput } from "../command.ts";
 import { loadServerProviders } from "../server-entry.ts";
 import { CliError } from "../errors.ts";
@@ -90,14 +90,20 @@ export class DevCommand extends Command {
     // **形态由启动器注入**（设计 §四）：dev 的那几行叠在应用清单**之前**，应用源码因此不写
     // `mode.dev ? … : …`；build 把生产态那几行写进 `bootstrap.mjs`。
     const declared = await loadServerProviders(this.resolved.serverEntry, this.mode, version);
-    const providers = [
+    // 监听端口 / 地址**由启动器下发**：`--port` ⊕ `PORT`（折叠在 `run.ts`）经配置面进 `WebStartup`，
+    // 应用清单因此不必读环境变量。`configure` 只改已有条目，清单里没有 `WebStartupDefault`
+    // （`provideWeb()` 装的那一行）时它是空操作——端口就由那份清单自己的 `WebStartup` 决定。
+    const providers = configureWebStartup({
+      ...(this.mode.host === undefined ? {} : { host: this.mode.host }),
+      ...(this.mode.port === undefined ? {} : { port: this.mode.port }),
+    }).apply([
       // 形态与 HMR 两半的开关：前者判「哪些包当文件走 vite」，后者按 `dev.hmr` 配置 ⊕ 环境变量装行。
       ...devProviders({
         ...(this.mode.packaged === undefined ? {} : { packaged: this.mode.packaged }),
         hmr: this.resolved.hmr,
       }),
       ...declared,
-    ];
+    ]);
     const app = await withDeadline(
       bootstrapApplication({ providers, timeoutMs: BOOTSTRAP_TIMEOUT_MS }),
       BOOTSTRAP_TIMEOUT_MS,

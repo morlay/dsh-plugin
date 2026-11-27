@@ -9,9 +9,10 @@
  */
 import { createServer } from "node:http";
 import { connect, type AddressInfo } from "node:net";
-import { bootstrapApplication, Injectable } from "@morlay/zephyr";
+import { bootstrapApplication, Injectable, provide } from "@morlay/zephyr";
 import {
   bootTwoSided,
+  configureWebStartup,
   describe,
   expect,
   test as base,
@@ -24,9 +25,6 @@ import {
 /** 一条前缀路由与一条 upgrade 路由（`WebServer` 的机制，与具体业务前缀无关）。 */
 const PREFIX = "/_test/@modules";
 const UPGRADE = "/_test/hmr";
-
-// 随机端口：`WebStartupDefault` 读 `process.env.PORT`（缺省 3080），并行跑的 web spec 会互相抢。
-process.env.PORT ??= "0";
 
 @Injectable()
 class Startup0 extends WebStartup {
@@ -186,7 +184,11 @@ describe("gzip", { timeout: 10_000 }, () => {
 describe("webserver listen（单 Provider 入口）", { timeout: 10_000 }, () => {
   test("onInit 跑完端口可用", async () => {
     const defaultApp = await bootstrapApplication({
-      providers: [WebStartupDefault, WebServerDefault],
+      // 随机端口：`WebStartup` 的端口只从配置面来，并行跑的 web spec 才不会互相抢。
+      providers: provide(
+        [WebStartupDefault, WebServerDefault],
+        [configureWebStartup({ port: 0 })],
+      )(),
       timeoutMs: 10_000,
     });
     try {

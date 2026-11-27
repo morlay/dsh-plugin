@@ -109,6 +109,11 @@ async function execute(
   // 解析基准是 loader 包**自己**（`import.meta.resolve`）：它注册 hooks、与部署根无关，
   // dev 与 build/preview 用同一份也能转译任意 `.ts`。
   installSourceLoaderEnv();
+  // **环境变量是启动器给的默认值**（容器里改端口就靠它）：`--port` / `--host` 优先，其次 `PORT` / `HOST`，
+  // 都没有就交给框架缺省（`127.0.0.1:3080`）。折叠只在这里做一次——框架层不读环境变量，装配面拿这个值
+  // 去 `configureWebStartup({ host, port })`。
+  const port = scanned.port ?? portFromEnv(process.env.PORT);
+  const host = scanned.host ?? hostFromEnv(process.env.HOST);
   const mode: CliModeValues = {
     command: commandTokens,
     workspace: resolved.workspace,
@@ -118,8 +123,8 @@ async function execute(
     defaultWorkingDirectory: io.cwd,
     dataDirSpec,
     configFile: resolved.configFile,
-    ...(scanned.port === undefined ? {} : { port: scanned.port }),
-    ...(scanned.host === undefined ? {} : { host: scanned.host }),
+    ...(port === undefined ? {} : { port }),
+    ...(host === undefined ? {} : { host }),
     // 打包形态由**启动器**判定（这里从进程环境读一次），装配面因此不必读 env（设计第九节）。
     // 它是壳与宿主之间的进程内约定：壳在模块求值时打上 ZEPHYR_DESKTOP_PACKAGED=1。
     packaged: process.env.ZEPHYR_DESKTOP_PACKAGED === "1",
@@ -175,6 +180,26 @@ interface ScannedGlobals {
   readonly port?: number;
   readonly host?: string;
   readonly logLevel?: LogLevel;
+}
+
+/**
+ * 环境变量里的端口（启动器的默认值）：空串与非整数都当没给。
+ * @param value - `process.env.PORT`。
+ * @returns 端口，或 `undefined`（交给框架缺省）。
+ */
+function portFromEnv(value: string | undefined): number | undefined {
+  if (value === undefined || value.trim() === "") return undefined;
+  const parsed = Number(value);
+  return Number.isInteger(parsed) && parsed >= 0 ? parsed : undefined;
+}
+
+/**
+ * 环境变量里的监听地址（启动器的默认值）：空串当没给。
+ * @param value - `process.env.HOST`。
+ * @returns 地址，或 `undefined`（交给框架缺省）。
+ */
+function hostFromEnv(value: string | undefined): string | undefined {
+  return value === undefined || value.trim() === "" ? undefined : value;
 }
 
 /**

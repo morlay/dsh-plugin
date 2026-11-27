@@ -12,6 +12,7 @@ import { provideSessionPersistence } from "@morlay/dsh-session-persistence";
 import { provideShell } from "@morlay/dsh-shell/server";
 import {
   AppEnv,
+  configureWebStartup,
   TypertGateway,
   WebServer,
   provideApiGateway,
@@ -37,10 +38,10 @@ const signal = new AbortController().signal;
  * @returns 装配面。
  */
 async function boot(appEnv: AppEnvFixture): Promise<App> {
-  vi.stubEnv("PORT", "0");
   const app = await bootstrapApplication({
     providers: [
-      ...provideWeb(),
+      // 随机端口：`WebStartup` 的端口只从配置面来，并行 spec 才不会互相抢。
+      ...provideWeb(configureWebStartup({ port: 0 })),
       CredentialsInMemory,
       ...provideConnection(),
       ...provideTypert(),
