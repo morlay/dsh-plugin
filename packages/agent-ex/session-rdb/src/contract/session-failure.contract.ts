@@ -15,9 +15,13 @@ export type SessionStoreFailure =
   | "SESSION_QUERY_INVALID_WINDOW"
   | "SESSION_QUERY_READ_WINDOW_MAX"
   | "SESSION_QUERY_SEARCH_DISABLED"
-  // 写面：位点冲突（跨实例有别的写者）/ 事件体被上游校验拒绝。
+  // 写面：位点冲突（跨实例有别的写者）。
+  //
+  // 「事件体被上游词表拒绝」没有域码：上游契约套件按**类型**钉住那条（`SessionFormatUnsupportedError`，
+  // 见 `persistence-contract.spec.ts`），换类型或往那个错误上挂 code 都会让契约红；而这条错误也走不到
+  // wire（导入在解析阶段就按 `SESSION_IMPORT_MALFORMED_LOG` 拒了，写句柄是进程内的）。留一个永远取不到的
+  // 码只会让「按码分派」的人扑空——判据见 `data/__tests__/errors.spec.ts` 的「保留上游身份」。
   | "SESSION_CONCURRENT_WRITER"
-  | "SESSION_EVENT_REJECTED"
   // 导入：目标有写句柄 / 包太大 / 形状不对 / 不是会话导出包（解不开的 zip）。
   //
   // `SESSION_IMPORT_INVALID_PACKAGE` 是「**所选文件不是会话导出包**」（zip 解不开），不是「目标未归档」：
@@ -29,6 +33,9 @@ export type SessionStoreFailure =
   | "SESSION_IMPORT_MALFORMED_LOG"
   | "SESSION_IMPORT_INCOMPLETE"
   | "SESSION_IMPORT_INVALID_PACKAGE"
+  // 取消：sessionAdmin/cancel 给在飞的作业置位，导入与整理都在起手之前退出（库里一行没动）。
+  | "SESSION_IMPORT_CANCELLED"
+  | "SESSION_ORGANIZE_CANCELLED"
   // 管理面：删除的三条拒绝理由、整理、修法、列表与用量的入参。
   | "SESSION_LIVE"
   | "SESSION_NOT_ARCHIVED"

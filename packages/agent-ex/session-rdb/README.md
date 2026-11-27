@@ -119,7 +119,7 @@ branch / usage 两个位子不跟着抄。
 
 | 出口         | 是什么                                                                                   |
 | ------------ | ---------------------------------------------------------------------------------------- |
-| `.`          | 契约与默认实现（`SessionPersistenceRdb` / `SessionBranchRdb` / `SessionEditorDefault`）  |
+| `.`          | 契约与默认实现（`SessionPersistenceRdb` / `SessionDerivedStateRdb` / `SessionEditorDefault`）  |
 | `./endpoint` | 两组 remote 契约（`sessionEditor` / `sessionAdmin`）、两端共用的类型、分支原语与配平算法 |
 | `./server`   | 宿主面装配函数（`provideBetterSession` / `provideSessionBalance`）与端点实现             |
 | `./ui`       | 浏览器面的装配函数与实现                                                                 |
@@ -129,10 +129,10 @@ branch / usage 两个位子不跟着抄。
 - 契约在 `src/contract`（进程内端口），remote 面在 `src/endpoint`，宿主实现在 `src/{data,admin,editor,storage}/**`、装配在 `src/server`；`src/` 根只有 `index.ts` / `cordis.ts`。
 - 与 `@morlay/dsh-session-persistence` 的关系：那个包是**官方 jsonl 的适配**；本包是**替换实现**，
   只借它的 `SessionPersistence` 契约（同一个令牌，二选一），不重复它的行。边界与理由写在
-  [`20261106-RDB复用边界与Remote端点形状`](./.agents/designs/20261106-RDB复用边界与Remote端点形状.md)。
+  [RDB 复用边界与 Remote 端点形状](./.agents/designs/20261106-RDB复用边界与Remote端点形状.md)。
 - 上游的 `./src/*` 面**能 import 就直接 import**（`message-chrome.ts` / `use-calendar-day.ts` 就是这么用的）；
   跨包 `.module.css` 也过得了构建（实测 `devkit build --filter @morlay/session-rdb` 通过）。所以不再有
   「按上游原样复制一份」的目录：`src/ui/vendor/**` 已删，别再建。
-- 验证接缝与守护 spec 见 [`how-to-verify`](./.agents/standards/how-to-verify.md)；
+- 验证接缝与守护 spec 见 [怎么验证](./.agents/standards/how-to-verify.md)；
   `pnpm exec vitest run packages/agent-ex/better-session` 与
   `pnpm exec oxlint packages/agent-ex/better-session` 是这两条接缝的入口。

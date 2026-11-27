@@ -8,7 +8,7 @@ export { asRdbStore } from "./contract/session-rdb-store.contract.ts";
 // 默认实现（同进程端口）：会话落盘 / storage KV 后端接管 / 派生状态失效 / 查询。
 export { SessionPersistenceRdb, type RdbConfig } from "./admin/store.ts";
 export { SessionQueryRdb } from "./admin/query.ts";
-export { SessionBranchRdb } from "./data/store/branch/index.ts";
+export { SessionDerivedStateRdb } from "./data/store/derived-state.ts";
 export { SessionProjectionCacheRdb } from "./storage/projection-cache.service.ts";
 
 // 实现细节与纯函数：日志编解码、读视图修复、KV 域接管。
@@ -35,7 +35,7 @@ export {
   truncateLiveSession,
   liveEventsOf,
   replaceLiveSessionLog,
-} from "./data/store/branch/index.ts";
+} from "./data/store/derived-state.ts";
 export { openRdbBackend } from "./data/store/open.ts";
 export { DEFAULT_BUSY_TIMEOUT_MS, SCHEMA_VERSION, type JournalMode } from "./data/version.ts";
 export {

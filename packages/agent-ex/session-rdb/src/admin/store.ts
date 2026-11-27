@@ -33,7 +33,7 @@ import type {
   SessionRepairAction,
   SessionRepairValue,
 } from "../endpoint/session-admin-endpoint.ts";
-import { replaceLiveSessionLog, SessionBranchRdb } from "../data/store/branch/index.ts";
+import { replaceLiveSessionLog, SessionDerivedStateRdb } from "../data/store/derived-state.ts";
 import { RdbPersistenceCore } from "../data/store/persistence-core.ts";
 import { checkConsistency, type ConsistencyReport } from "./consistency.ts";
 import { locateSessionEvents } from "./locate.ts";
@@ -55,9 +55,9 @@ export class SessionPersistenceRdb
 
   private readonly agents = inject.optional(SessionAgentControl);
 
-  // 派生状态的失效钩子住在数据层的行上（`data/store/branch/index.ts`）：本行不认识它，只在导入换掉整段
+  // 派生状态的失效钩子住在数据层的行上（`data/store/derived-state.ts`）：本行不认识它，只在导入换掉整段
   // 日志之后按需调一次。可选注入——没有这一行时钩子缺席，导入照常进行（退化路径）。
-  private readonly derivedStateRow = inject.optional(SessionBranchRdb);
+  private readonly derivedStateRow = inject.optional(SessionDerivedStateRdb);
 
   // 管理面端口：门面把这些入口交给运维动作 / 导入（它们不认识本类）。
   private readonly ops = createMaintenance({
@@ -162,8 +162,8 @@ export class SessionPersistenceRdb
     return { items };
   }
 
-  organize() {
-    return this.ops.organize();
+  organize(signal?: AbortSignal) {
+    return this.ops.organize(signal);
   }
 
   collectOrphanSessions(): Promise<number> {
@@ -178,14 +178,17 @@ export class SessionPersistenceRdb
     return this.ops.archivedSessionIds();
   }
 
-  // 导入 / 覆盖导入（实现见 ./import-export/）。
-  importZip(zip: Uint8Array, targetId?: string): Promise<string> {
-    return this.importer.importZip(zip, targetId);
+  // 导入 / 覆盖导入（实现见 ./import-export/）；`signal` 的取消点在停写与提交之前。
+  importZip(zip: Uint8Array, targetId?: string, signal?: AbortSignal): Promise<string> {
+    return this.importer.importZip(zip, targetId, signal);
   }
 
-  // 批量导入：逐条结算，坏包不影响其它包。
-  importMany(zips: readonly Uint8Array[]): Promise<SessionImportBatchResult> {
-    return this.importer.importMany(zips);
+  // 批量导入：逐条结算，坏包不影响其它包（取消在逐条之间查）。
+  importMany(
+    zips: readonly Uint8Array[],
+    signal?: AbortSignal,
+  ): Promise<SessionImportBatchResult> {
+    return this.importer.importMany(zips, signal);
   }
 
   // 批量导出：逐条复用单条导出（同一份上游 format），一条失败不影响其它条。

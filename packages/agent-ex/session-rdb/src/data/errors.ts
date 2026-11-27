@@ -54,6 +54,23 @@ export function sessionStoreError(
 }
 
 /**
+ * 取消点：信号已 abort 就抛**域码**（不是 `DOMException`）。
+ *
+ * wire 上的取消是另一条调用（`sessionAdmin/cancel`），到不了 `AbortSignal` 的 reason；
+ * 调用方要的是「哪件事被取消了」，所以取消和其余失败一样只走域码这一条通道。
+ * @param signal - 取消信号（可省；省了等于「不取消」）。
+ * @param code - 这一处取消该给的域码。
+ * @param message - 给人看的描述。
+ */
+export function throwIfCancelled(
+  signal: AbortSignal | undefined,
+  code: SessionStoreFailure,
+  message: string,
+): void {
+  if (signal?.aborted === true) throw new SessionStoreError(code, message);
+}
+
+/**
  * 从任意错误里读域码（不是域错误时 undefined）：端点与用例按它分派，不解析文案。
  * @param error - 捕获到的错误。
  * @returns 域码或 undefined。

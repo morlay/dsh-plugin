@@ -22,7 +22,7 @@ import { createTestingAppEnv } from "@morlay/zephyr-app/testing";
 import { bootstrapApplication } from "@morlay/zephyr";
 import type { App, Context, ProviderEntry, TokenClass } from "@morlay/zephyr";
 import {
-  SessionBranchRdb,
+  SessionDerivedStateRdb,
   SessionPersistenceRdb,
   SessionProjectionCacheRdb,
   SessionQueryRdb,
@@ -39,7 +39,7 @@ import {
 export type MountedContext = Context & {
   readonly sessions: SessionStore;
   readonly sessionPersistence: SessionPersistenceRdb;
-  readonly sessionBranch: SessionBranchRdb;
+  readonly sessionDerivedState: SessionDerivedStateRdb;
   readonly sessionQuery: SessionQueryRdb;
   readonly sessionProjections: unknown;
   /** cordis 的 root fiber（`ctx.plugin(...)` 的返回值）；运行时本来就有，这里只是显式给出类型。 */
@@ -262,7 +262,7 @@ export async function mountOnto(
     ...(projections === undefined || options.projectionCache === false
       ? []
       : [SessionProjectionCacheRdb as RowEntry]),
-    SessionBranchRdb as RowEntry,
+    SessionDerivedStateRdb as RowEntry,
     SessionQueryRdb as RowEntry,
   ];
 

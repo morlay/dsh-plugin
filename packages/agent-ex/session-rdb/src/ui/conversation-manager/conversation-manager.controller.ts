@@ -37,14 +37,29 @@ export interface ConversationManagerRowsPage {
 }
 
 // 导入的阶段：读文件（浏览器侧编码成 base64）→ 写会话（宿主侧新建会话）。
-// 页面按阶段给提示；长任务没有取消面，阶段只是让用户知道走到了哪一步。
+// 页面按阶段给提示；取消走 `sessionAdmin/cancel`（见 {@link ConversationImportOptions.signal}）。
 export type ConversationImportStage = "reading" | "committing";
+
+// 作业身份的前缀与序号：wire 上的 `jobId` 由**调用方**给（宿主不铸 id），页面这一侧保证唯一即可。
+let importJobSeq = 0;
+
+function nextImportJobId(): string {
+  importJobSeq += 1;
+  return "conversation-import-" + String(importJobSeq);
+}
 
 // 导入只有一个意思：**新建**一个会话。端点请求里的 `sessionId`（整段覆盖已有会话）
 // 是运维能力，页面不给入口。
 export interface ConversationImportOptions {
   // 阶段变化时回调，页面据此换提示文案。
   readonly onStage?: (stage: ConversationImportStage) => void;
+  // 取消信号：abort 时这里替它发一次 `sessionAdmin/cancel`（作业身份在这一层铸，页面不认识 wire）。
+  readonly signal?: AbortSignal;
+}
+
+// 可取消的动作的选项：页面给信号，这一层把它翻成 `sessionAdmin/cancel`。
+export interface ConversationCancelOptions {
+  readonly signal?: AbortSignal;
 }
 
 // 页面从注入面拿到的动作（属性语法：页面解构后直接调用，不绑 this）。
@@ -59,7 +74,10 @@ export interface ConversationManagerFace {
   exportFiltered: (query?: SessionRowsRequest) => Promise<SessionExportManyValue>;
   importZip: (file: File, options?: ConversationImportOptions) => Promise<string>;
   // 批量导入：多选 zip 一次请求（`sessionAdmin/importMany`），逐条结果交回页面聚合。
-  importMany: (files: readonly File[]) => Promise<SessionImportManyValue>;
+  importMany: (
+    files: readonly File[],
+    options?: ConversationCancelOptions,
+  ) => Promise<SessionImportManyValue>;
   loadUsage: (range: SessionUsageRange) => Promise<SessionUsageValue>;
 }
 
@@ -157,7 +175,7 @@ export class ConversationManagerController {
     exportZip: (sessionId) => this.exportZip(sessionId),
     exportFiltered: (query) => this.exportFiltered(query ?? {}),
     importZip: (file, options) => this.importZip(file, options),
-    importMany: (files) => this.importMany(files),
+    importMany: (files, options) => this.importMany(files, options),
     loadUsage: (range) => this.loadUsage(range),
   };
 
@@ -240,24 +258,54 @@ export class ConversationManagerController {
   }
 
   // 批量导入：一次请求带上全部包（remote 只走 JSON，逐条 base64），结果逐条交回页面聚合。
-  private async importMany(files: readonly File[]): Promise<SessionImportManyValue> {
-    const zips = await Promise.all(files.map((file) => zipBase64(file)));
-    const value = unwrap<SessionImportManyValue>(await this.endpoint.importMany({ zips }));
-    if (!Array.isArray(value.items)) {
-      throw new ConversationManagerRequestError("批量导入响应不可用", undefined);
+  // 取消在宿主侧逐条之间生效：已落成的那些留着（它们在列表里），其余一个都不动。
+  private async importMany(
+    files: readonly File[],
+    options: ConversationCancelOptions = {},
+  ): Promise<SessionImportManyValue> {
+    const jobId = nextImportJobId();
+    const abort = (): void => {
+      void this.endpoint.cancel({ jobId });
+    };
+    options.signal?.addEventListener("abort", abort, { once: true });
+    if (options.signal?.aborted === true) abort();
+    try {
+      const zips = await Promise.all(files.map((file) => zipBase64(file)));
+      const value = unwrap<SessionImportManyValue>(
+        await this.endpoint.importMany({ zips, jobId }),
+      );
+      if (!Array.isArray(value.items)) {
+        throw new ConversationManagerRequestError("批量导入响应不可用", undefined);
+      }
+      await this.refresh();
+      return value;
+    } finally {
+      options.signal?.removeEventListener("abort", abort);
     }
-    await this.refresh();
-    return value;
   }
 
   // 导入只有新建一条路：请求里不带 `sessionId`（整段覆盖是端点的能力，页面不给入口）。
+  //
+  // 取消：页面给一个 `AbortSignal`，这里把它翻成一次 `sessionAdmin/cancel`（宿主据此在起手前退出）。
+  // 请求本身仍是 unary——中断只有另一条调用这一条通道。
   private async importZip(file: File, options: ConversationImportOptions = {}): Promise<string> {
-    options.onStage?.("reading");
-    const zip = await zipBase64(file);
-    options.onStage?.("committing");
-    const value = unwrap<{ sessionId: string }>(await this.endpoint.import({ zip }));
-    await this.refresh();
-    return value.sessionId;
+    const jobId = nextImportJobId();
+    const abort = (): void => {
+      void this.endpoint.cancel({ jobId });
+    };
+    options.signal?.addEventListener("abort", abort, { once: true });
+    // 取消可能比请求先到（用户点得比 FileReader 快）：那就别发这一枪。
+    if (options.signal?.aborted === true) abort();
+    try {
+      options.onStage?.("reading");
+      const zip = await zipBase64(file);
+      options.onStage?.("committing");
+      const value = unwrap<{ sessionId: string }>(await this.endpoint.import({ zip, jobId }));
+      await this.refresh();
+      return value.sessionId;
+    } finally {
+      options.signal?.removeEventListener("abort", abort);
+    }
   }
 
   private async loadUsage(range: SessionUsageRange): Promise<SessionUsageValue> {

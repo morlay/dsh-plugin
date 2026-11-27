@@ -167,17 +167,17 @@ export interface SessionRdbStore {
   // 批量删除：逐条复用单条的守卫，返回逐条结果；整批不回滚。
   bulkDelete(ids: readonly string[]): Promise<SessionBulkDeleteResult>;
 
-  // 整段导入（zip 里的 JSONL 或已有会话的整体替换）。
-  importZip(zip: Uint8Array, targetId?: string): Promise<string>;
+  // 整段导入（zip 里的 JSONL 或已有会话的整体替换）；`signal` 是取消信号，取消即「目标原样」。
+  importZip(zip: Uint8Array, targetId?: string, signal?: AbortSignal): Promise<string>;
 
   // 批量导出：逐条复用单条导出（同一份上游 format），逐条结算。
   exportMany(ids: readonly string[]): Promise<SessionExportBatchResult>;
 
-  // 批量导入：逐条把 zip 落成新会话，逐条结算（坏包不影响其它包）。
-  importMany(zips: readonly Uint8Array[]): Promise<SessionImportBatchResult>;
+  // 批量导入：逐条把 zip 落成新会话，逐条结算（坏包不影响其它包）；`signal` 在逐条之间查。
+  importMany(zips: readonly Uint8Array[], signal?: AbortSignal): Promise<SessionImportBatchResult>;
 
-  // 回收孤儿会话与事件行，重算派生统计，再 VACUUM。
-  organize(): Promise<SessionOrganizeReport>;
+  // 回收孤儿会话与事件行，重算派生统计，再 VACUUM；`signal` 的取消点全在破坏性动作之前。
+  organize(signal?: AbortSignal): Promise<SessionOrganizeReport>;
 
   // 用量统计的一次聚合。
   usageReport(sinceMs?: number): Promise<SessionUsageAggregate>;

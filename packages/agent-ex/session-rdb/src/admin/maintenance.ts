@@ -5,7 +5,7 @@ import { SessionId as toSessionId, type SessionId } from "@morlay/dsh-session/co
 import type { SessionStore } from "@morlay/dsh-session";
 import type { Backend } from "../data/backend.ts";
 import type { RdbBackendTracker } from "../data/store/handles.ts";
-import { SessionStoreError } from "../data/errors.ts";
+import { SessionStoreError, throwIfCancelled } from "../data/errors.ts";
 import { repairDerivations, type DerivationRepairReport } from "./consistency.ts";
 
 /** 运维动作要的端口：只碰后端、句柄账本与归档面。 */
@@ -101,12 +101,23 @@ export function createMaintenance(deps: MaintenanceDeps) {
       return repair;
     },
 
-    async organize(): Promise<{
+    /**
+     * 整理数据：孤儿回收 → 统计重建 → VACUUM。
+     *
+     * **取消只在起手之前生效**：这三步不是可分段提交的（统计重建是清表再全量回填），跑到一半停下会留下
+     * 一张半成品派生表——它可重建，但没人说得清「哪些会话已重算、哪些没动」。所以取消点全在破坏性动作
+     * 之前，取消即「一行没动」，没有中途取消。
+     * @param signal - 取消信号（`sessionAdmin/cancel` 置位）。
+     * @returns 整理的计数。
+     */
+    async organize(signal?: AbortSignal): Promise<{
       orphanSessions: number;
       orphanEvents: number;
       rebuiltSessions: number;
     }> {
+      throwIfCancelled(signal, "SESSION_ORGANIZE_CANCELLED", "organize was cancelled");
       await deps.ready();
+      throwIfCancelled(signal, "SESSION_ORGANIZE_CANCELLED", "organize was cancelled");
       // 先排水：live 会话缓冲里的事件还没落库时清表，重算出来的账会把它们算漏。
       for (const failure of await deps.drainLiveWrites()) {
         deps
@@ -124,6 +135,8 @@ export function createMaintenance(deps: MaintenanceDeps) {
             running.join(", "),
         );
       }
+      // 最后一个取消点：破坏性动作（删孤儿行、清表重建）起手之前。过了这里就一路跑到底。
+      throwIfCancelled(signal, "SESSION_ORGANIZE_CANCELLED", "organize was cancelled");
       const orphanSessions = await this.collectOrphanSessions();
       const orphanEvents = await deps.backend().collectOrphans();
       const rebuiltSessions = await deps.backend().rebuildAllStats();

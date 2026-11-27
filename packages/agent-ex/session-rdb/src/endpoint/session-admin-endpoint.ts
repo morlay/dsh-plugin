@@ -64,10 +64,29 @@ export interface SessionBulkDeleteValue {
   readonly items: readonly SessionBulkDeleteItem[];
 }
 
+// 长任务的取消面：作业身份由调用方给（页面生成），`cancel` 按它置位。
+//
+// 两个字段分开写在各自请求上、取消走**独立方法**（不是「同一个方法再来一次」）：remote 是 unary，
+// 一次调用跑到结束才返回，中途能插进来的只有另一次调用。
+export interface SessionOrganizeRequest {
+  readonly jobId?: string;
+}
+
+export interface SessionCancelRequest {
+  readonly jobId: string;
+}
+
+export interface SessionCancelValue {
+  // 记下了：在跑就立刻置位；还没起手就记着，下一次带同一 id 的请求一起手即取消。
+  readonly cancelled: boolean;
+}
+
 // 导入的载荷是 zip 的 base64：remote 只走 JSON，二进制要自己编码。
 export interface SessionImportRequest {
   readonly zip: string;
   readonly sessionId?: string;
+  // 作业身份：给了就能被 `cancel` 取消；省略即不可取消。
+  readonly jobId?: string;
 }
 
 export interface SessionImportValue {
@@ -102,6 +121,8 @@ export interface SessionExportManyValue {
 // 批量导入的请求与逐条结果：包是 zip 的 base64，失败条带域码（坏包不影响其它包）。
 export interface SessionImportManyRequest {
   readonly zips: readonly string[];
+  // 作业身份：取消在逐条之间生效（已落成的留着）。
+  readonly jobId?: string;
 }
 
 export interface SessionImportManyItem extends Omit<BatchItemResult, "sessionId"> {
@@ -287,8 +308,16 @@ export class SessionAdminEndpoint {
   }
 
   @RemoteMethod()
-  async organize(): Promise<RemoteResultWire<SessionOrganizeValue>> {
+  async organize(
+    _request: SessionOrganizeRequest,
+  ): Promise<RemoteResultWire<SessionOrganizeValue>> {
     throw new Error("sessionAdmin/organize：契约类未实现（宿主侧要在子类里实现它）");
+  }
+
+  // 取消一条在飞的作业（导入 / 整理）：它是长任务唯一的中断通道。
+  @RemoteMethod()
+  async cancel(_request: SessionCancelRequest): Promise<RemoteResultWire<SessionCancelValue>> {
+    throw new Error("sessionAdmin/cancel：契约类未实现（宿主侧要在子类里实现它）");
   }
 
   @RemoteMethod()

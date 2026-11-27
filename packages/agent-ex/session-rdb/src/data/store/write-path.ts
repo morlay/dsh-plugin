@@ -74,8 +74,9 @@ export function createWritePath(deps: WritePathDeps) {
 
       // 本仓库自造的事件类型落库前补上 `ignorable` 信封：不补的话上游那道校验连写入都拒。
       sealOwnEvents(events);
-      // 事件被拒（fail closed）：上游契约测试按**类型**断言这个错误（SessionFormatUnsupportedError），
-      // 所以这里不换类型、也不往别人的错误对象上挂 code（那会让同一个错误有两种身份）。
+      // 事件被拒（fail closed）时原样抛上游的 SessionFormatUnsupportedError：上游契约按**类型**断言它，
+      // 换类型或往那个对象上挂 code 都会让契约红（同一个错误也不该有两种身份）。它不是域码——
+      // 域码表里没有「事件被拒」，理由见 `contract/session-failure.contract.ts`。
       validateStoredEvents(meta, [...events]);
 
       let confirmedHead = -1;

@@ -14,6 +14,8 @@ export interface FailureCopy {
   readonly missing: string;
   readonly importInvalidPackage: string;
   readonly importTooLarge: string;
+  readonly importCancelled: string;
+  readonly organizeCancelled: string;
   readonly other: (reason: string) => string;
 }
 
@@ -26,6 +28,8 @@ export function failureCopy(t: ConversationManagerTranslate): FailureCopy {
     missing: t("failure.missing"),
     importInvalidPackage: t("failure.importInvalidPackage"),
     importTooLarge: t("failure.importTooLarge"),
+    importCancelled: t("import.cancelled"),
+    organizeCancelled: t("failure.organizeCancelled"),
     other: (reason) => t("failure.other", { reason }),
   };
 }
@@ -50,6 +54,11 @@ export function failureText(error: unknown, copy: FailureCopy): string {
       return copy.importInvalidPackage;
     case "SESSION_IMPORT_TOO_LARGE":
       return copy.importTooLarge;
+    // 取消不是失败：用户自己按的，文案只说结果（目标会话没动）。
+    case "SESSION_IMPORT_CANCELLED":
+      return copy.importCancelled;
+    case "SESSION_ORGANIZE_CANCELLED":
+      return copy.organizeCancelled;
     default:
       return copy.other(error instanceof Error ? error.message : String(error));
   }

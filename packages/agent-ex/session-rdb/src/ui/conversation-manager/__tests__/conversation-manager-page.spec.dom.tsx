@@ -483,7 +483,7 @@ describe("对话管理页：动作", () => {
     });
   });
 
-  test("导入在途给阶段提示与不可取消说明", async () => {
+  test("导入在途给阶段提示与取消入口", async () => {
     const gate = Promise.withResolvers<string>();
     let pushStage: ((stage: "reading" | "committing") => void) | undefined;
     const bench = await renderPage({
@@ -511,8 +511,8 @@ describe("对话管理页：动作", () => {
     await waitFor(() => {
       expect(screen.getByText(zh["import.committing"])).toBeTruthy();
     });
-    // 不可取消写在提示里：长任务没有取消面。
-    expect(screen.getByText(zh["import.committing"]).textContent).toContain("不能取消");
+    // 取消入口在途才出现（不是常态的空按钮）：它是长任务唯一的中断面。
+    expect(screen.getByRole("button", { name: zh["import.cancel"] })).toBeTruthy();
     // 在途时导入入口不可重复触发。
     expect((screen.getByRole("button", { name: zh.importing }) as HTMLButtonElement).disabled).toBe(
       true,
@@ -664,7 +664,10 @@ describe("对话管理页：动作", () => {
     ];
     fireEvent.change(input, { target: { files } });
     await waitFor(() => {
-      expect(bench.faces.importMany).toHaveBeenCalledWith(files);
+      // 批量导入也带取消信号（作业身份在控制器里铸，页面只给信号）。
+      expect(bench.faces.importMany).toHaveBeenCalledWith(files, {
+        signal: expect.any(AbortSignal),
+      });
     });
     expect(bench.faces.importZip).not.toHaveBeenCalled();
     await waitFor(() => {

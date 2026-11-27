@@ -4,7 +4,7 @@
 import type { Session, SessionEvent, SessionId } from "@morlay/dsh-session/contract";
 import type { SessionHandle } from "@morlay/dsh-session-persistence/contract";
 import type { RdbStoreHost } from "./host.ts";
-import { liveEventsOf } from "./branch/index.ts";
+import { liveEventsOf } from "./derived-state.ts";
 import { repairReadView } from "./read-view/index.ts";
 
 // 持久化初始化失败是**终态**（cwd / 继承前缀冲突、id 碰撞、后端打不开都不自愈）：记一条错、丢掉已缓冲的

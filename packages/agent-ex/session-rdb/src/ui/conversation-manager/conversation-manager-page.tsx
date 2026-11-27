@@ -135,6 +135,8 @@ export function ConversationManagerPage({
   // 多选的 id 集：行重拉后只保留仍在当前页里的那些（已删的行不该继续被选中）。
   const [selectedRaw, setSelected] = useState<ReadonlySet<string>>(new Set<string>());
   const [importStage, setImportStage] = useState<ConversationImportStage | null>(null);
+  // 在途导入的取消把手：一个动作一个 controller，收口时清掉（否则「取消」会打到上一次的作业上）。
+  const importAbort = useRef<AbortController | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   // 统计请求身份：只有最后发出的那次响应能落到界面上。
   const usageRequest = useRef(0);
@@ -270,18 +272,27 @@ export function ConversationManagerPage({
     fileRef.current?.click();
   };
 
-  // 导入：阶段变化落到提示行；成功提示与重拉由动作反馈统一收尾。
+  // 取消导入：中断面是动作自己（controller 在动作收口时清掉）。
+  const cancelImport = (): void => {
+    importAbort.current?.abort();
+  };
+
+  // 导入：阶段变化落到提示行；成功提示、重拉与在途标记由动作反馈统一收尾。
   const importFile = (file: File): void => {
+    const controller = new AbortController();
+    importAbort.current = controller;
     setImportStage("reading");
     feedback.run(
       importZip(file, {
         onStage: (stage) => {
           setImportStage(stage);
         },
+        signal: controller.signal,
       }),
       {
         success: t("imported"),
         onSettled: () => {
+          importAbort.current = null;
           setImportStage(null);
         },
         onSuccess: () => {
@@ -295,8 +306,10 @@ export function ConversationManagerPage({
   // 批量导入：多个 zip 一次交给宿主（`sessionAdmin/importMany`），逐条结果聚合成一条提示；
   // 失败的条目按**选中的文件名**给原因（宿主只回 package 里的 artifact 名，认不回用户选的是哪一个）。
   const importFiles = (files: readonly File[]): void => {
+    const controller = new AbortController();
+    importAbort.current = controller;
     setImportStage("reading");
-    const action = importMany(files).then((value) => {
+    const action = importMany(files, { signal: controller.signal }).then((value) => {
       const failed = value.items.flatMap((item, index) =>
         item.ok
           ? []
@@ -320,6 +333,7 @@ export function ConversationManagerPage({
     });
     feedback.run(action, {
       onSettled: () => {
+        importAbort.current = null;
         setImportStage(null);
       },
       onSuccess: () => {
@@ -399,6 +413,17 @@ export function ConversationManagerPage({
                 >
                   {importStage === null ? t("import") : t("importing")}
                 </Button>
+                {importStage === null ? null : (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    data-action="import-cancel"
+                    aria-label={t("import.cancel")}
+                    onClick={cancelImport}
+                  >
+                    {t("import.cancel")}
+                  </Button>
+                )}
                 <Button
                   variant="outline"
                   size="sm"

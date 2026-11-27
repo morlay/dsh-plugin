@@ -1,7 +1,7 @@
 // 域错误分层：失败只有一条通道（域码），库层原因折进 cause；端点与用例都按码分派，不解析文案。
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { SessionId } from "@morlay/dsh-session/contract";
+import { SessionId, SessionSeq } from "@morlay/dsh-session/contract";
 import { meta, oneTurnLogStepFirst, turnLog } from "@morlay/dsh-session/testing";
 import { openRdbBackend } from "@morlay/session-rdb";
 import { DbError } from "@morlay/zephyr-rdb";
@@ -70,6 +70,27 @@ describe("域错误", () => {
     const after = new DatabaseSync(path);
     expect(after.prepare("PRAGMA user_version").get()).toEqual({ user_version: 999 });
     after.close();
+  });
+
+  test("事件被词表拒绝：保留上游身份、没有域码（按码分派的人不该在这里扑空）", async () => {
+    const { first } = await twoInstances();
+    try {
+      const writer = await first.persistence.create(meta("vocabulary", "/work"));
+      await writer.append(oneTurnLogStepFirst());
+      const failure = await writer
+        .append([
+          { type: "mystery/event", seq: SessionSeq(6), time: 7, data: { payload: true } },
+        ] as unknown as never[])
+        .catch((error: unknown) => error);
+
+      // 上游契约套件按**类型**断言这条（persistence-contract.spec.ts 的 vocabulary fail-closed）：
+      // 换成本包的错误类型、或往上游错误上挂 code，都会让那条红。所以它只有上游身份、没有域码。
+      expect((failure as Error).name).toBe("SessionFormatUnsupportedError");
+      expect(failureCodeOf(failure)).toBeUndefined();
+      await writer.close();
+    } finally {
+      await first.dispose();
+    }
   });
 
   test("cause 折成库层判定，域码可以从错误里读出来", () => {

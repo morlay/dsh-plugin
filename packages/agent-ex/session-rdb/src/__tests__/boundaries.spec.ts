@@ -41,6 +41,24 @@ describe("面的边界", () => {
     expect(offenders, "浏览器半不许引宿主半：要用的纯函数/值放 ./endpoint").toEqual([]);
   });
 
+  test("上游 import 只有那两处具名例外（草稿交接与动作行），出现第三处即红线", async () => {
+    // 判据②的可执行形态：它同时覆盖 *.ts 与 *.tsx——旧的 rg 口径 `-g '*.ts'` 漏掉了动作行那一处。
+    // 两处例外与它们的销账条件写在 AGENTS.md 判据②与 ADR（上游 import 的两处具名例外）。
+    const layer = join(import.meta.dirname, "../../..");
+    const offenders: string[] = [];
+    for (const file of await sourcesOf(layer)) {
+      const source = await readFile(file, "utf8");
+      for (const line of source.split("\n")) {
+        if (!/from "@deepseek-ai\//.test(line)) continue;
+        offenders.push(`${file.replace(layer, "")}: ${line.trim()}`);
+      }
+    }
+    expect(offenders.sort(), "扩展层运行期不 import 上游：要上游的东西经能力层的出口取").toEqual([
+      '/session-rdb/src/ui/session-editor/session-editor.store.ts: import { createConversationStore } from "@deepseek-ai/dsh-client-ui-conversation/src/client/stores.ts";',
+      '/session-rdb/src/ui/session-editor/user-message-actions.tsx: import { MessageIconActions } from "@deepseek-ai/dsh-client-ui-chat/src/client/chat/MessageIconActions.tsx";',
+    ]);
+  });
+
   test("宿主半不引浏览器半", async () => {
     const offenders: string[] = [];
     for (const file of await sourcesOf(join(SRC, "server"))) {

@@ -245,6 +245,33 @@ describe("对话管理动作面", () => {
     }
   });
 
+  test("取消导入：abort 信号翻成一次 sessionAdmin/cancel，作业身份与 import 请求上的那个是同一个", async () => {
+    const controller = new AbortController();
+    const { face, calls, dispose } = await controllerWith(async (endpoint) => {
+      if (endpoint === "sessionAdmin/import") {
+        // 用户在提交阶段点了取消：宿主据此把这次作业置位。
+        controller.abort();
+        return { ok: false, error: { code: "SESSION_IMPORT_CANCELLED", message: "cancelled" } };
+      }
+      return { ok: true, value: { cancelled: true } };
+    });
+    try {
+      const file = new File([new Uint8Array([1, 2, 3])], "session.zip", {
+        type: "application/zip",
+      });
+      await expect(face.importZip(file, { signal: controller.signal })).rejects.toMatchObject({
+        code: "SESSION_IMPORT_CANCELLED",
+      });
+      const importCall = calls.find((call) => call.endpoint === "sessionAdmin/import");
+      const cancelCall = calls.find((call) => call.endpoint === "sessionAdmin/cancel");
+      const jobId = (importCall?.args["request"] as { jobId?: string } | undefined)?.jobId;
+      expect(jobId, "作业身份由调用方给（宿主不铸 id）").toBeTruthy();
+      expect(cancelCall?.args).toEqual({ request: { jobId } });
+    } finally {
+      await dispose();
+    }
+  });
+
   test("导出落到浏览器下载：拿到 zip 后触发一次 anchor 点击", async () => {
     const created: string[] = [];
     const downloaded: string[] = [];

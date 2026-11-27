@@ -6,7 +6,7 @@ import { SessionId, SessionLogOffset } from "@morlay/dsh-session/contract";
 import type { Session, SessionEvent, SessionHeader } from "@morlay/dsh-session/contract";
 import type { SessionStorageMetadata } from "@morlay/dsh-session-persistence/contract";
 import { balanceRewindPrefix } from "@morlay/session-rdb/endpoint";
-import { SessionStoreError, failureCodeOf } from "../../data/errors.ts";
+import { SessionStoreError, failureCodeOf, throwIfCancelled } from "../../data/errors.ts";
 import type {
   SessionImportBatchItem,
   SessionImportBatchResult,
@@ -36,17 +36,29 @@ export interface ImportHandle {
   close(): Promise<void>;
 }
 
+/**
+ * 落库一条导入件（取消点在**停写与提交之前**：覆盖导入是一次事务，中途没有可回滚的半步）。
+ * @param host - 落库的宿主面。
+ * @param imported - 解析出来的导入件。
+ * @param targetId - 覆盖导入的目标；省略即新建。
+ * @param signal - 取消信号（`sessionAdmin/cancel` 置位）。
+ * @returns 落成的会话 id。
+ */
 export async function persistImport(
   host: ImportHost,
   imported: SessionStorageMetadata & { events: SessionEvent[] },
   targetId?: SessionId,
+  signal?: AbortSignal,
 ): Promise<SessionId> {
   // 整段导入的日志先配平：已不平衡的尾部会让接收会话的 token-meter 折叠在续写时报 step/end 无配对；
   // 尾部未闭合的 step 是中断运行的正常形状，由上游 resume 补 closers，保持原样。
   const events = balanceRewindPrefix(imported.events, { keepOpenTail: true });
   const inheritedEventCount = importedSeedLength(imported, events);
+  cancelPoint(signal, "import was cancelled before it touched the store");
   if (targetId !== undefined) {
     await host.stopLoop(targetId);
+    // 停写之后、提交之前再看一次：取消落在这中间时目标会话原样（事务还没开）。
+    cancelPoint(signal, "import was cancelled before it replaced the target session");
     // 一次事务替换整段日志：失败时原会话完好（seed 长度也跟着新 head 收缩）。
     await host.replace(
       targetId,
@@ -63,6 +75,7 @@ export async function persistImport(
   }
 
   const id = toSessionId(`session-${randomUUID()}`);
+  cancelPoint(signal, "import was cancelled before it created the session");
   const handle = await host.create(rootHeaderOf(imported.meta, id), inheritedEventCount);
   try {
     if (events.length > 0) await handle.append(events);
@@ -73,12 +86,31 @@ export async function persistImport(
   return id;
 }
 
+/**
+ * 导入侧的取消点：包还没解、日志还没配平时就该退出（大包的解析是长任务的主要耗时）。
+ * @param signal - 取消信号。
+ * @param message - 给人看的描述。
+ */
+function cancelPoint(signal: AbortSignal | undefined, message: string): void {
+  throwIfCancelled(signal, "SESSION_IMPORT_CANCELLED", message);
+}
+
+/**
+ * 导入入口的存储侧：解析 zip 并落成一个（或整体替换一个）会话。
+ * @param host - 落库的宿主面。
+ * @param zip - 导入包。
+ * @param targetId - 覆盖导入的目标；省略即新建。
+ * @param signal - 取消信号。
+ * @returns 落成的会话 id。
+ */
 export async function importZipIntoStore(
   host: ImportHost,
   zip: Uint8Array,
   targetId?: SessionId,
+  signal?: AbortSignal,
 ): Promise<SessionId> {
-  return await persistImport(host, await parseImportZip(zip), targetId);
+  cancelPoint(signal, "import was cancelled before the package was read");
+  return await persistImport(host, await parseImportZip(zip), targetId, signal);
 }
 
 /**
@@ -170,12 +202,17 @@ function hostOf(deps: ImporterDeps): ImportHost {
  */
 export function createImporter(deps: ImporterDeps) {
   return {
-    async importZip(zip: Uint8Array, targetId?: string): Promise<string> {
+    async importZip(
+      zip: Uint8Array,
+      targetId?: string,
+      signal?: AbortSignal,
+    ): Promise<string> {
       await deps.ready();
       return await importZipIntoStore(
         hostOf(deps),
         zip,
         targetId === undefined ? undefined : SessionId(targetId),
+        signal,
       );
     },
 
@@ -187,16 +224,21 @@ export function createImporter(deps: ImporterDeps) {
      * @param zips - 导入包。
      * @returns 逐条结果（顺序与入参一致，坏包不影响其它包）。
      */
-    async importMany(zips: readonly Uint8Array[]): Promise<SessionImportBatchResult> {
+    async importMany(
+      zips: readonly Uint8Array[],
+      signal?: AbortSignal,
+    ): Promise<SessionImportBatchResult> {
       await deps.ready();
       const host = hostOf(deps);
       const items: SessionImportBatchItem[] = [];
       for (const zip of zips) {
         let filename: string | undefined;
         try {
+          // 逐条之间是取消点：已落成的那几条留着（它们在列表里），其余一个都不动。
+          cancelPoint(signal, "import batch was cancelled before the next package");
           const parsed = await parseImportZip(zip);
           filename = parsed.filename;
-          const sessionId = await persistImport(host, parsed);
+          const sessionId = await persistImport(host, parsed, undefined, signal);
           items.push({ sessionId, ok: true, filename });
         } catch (error: unknown) {
           const code = failureCodeOf(error);

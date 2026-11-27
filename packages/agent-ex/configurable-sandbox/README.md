@@ -25,7 +25,7 @@ runnerCommand = []
 `diffBasisMaxBytes`（`10 MiB`）。
 
 `cwd` 的缺省取 `AppEnv` 而不是进程 cwd：环境事实只有一个来源（见
-[`20261113-开发构建与产物布局`](../../zephyr/.agents/designs/20261113-开发构建与产物布局.md) 第九节），
+[开发构建与产物布局](../../zephyr/.agents/designs/20261113-开发构建与产物布局.md) 第九节），
 打包形态下进程 cwd 不是用户的项目目录。本包因此**要求装配里有 `AppEnv`**。
 
 改配置文件要**重启**才生效（没有配置页，也没有热重载）。写坏一份 toml 不会让宿主起不来：
@@ -43,10 +43,10 @@ runnerCommand = []
 ## 判据
 
 - 规则语义、平台表达能力与降级方式见
-  [`20260929-可配置沙箱的规则面与平台降级`](./.agents/designs/20260929-可配置沙箱的规则面与平台降级.md)。
+  [可配置沙箱的规则面与平台降级](./.agents/designs/20260929-可配置沙箱的规则面与平台降级.md)。
 - **配置来源为什么从行 config 改成 toml、替换形态为什么是 `fromCordis` + deps** 见
-  [`20261106-配置来源与替换形态`](./.agents/designs/20261106-配置来源与替换形态.md)。
-- 验证接缝与环境门控见 [`how-to-verify`](./.agents/standards/how-to-verify.md)。
+  [配置来源与替换形态](./.agents/designs/20261106-配置来源与替换形态.md)。
+- 验证接缝与环境门控见 [怎么验证](./.agents/standards/how-to-verify.md)。
 
 ## 已知限制
 

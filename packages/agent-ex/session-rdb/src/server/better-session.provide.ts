@@ -1,5 +1,5 @@
 import { provide } from "@morlay/zephyr";
-import { SessionBranchRdb } from "../data/store/branch/index.ts";
+import { SessionDerivedStateRdb } from "../data/store/derived-state.ts";
 import { SessionProjectionCacheRdb } from "../storage/projection-cache.service.ts";
 import { StorageTakeoverDefault } from "../storage/storage-takeover.service.ts";
 import { SessionPersistenceRdb } from "../admin/store.ts";
@@ -37,7 +37,7 @@ export const provideBetterSession = provide([
   // 上游按驼峰读这个名字（`@Injectable({ name })` 别名），所以它与 KV 版契约不同名，可并存但不该并存
   // ——检查点必须与会话日志同库（KV 版是 json 后端时代的第二条写路径）。
   SessionProjectionCacheRdb,
-  SessionBranchRdb,
+  SessionDerivedStateRdb,
   SessionQueryRdb,
   // 列表元数据投影（`blank` / `lastPromptAt`）：查询实现换成本包之后，这份注册得由装配面补（见该文件）。
   SessionListMetadataProjection,

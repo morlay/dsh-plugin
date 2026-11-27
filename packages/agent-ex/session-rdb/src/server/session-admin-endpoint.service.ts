@@ -6,7 +6,10 @@ import {
   SessionAdminEndpoint,
   type SessionBulkDeleteRequest,
   type SessionBulkDeleteValue,
+  type SessionCancelRequest,
+  type SessionCancelValue,
   type SessionConsistencyValue,
+  type SessionOrganizeRequest,
   type SessionDeleteRequest,
   type SessionDeleteValue,
   type SessionExportManyItem,
@@ -33,9 +36,10 @@ import { RemoteHandlers } from "@morlay/zephyr-app";
 import { RemoteGroup, asRemoteResult, registerRemoteGroup } from "@morlay/zephyr-app/remote";
 import { asRdbStore } from "../contract/session-rdb-store.contract.ts";
 import { SessionAgentControl } from "../contract/session-agent-control.contract.ts";
+import { SessionAdminJobs } from "./session-admin-jobs.service.ts";
 import { parseUsageRange, resolveUsageSince } from "../data/usage.ts";
 import { MAX_IMPORT_ZIP_BYTES } from "../admin/import-export/parse.ts";
-import { SessionStoreError } from "../data/errors.ts";
+import { SessionStoreError, throwIfCancelled } from "../data/errors.ts";
 
 const MAX_PAGE_SIZE = 200;
 const DEFAULT_PAGE_SIZE = 20;
@@ -62,6 +66,8 @@ export class SessionAdminEndpointDefault extends SessionAdminEndpoint implements
   private readonly persistence = inject(SessionPersistence);
 
   private readonly agents = inject.optional(SessionAgentControl);
+
+  private readonly jobs = new SessionAdminJobs();
 
   onInit(): void {
     registerRemoteGroup(this.handlers, this);
@@ -124,16 +130,26 @@ export class SessionAdminEndpointDefault extends SessionAdminEndpoint implements
 
   override async import(request: SessionImportRequest) {
     return await asRemoteResult(async (): Promise<SessionImportValue> => {
-      // 先按 base64 字符数挡一遍，再解码：否则一个必然被拒的包会先占满宿主内存。
-      if (request.zip.length > MAX_IMPORT_BASE64_CHARS) {
-        throw new SessionStoreError(
-          "SESSION_IMPORT_TOO_LARGE",
-          "imported zip exceeds the size limit",
+      const job = this.jobs.begin(request.jobId);
+      try {
+        // 先按 base64 字符数挡一遍，再解码：否则一个必然被拒的包会先占满宿主内存。
+        if (request.zip.length > MAX_IMPORT_BASE64_CHARS) {
+          throw new SessionStoreError(
+            "SESSION_IMPORT_TOO_LARGE",
+            "imported zip exceeds the size limit",
+          );
+        }
+        const zip = fromBase64(request.zip);
+        // 取消点在存储侧（解包之前、提交之前）：这里只把作业的 signal 交下去。
+        const sessionId = await asRdbStore(this.persistence).importZip(
+          zip,
+          request.sessionId,
+          job.signal,
         );
+        return { sessionId };
+      } finally {
+        job.done();
       }
-      const zip = fromBase64(request.zip);
-      const sessionId = await asRdbStore(this.persistence).importZip(zip, request.sessionId);
-      return { sessionId };
     });
   }
 
@@ -181,21 +197,39 @@ export class SessionAdminEndpointDefault extends SessionAdminEndpoint implements
 
   override async importMany(request: SessionImportManyRequest) {
     return await asRemoteResult(async (): Promise<SessionImportManyValue> => {
-      // 单条的字节上限在存储面的解析里判（逐条带码），这里只负责解码。
-      const zips = (Array.isArray(request.zips) ? request.zips : []).map((value) =>
-        fromBase64(value),
-      );
-      const result = await asRdbStore(this.persistence).importMany(zips);
-      return { items: result.items };
+      const job = this.jobs.begin(request.jobId);
+      try {
+        // 单条的字节上限在存储面的解析里判（逐条带码），这里只负责解码。
+        const zips = (Array.isArray(request.zips) ? request.zips : []).map((value) =>
+          fromBase64(value),
+        );
+        const result = await asRdbStore(this.persistence).importMany(zips, job.signal);
+        return { items: result.items };
+      } finally {
+        job.done();
+      }
     });
   }
 
-  override async organize() {
+  override async organize(request: SessionOrganizeRequest = {}) {
     return await asRemoteResult(async (): Promise<SessionOrganizeValue> => {
-      const stoppedAgents = await this.stopRunningAgents();
-      const report = await asRdbStore(this.persistence).organize();
-      return { stoppedAgents, ...report, vacuumed: true };
+      const job = this.jobs.begin(request.jobId);
+      try {
+        // 取消点在**停 agent 之前**：取消整理不该留下「被我们停掉的那几个 turn」。
+        throwIfCancelled(job.signal, "SESSION_ORGANIZE_CANCELLED", "organize was cancelled");
+        const stoppedAgents = await this.stopRunningAgents(job.signal);
+        const report = await asRdbStore(this.persistence).organize(job.signal);
+        return { stoppedAgents, ...report, vacuumed: true };
+      } finally {
+        job.done();
+      }
     });
+  }
+
+  override async cancel(request: SessionCancelRequest) {
+    return await asRemoteResult(async (): Promise<SessionCancelValue> => ({
+      cancelled: this.jobs.cancel(typeof request.jobId === "string" ? request.jobId : ""),
+    }));
   }
 
   override async locate(request: SessionLocateRequest) {
@@ -238,9 +272,13 @@ export class SessionAdminEndpointDefault extends SessionAdminEndpoint implements
   }
 
   // 整理数据要重写事件与统计表，运行中的写路径必须先停下来。
-  private async stopRunningAgents(): Promise<number> {
+  // 每个 agent 之前都看一次取消：取消落在中途时，后面那几个就不停（已停的 turn 保留待发输入）。
+  private async stopRunningAgents(signal: AbortSignal | undefined): Promise<number> {
     const running = this.agents?.list() ?? [];
-    for (const agent of running) agent.cancel?.({ kind: "user" }, { keepInbox: true });
+    for (const agent of running) {
+      throwIfCancelled(signal, "SESSION_ORGANIZE_CANCELLED", "organize was cancelled");
+      agent.cancel?.({ kind: "user" }, { keepInbox: true });
+    }
     await Promise.all(running.map((agent) => agent.whenIdle()));
     return running.length;
   }
