@@ -254,9 +254,13 @@ describe("断线重连后的模型选择（真 socket）", { timeout: 30_000 }, 
     sessions.retain(SessionId("s1"), { source: "gateway" });
 
     const slots = app.get(Slots);
-    const undo = slots.registerDynamic(
-      { name: "root", children: { "conversation.input.model": { kind: "single", scope: "session" } } },
-      () => null,
+    // 上游没有 `registerDynamic`：`register` 就是「key 只有运行时才知道」的入口，`as never` 收窄。
+    const undo = slots.register(
+      {
+        name: "root",
+        children: { "conversation.input.model": { kind: "single", scope: "session" } },
+      } as never,
+      (() => null) as never,
     );
     try {
       await until(() => slots.entries("conversation.input.model" as never).length > 0);

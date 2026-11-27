@@ -290,12 +290,13 @@ interface SeatInjected {
  * @returns 座位的 `inject` 工厂与撤销声明用的函数。
  */
 async function seatOf(slots: Slots): Promise<{ injected: SeatInjected; undo: () => void }> {
-  const undo = slots.registerDynamic(
+  // 上游没有 `registerDynamic`：`register` 就是「key 只有运行时才知道」的入口，`as never` 收窄。
+  const undo = slots.register(
     {
       name: "root",
       children: { "conversation.input.model": { kind: "single", scope: "session" } },
-    },
-    () => null,
+    } as never,
+    (() => null) as never,
   );
   await until(() => slots.entries("conversation.input.model" as never).length > 0);
   const entry = slots.entries("conversation.input.model" as never)[0] as
@@ -319,12 +320,13 @@ describe("模型选择器那一行接上了没有", { timeout: 15_000 }, () => {
   test("`conversation.input.model` 座位注册出来（输入框旁的选择器就靠它上屏）", async () => {
     const { slots, dispose } = await boot();
     try {
-      const undo = slots.registerDynamic(
+      // 上游没有 `registerDynamic`：`register` 就是「key 只有运行时才知道」的入口，`as never` 收窄。
+      const undo = slots.register(
         {
           name: "root",
           children: { "conversation.input.model": { kind: "single", scope: "session" } },
-        },
-        () => null,
+        } as never,
+        (() => null) as never,
       );
       try {
         await until(() => slots.entries("conversation.input.model" as never).length > 0);

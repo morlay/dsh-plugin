@@ -85,15 +85,17 @@ function idsAt(slots: Slots, name: string): readonly (string | undefined)[] {
  * @param slots - client 的 `Slots`。
  */
 function declarePositions(slots: Slots): void {
-  slots.registerDynamic(
+  // 上游 SlotRegistry 没有 `registerDynamic` 这个词：声明 key 只有运行时才知道，
+  // 按 `slot.decorator.ts:131` 同一写法用 `as never` 收窄。
+  slots.register(
     {
       name: "root",
       children: {
         "conversation.session.panel.section": { kind: "list", scope: "session" },
         "conversation.session.panel.indicator": { kind: "list", scope: "session", inline: true },
       },
-    },
-    () => null,
+    } as never,
+    (() => null) as never,
   );
 }
 
@@ -129,6 +131,11 @@ describe("用户故事：后台任务在界面上可见、可 kill", () => {
     await until(() => false, 200);
     expect(idsAt(slots, "conversation.session.panel.section")).toEqual([]);
     expect(idsAt(slots, "conversation.session.panel.indicator")).toEqual([]);
-    expect(slots.keys(), "位置被碰过、但没人注册").toContain("conversation.session.panel.section");
+    // 上游 `SlotRegistry` 没有 `keys`：位置「被碰过」的唯一公共出口是 `spec`（声明查得到吗，`registry.ts:476`）。
+    // 这里问的正是「`declarePositions` 那段 register 跑了没」——有 spec 即证明它跑了，只是没人注册条目。
+    expect(
+      slots.spec("conversation.session.panel.section" as never),
+      "位置被碰过、但没人注册",
+    ).toBeDefined();
   });
 });

@@ -9,6 +9,9 @@ import { createServer, type Server } from "node:http";
 import { RemoteStreamMuxServer } from "@deepseek-ai/dsh-api-gateway/src/stream-server.ts";
 import { RemoteHandlersDefault } from "@morlay/zephyr-app";
 
+/** 上游 mux upgrade 的第四个参数（`PeerScope`）：按上游签名取，不手抄成员。 */
+type PeerScope = Parameters<RemoteStreamMuxServer["handleUpgrade"]>[3];
+
 /** 起一个 mux server，返回它的 url、路由表、事件源入口与关闭句柄。 */
 export async function serveMux(): Promise<{
   url: string;
@@ -30,13 +33,24 @@ export async function serveMux(): Promise<{
   };
   /** 客户端上行（`terminal/attach` 那类双向流才用）。 */
   const uplinks = new Map<string, unknown[]>();
-  const peer = {
-    id: "fixture",
-    signal: new AbortController().signal,
+  /** 这个 peer 的生命周期控制器：`dispose` 中止它，`signal` 就是它。 */
+  const peerLifecycle = new AbortController();
+  const peer: PeerScope = {
+    // `id` 是品牌类型（`dsh-brand` 的 `PeerId`）：字面量在这里收窄一次，其余成员按类型检查。
+    id: "fixture" as PeerScope["id"],
+    signal: peerLifecycle.signal,
     interactions: "answer",
     principal: { kind: "owner" },
     // 上游 mux 用 `peer.ctx.effect` 把 socket 绑到 peer 的作用域上：缺了它 socket 会被立刻关掉。
-    ctx: { effect: () => () => {} },
+    // 夹具不起应用，没有真 cordis Context 可给：替身只实现上游真正读的那一个成员（`effect`），
+    // 而且它返回的 disposer 无事可做（这里没有任何注册要拆）。收窄只发生在这一个字段上，整对象仍按 `PeerScope` 检查。
+    ctx: { effect: () => () => {} } as never,
+    // 上游 `PeerScope.dispose` 拆的是「挂在 `ctx` 上的注册」；这个 peer 一条都没挂（上一行是空替身），
+    // 拆注册因此无事可做。剩下那条语义照做：peer 结束即失效 —— 中止 `signal`。
+    dispose: () => {
+      peerLifecycle.abort();
+      return Promise.resolve();
+    },
   };
   const mux = new RemoteStreamMuxServer(
     async (endpoint, payload, uplink) => {

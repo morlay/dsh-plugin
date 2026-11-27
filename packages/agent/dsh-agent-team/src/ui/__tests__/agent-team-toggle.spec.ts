@@ -61,7 +61,8 @@ async function boot(): Promise<App> {
   //   位置不声明，里面那层 `conversation.input.model.options` 的注册根本不会跑；
   // - `conversation.input.model.options`：`ui-model-selection` 声明的菜单槽位（开关落在它下面）；
   // - `conversation.session.header.actions.subagent.footer`：任务板那一格（顺带钉它一起注册）。
-  slots.registerDynamic(
+  // 上游没有 `registerDynamic`：`register` 就是「key 只有运行时才知道」的入口，`as never` 收窄。
+  slots.register(
     {
       name: "root",
       children: {
@@ -69,8 +70,8 @@ async function boot(): Promise<App> {
         "conversation.input.model.options": { kind: "list", scope: "session" },
         "conversation.session.header.actions.subagent.footer": { kind: "list", scope: "session" },
       },
-    },
-    () => null,
+    } as never,
+    (() => null) as never,
   );
   return two.client;
 }

@@ -77,7 +77,7 @@ describe("浏览器半的装配面", () => {
     const slots = app.get(Slots);
     try {
       // 位置由上游声明：这里按生产的 children 表形状先声明出来（`ui-chat` / `ui-layout` 在生产里给）。
-      slots.registerDynamic(
+      slots.register(
         {
           name: "root",
           children: {
@@ -85,8 +85,8 @@ describe("浏览器半的装配面", () => {
             main: { kind: "keyed", scope: "root" },
             "sidebar.panellist": { kind: "list", scope: "root" },
           },
-        },
-        () => null,
+        } as never,
+        (() => null) as never,
       );
       await Promise.resolve();
 

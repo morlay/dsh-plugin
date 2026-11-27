@@ -3,7 +3,7 @@
 // 分叉不在这个字典里：它的入口在回合末尾（上游 `TurnTailNodeView` 的 `onBranch`），文案归上游 `chat` 命名空间。
 //
 // 与「对话管理」页面的字典分开：那个是页面文案，这些是聊天消息行上的动作文案，读者与生命周期都不同。
-import { inject } from "@morlay/zephyr";
+import { inject, type Context } from "@morlay/zephyr";
 import { Locale, Slot, SlotContribution } from "@morlay/zephyr-app/client";
 
 // 本包消息动作字典的 namespace。
@@ -71,10 +71,11 @@ interface Dictionaries {
 export class SessionEditorLocales extends SlotContribution {
   private readonly locale = inject(Locale) as unknown as Dictionaries;
 
-  override onInit(): void {
+  override onInit(ctx: Context): void {
     // 字典注册在**上游**的注册表里：本行卸载时它不会自己走，必须记进基类的回滚（`own`）。
     this.own(this.locale.register(NS, { zh, en }));
-    super.onInit();
+    // 基类要从**本行 ctx 的属性读**拿槽注册面（撤销归属靠它），所以 ctx 必须原样转发。
+    super.onInit(ctx);
   }
 
   /** 本包字典绑定后的翻译座。 */

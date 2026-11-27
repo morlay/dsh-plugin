@@ -57,13 +57,13 @@ describe("命令弹层视图", () => {
     const slots = app.get(Slots);
     try {
       // 位置由父条目的 `children` 声明（生产里是 `ui-conversation`）；这里用一个最小的 root 条目声明它。
-      // `registerDynamic` 是「key 只有运行时才知道」的正式入口（装配器场景），正好避开 SlotMap 的 key 收窄。
-      slots.registerDynamic(
+      // 上游没有 `registerDynamic`：`register` 就是「key 只有运行时才知道」的入口，`as never` 避开 SlotMap 的 key 收窄。
+      slots.register(
         {
           name: "root",
           children: { "conversation.input.overlay": { kind: "list", scope: "root" } },
-        },
-        () => null,
+        } as never,
+        (() => null) as never,
       );
       // `@SlotView` 的注册走 `slots.inject(name, …)`（等位置声明），给它一个微任务。
       await Promise.resolve();

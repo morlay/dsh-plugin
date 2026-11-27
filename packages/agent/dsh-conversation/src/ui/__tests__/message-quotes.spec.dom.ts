@@ -61,15 +61,16 @@ async function boot(withRow: boolean): Promise<Slots> {
   onTestFinished(() => app.dispose().catch(() => {}));
   const slots = app.get(Slots);
   // 两处位置的形状照抄声明方（`ui-chat` 的 chat 视图 children / `ui-conversation` 的 user.text.node）。
-  slots.registerDynamic(
+  // 上游没有 `registerDynamic`：`register` 就是「key 只有运行时才知道」的入口，`as never` 收窄。
+  slots.register(
     {
       name: "root",
       children: {
         "conversation.chat.text-interaction": { kind: "keyed", scope: "session" },
         "conversation.user.text.node": { kind: "keyed", scope: "session", inline: true },
       },
-    },
-    () => null,
+    } as never,
+    (() => null) as never,
   );
   return slots;
 }

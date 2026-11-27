@@ -1,6 +1,6 @@
 // 本包字典的唯一注册处：上游 `locale.register` 对同一 namespace + locale 二次注册会抛，
 // 所以页面视图与 nav 行都只经这里 `bind`，不各自注册。
-import { inject } from "@morlay/zephyr";
+import { inject, type Context } from "@morlay/zephyr";
 import { Locale, Slot, SlotContribution } from "@morlay/zephyr-app/client";
 import { NS, en, zh } from "./locales.ts";
 import type { ConversationManagerTranslate } from "./locales.ts";
@@ -22,10 +22,11 @@ interface Dictionaries {
 export class ConversationManagerLocales extends SlotContribution {
   private readonly locale = inject(Locale) as unknown as Dictionaries;
 
-  override onInit(): void {
+  override onInit(ctx: Context): void {
     // 字典注册在**上游**的注册表里：本行卸载时它不会自己走，必须记进基类的回滚（`own`）。
     this.own(this.locale.register(NS, { zh, en }));
-    super.onInit();
+    // 基类要从**本行 ctx 的属性读**拿槽注册面（撤销归属靠它），所以 ctx 必须原样转发。
+    super.onInit(ctx);
   }
 
   /** 本包字典绑定后的翻译座。 */

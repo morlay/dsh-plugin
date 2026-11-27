@@ -4,9 +4,10 @@
 // `slots.inject('main', …)`（`apply.ts:573-585`）根本不执行，后两环连「表错了」都算不上。
 // 每条断言的 message 就是 CI 红那一眼要的结论。
 //
-// 判据用 `Slots.declared()`（这个位置被声明过），不用 `keys()` / `snapshot()`：
-// keys() 只记「被注册或查询碰过的 key」，snapshot() 只列**有 occupant** 的位置——本用例不注册任何
-// 条目，两个 API 都会把「已声明」看成「没出现」，而这里问的恰恰是「声明发生了没有」。
+// 判据用 `Slots.spec()`（这个位置被声明过 ⇒ 声明查得到），不用 `snapshot()`：
+// snapshot() 只列**有 occupant** 的位置——本用例不注册任何条目，它会把「已声明」看成「没出现」，
+// 而这里问的恰恰是「声明发生了没有」。`spec` 查的是上游真实状态（`registry.ts:476`），
+// 且是唯一公共出口：上游 `SlotRegistry` 上没有 `declared` / `keys`（那是我们台账的成员）。
 import { bootstrapApplication, configure } from "@morlay/zephyr";
 import { describe, expect, test } from "@morlay/zephyr/testing";
 import {
@@ -55,15 +56,15 @@ describe("会话界面的声明链", { timeout: 60_000 }, () => {
     try {
       const slots = app.get(Slots);
       expect(
-        slots.declared("main"),
+        slots.spec("main") !== undefined,
         "缺 main：layout 行的 children 没声明它 → 上游 ui-conversation 整段 slots.inject('main') 不执行（后两环必然也缺，别在这里补断言）",
       ).toBe(true);
       expect(
-        slots.declared("conversation.composer.bar"),
+        slots.spec("conversation.composer.bar") !== undefined,
         "缺 conversation.composer.bar：上游 registerComposerBar 没跑（它挂在 inject('main') 的 generator 里）",
       ).toBe(true);
       expect(
-        slots.declared("conversation.input.left"),
+        slots.spec("conversation.input.left") !== undefined,
         "有 composer.bar 但缺 conversation.input.left：上游 inputBarChildren 表没带上这个 key（contract/slots.ts:675）",
       ).toBe(true);
     } finally {
