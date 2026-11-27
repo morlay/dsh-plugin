@@ -20,8 +20,8 @@ agent 的运行时骨架：会话与 agent 的注册表、LLM 调用、系统提
   `LlmPiAi` 在挂载前按启动环境快照（进程环境 → 项目 `.env` → `$DSH_HOME/.env`）解析，结果只进运行期 config；
   装配层因此只持有引用字符串。取不到的引用会把那个头摘掉，而不是发半截值。
 
-为什么需要这条（pi-ai 的 Anthropic 实现发 `x-api-key`、网关要 `Authorization: Bearer`），见
-[provider 头里的环境引用](../.agents/designs/20261122-provider头的环境引用.md)。
+为什么需要这条（pi-ai 的 Anthropic 实现发 `x-api-key`、网关要 `Authorization: Bearer`），以及它为什么**不该**留在这一层，见
+[债：适配层里自实现的能力（第一节就是这条 header 插值）](../.agents/debts/20261122-适配层里自实现的能力.md)。
 
 ## 设计
 

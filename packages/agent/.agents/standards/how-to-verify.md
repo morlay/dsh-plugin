@@ -7,8 +7,8 @@
 | 场景     | 命令                                                                                        |
 | -------- | ------------------------------------------------------------------------------------------- |
 | 单包改动 | `pnpm exec vitest run packages/agent/<包>`                                                  |
-| 本层回归 | `pnpm exec vitest run packages/agent`（当前 144 files / 837 tests，9 skipped，约 70s）      |
-| 静态检查 | `pnpm exec oxlint packages/agent`（当前 0 errors）                                          |
+| 本层回归 | `pnpm exec vitest run packages/agent`（条数以它自己打印的 files / tests 为准；分钟以内）    |
+| 静态检查 | `pnpm exec oxlint packages/agent`（0 errors 才算过）                                        |
 | 结构判据 | `just audit`（面边界 / 上游包唯一化 / 声明未用 / 扩展边界；逐包跑，见 `justfile`）          |
 | 构建     | `just build`（全包；包级图无环——判据是 `pnpm -r --filter './packages/*/*' exec true` 通过） |
 
