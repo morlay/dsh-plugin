@@ -183,7 +183,7 @@
   恒 `undefined`，于是每个浏览器面板请求都被回「不是本窗口的请求」，而调用方不读返回值，界面上只是「点了没反应」。
 - **装配入口的类型断言是双刃**：`ctx as never` / `as unknown` 用在 `bootstrapApplication({ ctx })` 这类装配边界上，
   `ProvidersCoverage` 的「清单是否自足」会从编译期消失，缺行只以「运行期拿到 undefined / 拿到别人的服务」出现
-  （[债](../../packages/zephyr/zephyr/.agents/debts/20261126-hosted把宿主同名服务当成我们那份.md) 里发布线 `remote` 那条就是这么静默的）。
+  （[ADR hosted 采纳宿主同名服务](../../packages/zephyr/.agents/adrs/20261202-hosted采纳宿主同名服务.md) 里发布线 `remote` 那条就是这么静默的）。
   判据：装配入口不出现拿 `as never` 传 `ctx`；确有必要时在同一行上方写明「上游类型与运行期形状不同」+ 一条运行期判据（谁在 boot 时断言、断言什么）。
 - **跨边界 id 用 branded 类型，不做裸 `string`**；跨包契约由契约包显式导出，消费方只引用。
 - **`import type {} from "<上游包>"` 只用于把上游的 `declare module` 扩展带进 program**；用的时候必须在
@@ -204,7 +204,7 @@
 - **依赖写成字段注入**：`inject(Token)` / `inject.optional()` / `inject.all()`；不写 `static inject`
   数组、不按字符串 `ctx.get("名字")` 取服务。装配语法（`provide` / `without` / `configure` /
   `fromCordis` / `toCordis`）的唯一 home 是
-  [`how-to-write.md`](../../packages/zephyr/zephyr/.agents/standards/how-to-write.md)。
+  [框架层的装配语法](../../packages/zephyr/zephyr/.agents/standards/how-to-write.md)。
 - **按名字读服务只有一个例外，且必须先证明成环**：只有「`inject` 表达不了」时才可以
   `rowCtx.get("<契约派生名>", false)` 晚绑定读。**成环要证明，不能当借口**——三条判据缺一不可：
   ① **给出具体环**：`A → B → A` 的**每一条边**都要指名（谁 `inject(谁)`、在哪个文件哪一行），
@@ -220,8 +220,9 @@
   **跨包消费 + 提供方各自 `apply`（app 清单 vs bundle）→ 不用判，直接调用时读**：bundle 形态下两段是常态，
   形状就能判。实例：[`serve.service.ts`](../../packages/zephyr/zephyr-dev/src/http/serve.service.ts) 读 `connection`——
   那条服务由**另一段清单**（上游宿主行）发布，我们要的 `authorizeIndex` 还只有 host 侧才有，所以按名字在**调用时**读。
-  正例：[`branch/index.ts`](../../packages/agent-ex/session-rdb/src/data/store/branch/index.ts) 的 `lookup`
-  （三条理由逐条写明，其中一条正是「晚挂载」）；**踩过的形状**：对另一段清单里的服务写
+  正例：[`SessionDerivedStateRdb` 的 `lookup`](../../packages/agent-ex/session-rdb/src/data/store/derived-state.ts)
+  （两条理由逐条写明：`sessionProjectionCache` 晚挂载、且本包实现 `implements` 上游契约因而令牌不等；
+  `tokenMeter` 读的是上游 private 字段 `states`，任何契约都不覆盖它）；**踩过的形状**：对另一段清单里的服务写
   `inject.optional(SessionControllerService)`，装配期读到 `undefined`，症状是「派生报『装配里没有 sessionController』」，
   改成 `onInit` 存 ctx + 调用时读才通（那条派生链已删，形状仍成立）。
   **第二实例（跨包 + 两段 apply，且有实测症状）**：
@@ -237,7 +238,7 @@
 - **写上游名（alias）的前提是「上游那份与我们的面等价」**：`@Injectable({ name })` 同时管两件事——
   **adopt**（宿主已有同名服务就用它，我们的行被 `hosted()` 跳过）与 **publish**（让上游按驼峰名读到我们）。
   等价不是「看起来一样」，而是**可执行的反例**：把我们的 provider 从清单里拿掉再跑一遍，扩展还能跑且行为不变。
-  对不上就别写 alias，否则「少装一行」会变成「装了别人的」且不报错（[债](../../packages/zephyr/zephyr/.agents/debts/20261126-hosted把宿主同名服务当成我们那份.md)、能力对照见 [扩展必须能在两套装配里跑](../../packages/zephyr/zephyr-app/.agents/designs/20261126-扩展必须能在两套装配里跑.md)）。
+  对不上就别写 alias，否则「少装一行」会变成「装了别人的」且不报错（[ADR hosted 采纳宿主同名服务](../../packages/zephyr/.agents/adrs/20261202-hosted采纳宿主同名服务.md)、能力对照见 [扩展必须能在两套装配里跑](../../packages/zephyr/zephyr-app/.agents/designs/20261126-扩展必须能在两套装配里跑.md)）。
   判据：`rg '@Injectable\(\{ name:'` 的每一处，实现若不是 `fromCordis(...)` 适配行，就必须能列出与上游面的逐成员对应；列不出就用派生名自带实现。
 - **发布线的装配清单要自足**：bundle / 应用的 `apply` 不许靠宿主提供它消费的服务——`inject(X)` 必须在
   「只有本清单的 providers」下能解析。两种坏法要分开看：**解析不到**（宿主缺这条，B 里会挂，响亮）；
@@ -268,15 +269,18 @@
   一行可定位日志**（壳的做法：`openWindow` 缺 `dist/preload.mjs` 就不开窗并记 `加载 preload`）。
 - **oxlint 的 `no-sync` 规则全开、无豁免**（[`.oxlintrc.json`](../../.oxlintrc.json) 的 `error`）：运行时、测试与
   脚本一律用异步 node API。仅 `node:sqlite` / better-sqlite3 这类驱动语义例外。
-- **注释里的「为什么」要比「是什么」更经得起追问**：代码写错了会红，「为什么」写错了**没人会发现**——下一个人会照它做决定。
-  今天三个实例都是这一类：① `session-mode` 注释说「从 guide 入口打开」，实现没声明 `guide`（于是这一页永远打不开）；
-  ② `Projections` 注释说「早先是 `{key, value}`」，实现早已改掉（读的人按旧形状推理）；
-  ③ storage shim 注释把「清缓存即丢」写成 IndexedDB 的优势（IDB 一样会被「清除站点数据」清掉）——真优势只有
-  「异步不卡主线程」与「容量不受 5MB 限」。
-  判据：写「因为 A 所以 B」时，先问「A 换成竞品还成立吗」。成立的是真理由；只在自家技术栈成立的是巧合；
-  连竞品都没有的是错的（`localStorage` 与 IDB 都会被清，所以「不会被清」不是选型理由）。
-- **注释写「在做什么 / 有什么约束」**：设计理由与取舍归 `.agents/` 记录，注释里最多一行指过去。
-  判据：新注释里不出现「原来 / 曾经 / 已废弃 / 被 X 取代」。
+- **注释与记录的分工：事实归测试，理由归 `.agents/`，注释只留代码表达不了的那一点。**
+  **文档与测试用例是唯一事实**。注释一旦复述实现或陈述事实，它就成了一份会漂的第二真源，而它
+  **漂了不会红** —— 下一个人会照着错的注释做决定。踩过的三种形态：
+  ① 陈述事实而实现没做到（`bootstrap.ts` 说「不写 `name` 时是 `zephyr-*` 派生名」，`token.ts` 的
+  `hyphenate` 并不加前缀）；② 陈述前提而前提不存在（`client.contract.ts` 说「混合装配会撞 `connection`」，
+  而双端是两个 ctx，撞不了）；③ 陈述能力而面不满足（`web-server.contract.ts` 说「上游按 `webServer` 读它」，
+  上游确实读，但我们缺 `renderIndex` 等 5 个成员）。
+  允许写三类：**外部约束**（「必须在本行 `onInit` 之前调」）、**非显然副作用**（「会写盘」）、
+  **与外部系统的契约**（「上游按这个名字读」—— 但必须同时可验证，指得出用它的那一行）。
+  不许写：复述实现、陈述事实（该有测试）、设计理由与取舍（归 `.agents/`）。
+  判据：新注释里不出现「原来 / 曾经 / 已废弃 / 被 X 取代」；出现「不写时是 / 总是 / 一定 / 会」这类事实陈述时，
+  先问「这条有对应的用例吗」—— 没有就先写用例，用例写不出来说明这条注释在猜。
 - **导出的 API 用 JSDoc**：`/** … */` 首行是一句话结论，参数与返回值用 `@param` / `@returns`；
   签名自明的参数说明可以省。判据：`just lint`；风格照
   [`from-cordis.ts`](../../packages/zephyr/zephyr/src/compat/from-cordis.ts)。
