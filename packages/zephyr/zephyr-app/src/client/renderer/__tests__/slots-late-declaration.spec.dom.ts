@@ -2,7 +2,6 @@
 //
 // 这条守的是真机症状「正文没注册」的一个可能根因：位置声明由别的行提供（`RightbarSeat` 的 children），
 // 而消费方（`ui-sidebar-terminal` 等）先跑。`slots.service.ts` 的注释说会订阅声明变化，这里验行为。
-// @vitest-environment happy-dom
 import { bootstrapApplication } from "@morlay/zephyr";
 import { describe, expect, test } from "@morlay/zephyr/testing";
 import { vi } from "vitest";

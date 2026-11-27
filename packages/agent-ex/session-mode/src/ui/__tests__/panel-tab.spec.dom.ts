@@ -1,4 +1,3 @@
-// @vitest-environment happy-dom
 // 右栏 tab 的**两段式注册**判据：类型（本文件）与正文（视图）分开，缺任何一段都不报错——
 // 「guide 里没入口」与「打开后空白」是两种完全不同的故障，排查时最容易只看一段。
 import { bootstrapApplication } from "@morlay/zephyr";

@@ -2,7 +2,6 @@
 //
 // 这条保护所有只用 root 贡献的行：`useSessions` / `useSessionStatus` 这类绑定拿不到时，
 // 症状是 `useSessions is not a function`，与「接缝没接对」长得一样但根因完全不同。
-// @vitest-environment happy-dom
 import { bootstrapApplication } from "@morlay/zephyr";
 import { describe, expect, test } from "@morlay/zephyr/testing";
 import { vi } from "vitest";

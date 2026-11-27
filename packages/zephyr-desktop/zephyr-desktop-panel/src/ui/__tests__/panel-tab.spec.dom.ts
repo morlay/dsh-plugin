@@ -1,4 +1,3 @@
-// @vitest-environment happy-dom
 // 桌面浏览器面板的**三段式**判据：类型 / guide 入口 / **打开路径**。
 //
 // 守的是「注册了 ≠ 用户点得到」：`tabs.entries()` 绿只说明类型注册了；guide 页的入口只来自

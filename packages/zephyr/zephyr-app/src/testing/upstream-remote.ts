@@ -60,7 +60,8 @@ export async function mountUpstreamRemote(reply: unknown = {}): Promise<Upstream
     start: () => ({ stop: () => undefined }),
   });
   // 两份 cordis 副本的声明桥接：上游插件按 vendor 那份 cordis 声明 `ctx`，我们的 `app.ctx` 是 hoisted 那份。
-  // 运行时是同一个 cordis，声明不是（[债](../../../zephyr/.agents/debts/20261119-tsc有9条红-两个cordis副本.md)）。
+  // 运行时是同一个 cordis，声明不是：同一个文件的相对 specifier 与包名 specifier 会被 TS 当成两个模块，
+  // 类型口径见[`how-to-write`](../../../../../.agents/standards/how-to-write.md) 的类型一节。
   // 桥接只在这个测试出口里做一次，写法与 `compat/from-cordis.ts` 的同名桥接一致。
   const mountPlugin = app.ctx.plugin.bind(app.ctx) as unknown as (value: unknown) => Promise<unknown>;
   await mountPlugin(UpstreamRemotePlugin);

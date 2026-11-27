@@ -1,4 +1,3 @@
-// @vitest-environment happy-dom
 // 装配级判据：`main` → `conversation.composer.bar` → `conversation.input.left` 这条**声明链**。
 //
 // 为什么逐段断言：只报最后一环时，真因可能在最上游——`main` 没声明，上游 ui-conversation 的整段

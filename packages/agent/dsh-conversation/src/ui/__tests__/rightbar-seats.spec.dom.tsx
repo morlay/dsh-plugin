@@ -6,7 +6,6 @@
 // 为什么停在装配级：panel 需要「有会话在屏」，而 `SessionController` 契约缺「当前会话」读面
 // （`ui-session` 的 adapter 因此拿不到 selected）。补它 = 为一条夹具给契约开洞（产品侧无消费方，
 // 真机已确认 panel 出现）。触发条件与不补的理由见 `zephyr/.agents/debts/20261126-SessionController缺当前会话读面.md`。
-// @vitest-environment happy-dom
 import { bootstrapApplication, configure, without } from "@morlay/zephyr";
 import { describe, expect, test } from "@morlay/zephyr/testing";
 import { vi } from "vitest";

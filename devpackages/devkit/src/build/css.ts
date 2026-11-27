@@ -1,9 +1,10 @@
 // 客户端样式的编译能力（CSS Modules / 全局样式 / `?inline` / 资产内联策略）。
 //
-// 本包是**构建期**这一份的 home：tsdown 插件给各 cordis 客户端包打产物时用它。
-// **运行期**那条链（`@morlay/zephyr-app` 的联邦构建与 dev 直访）另有一份同源实现，
-// 两处必须同形——class 名与注入方式漂移就是一个包在两条链上表现不同。两份并存的取舍见
-// `.agents/designs/20261113-迁移与接入边界.md` 的「不做与已知债」。
+// 本包是**构建期**这一份的 home：rolldown 插件（`build/cordis-client.ts`）给各 cordis 客户端包打产物时用它。
+// **运行期**那条链（`zephyr-dev` 的联邦构建与 dev 直访）另有一份实现，两处必须同形——class 名与注入方式
+// 漂移就是一个包在两条链上表现不同。两份并存的取舍见根
+// [债](../../../../.agents/debts/20261113-构建期样式与资产实现两份.md)；构建链为什么是 rolldown 而不是 tsdown 见
+// [构建与审计](../../.agents/designs/20261118-构建与审计.md)。
 
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -16,7 +17,8 @@ import type { Plugin } from "rolldown";
 const MODULES_PREFIX = "\0dsh-css-modules:";
 const GLOBAL_PREFIX = "\0dsh-global-css:";
 const INLINE_PREFIX = "\0dsh-inline-css:";
-// 后缀必须不是 `.css`：tsdown 自带的样式管线按 id 后缀识别样式模块，虚拟模块不能被它接管。
+// 后缀必须不是 `.css`：rolldown 按 id 后缀把 `.css` 当 CSS（1.x 已移除 CSS 打包，实测直接报
+// `[UNSUPPORTED_FEATURE] Bundling CSS is no longer supported`），虚拟模块不能被它接管。
 const VIRTUAL_SUFFIX = ".mjs";
 const INLINE_QUERY = "?inline";
 

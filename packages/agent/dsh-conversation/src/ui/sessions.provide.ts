@@ -37,7 +37,12 @@ export const provideSessionsStore = provide([
  * **不提供 root 标准源**：上游 `ui-session` 行自己 `provideRoot(...)`；同名空字段会盖掉真实状态。
  *
  * providers 里是「会话引用组」的客户端形态：`@` 菜单的会话候选要它，而它的 descriptor 不属于
- * `session-controller` 那包（那份由 `provideClientRemote()` 挂）。挂载由它自己的 `onInit` 做，
- * 装配面只装 `provideSessions()` 就够，不必再记一条 client 行。
+ * `session-controller` 那一组。那一组的上游 descriptor（`SESSION_CONTROLLER_REMOTE`）挂在这里：
+ * `packages/agent/dsh-session/src/ui/session-endpoint.client.ts:52-58` 的 `SessionEndpointClient.onInit`
+ * （`this.remote.$mount(SESSION_CONTROLLER_REMOTE)` 在 54 行，随后 `publishNamespace` 发 `remote.session`）。
+ * `provideClientRemote()` 只装传输与 `Remote` 实现、不挂任何组的 descriptor：
+ * `packages/zephyr/zephyr-app/src/client/remote/provide.ts:17`。
+ * 本行这组（会话引用）的挂载由 `SessionReferenceEndpointClient` 自己的 `onInit` 做，装配面只装
+ * `provideSessions()` 就够，不必再记一条 client 行。
  */
 export const provideSessions = provide([...provideSessionsStore(), SessionReferenceEndpointClient]);

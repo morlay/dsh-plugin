@@ -1,4 +1,3 @@
-// @vitest-environment happy-dom
 // 判据：`StorageBackend` 真的可注入——预载走 `read`、写入走 `write`。
 //
 // 这条守的是「留口子」不等于「口子通」：接口加了、参数加了，但内部仍硬编码 IDB 的话，桌面壳换不了后端。

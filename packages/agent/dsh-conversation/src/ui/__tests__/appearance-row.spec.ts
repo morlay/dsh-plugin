@@ -1,4 +1,3 @@
-// @vitest-environment node
 // 「外观行点了没反应」的回归判据：`AppearanceRow` 的 `setTheme` 被调用后，**preference 变了、写请求也发了**。
 //
 // 这里的装配是真的：真 `SettingModule`（宿主端点 + 文档落盘）← 真 `RemoteDefault`（wire 面）

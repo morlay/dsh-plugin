@@ -138,11 +138,9 @@ export class PackagerDefault extends Packager {
       // **与 dev 同一条链**（`devkit build`，入口从 `exports` 推导）：同一个包不能有两份入口清单，
       // 两条链会分叉（一条有 `src/preload.ts`、另一条没有），后果是「一条路径好、另一条静默坏」。
       // 壳的 preload 是出口（`./preload`），两条路径都由这一条链出产物。
-      await run(
-        "pnpm",
-        ["exec", "devkit", "build", "--filter", SHELL_PACKAGE],
-        { cwd: await workspaceRootOf() },
-      );
+      await run("pnpm", ["exec", "devkit", "build", "--filter", SHELL_PACKAGE], {
+        cwd: await workspaceRootOf(),
+      });
     });
     await this.step(
       input.logFile,
@@ -152,7 +150,9 @@ export class PackagerDefault extends Packager {
         // `@morlay/dsh-oxc-node` 已写进应用的 dependencies）。这样 app 目录里的 `node_modules` 就是
         // 「外面那份工作区」在 asar 内的等价物——宿主与壳都按同一套解析规则找到包。
         // 壳的 app 目录：只装**壳**的依赖（`dist/` 由壳包自己的 `files` 带出来）。宿主闭包在
-        // `Resources/runtime`（由配置的 `afterPack` 放），两边各管各的依赖图，不合并。
+        // `Resources/runtime`，由本类在 electron-builder 出目录之后自己装（`copyRuntime`，
+        // 见下面的「装宿主产物 → …」那一步），不进 electron-builder 的配置——两边各管各的依赖图，
+        // 不合并。
         await run(
           "pnpm",
           ["--filter", SHELL_PACKAGE, "deploy", "--prod", "--ignore-scripts", input.appDir],

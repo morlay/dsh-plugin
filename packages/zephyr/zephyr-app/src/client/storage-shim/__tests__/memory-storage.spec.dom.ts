@@ -1,4 +1,3 @@
-// @vitest-environment happy-dom
 // 判据：`installMemoryStorage()` 的**隔离与还原**。
 //
 // 为什么需要它：产品里 `bootstrapClient` 先 `installStorageShim()`，所以 `localStorage` 一直是 shim；

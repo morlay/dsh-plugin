@@ -346,7 +346,8 @@ export class RemoteDefault extends Remote {
   /**
    * 上游那条解析路：`typert.contexts` 的 client 适配面（只有装了上游 client 会话域时才有）。
    *
-   * 我们自己的会话域走 {@link useAgentScopes} 推过来的解析面；这里是给"上游那份装配"留的回落。
+   * 我们自己的会话域走域给的解析面（契约 `ClientScopeResolver`，派生名 `client-scope-resolver`，见
+   * `clientScopeOf`）；这里是给"上游那份装配"留的回落。
    * @param invocation - 宿主发来的请求。
    * @returns 客户端作用域，或 `undefined`（没法解析就按"没人认这条请求"处理）。
    */

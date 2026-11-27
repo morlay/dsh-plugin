@@ -277,7 +277,7 @@ export async function bootstrapApplication<const L extends ProviderList>(
 /**
  * 单行装配：实例化一个 Provider、按它的字段注入从 ctx 取依赖、挂 `onInit`。
  *
- * `toCordis` 的插件对象用它，per-agent 装配也用它（`AgentScopedRows.install`）；它与
+ * 带 `kProvider` 标记的插件条目（`PluginProviderEntry`）用它，per-agent 装配也用它（`AgentScopedRows.install`）；它与
  * `bootstrapApplication` 的多行装配走**同一个** `mountInstance`——注入怎么填、事件绑哪个 ctx、
  * `onInit` 何时跑，只有一处实现。
  * @param ctx - 装到哪个 ctx（行 ctx 的父）。
@@ -550,7 +550,7 @@ function adoptNamedServices(ctx: CordisContext, instances: Map<object, unknown>)
  * 这条清单条目声明的装配 scope（没有 scope 就是应用根）。
  *
  * **只认得出形态的条目**：认不出的（裸 cordis 插件、乱塞的对象）一律 `undefined`——它们该由
- * `assertDslEntry` 用「必须经 fromCordis / toCordis 转换」那条文案报出来，不能在半路先崩。
+ * `assertDslEntry` 用「必须经 fromCordis() 包成 Provider」那条文案报出来，不能在半路先崩。
  * @param entry - 清单条目。
  * @returns 声明的 scope，或 `undefined`（应用根）。
  */
@@ -570,7 +570,7 @@ function scopeOfEntry(entry: ProviderEntry): symbol | undefined {
 }
 
 /**
- * 装配清单只收 DSL 形态：Provider 类、`{ provide }` 条目、`toCordis()` 的插件对象。
+ * 装配清单只收 DSL 形态：Provider 类、`{ provide }` 条目、带 `kProvider` 标记的插件条目（`PluginProviderEntry`）。
  *
  * 裸 cordis 插件（`{ name, apply }`）必须先用 `fromCordis()` 包成 Provider——否则它的
  * 依赖、生命周期、契约面都不在我们的类型与静态检查范围内，等于绕过 DSL 自己拼装配。
@@ -584,7 +584,7 @@ function assertDslEntry(entry: ProviderEntry): void {
     const name = (entry as { name?: unknown }).name;
     throw new Error(
       `装配清单里出现了未转换的 cordis 插件${typeof name === "string" ? `（"${name}"）` : ""}：` +
-        "上游插件用 fromCordis() 包成 Provider，行入口用 toCordis()",
+        "上游插件用 fromCordis() 包成 Provider（本包没有 toCordis() 这个行入口工厂）",
     );
   }
   throw new Error(`装配清单里有无法识别的条目：${String(entry)}`);

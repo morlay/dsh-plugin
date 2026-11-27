@@ -1,4 +1,3 @@
-// @vitest-environment happy-dom
 // 面板矩形上报的**代码层**判据（不需要真机）：
 //
 // 原生 view 不跟随 CSS，它只认主进程给的 rect——所以 rect 的语义必须钉住：

@@ -1,4 +1,3 @@
-// @vitest-environment happy-dom
 // 判据：座位注入面（`RightbarSeat` 的 `SidebarRightInjected`）**真的接到控制器**，不是 no-op。
 //
 // 为什么必须有这条：这两个注入面曾经是 `() => {}`，而 `tabs.entries()` / 渲染全绿——**用户点「全屏」

@@ -48,7 +48,7 @@ export interface ValueProvider {
   readonly useValue: unknown;
 }
 
-/** `toCordis()` 的产物：一个普通 cordis 插件对象，但带着 Provider 标记。 */
+/** 清单里的插件条目：一个普通 cordis 插件对象，带着 `kProvider` 标记（本包没有 `toCordis()` 工厂）。 */
 export interface PluginProviderEntry {
   readonly name: string;
   readonly Config?: (input?: never) => unknown;

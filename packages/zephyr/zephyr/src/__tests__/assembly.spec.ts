@@ -127,7 +127,7 @@ describe("装配的最小闭环", () => {
     }
   });
 
-  test("裸 cordis 插件不能直接进装配：必须经 fromCordis / toCordis 转换", async () => {
+  test("裸 cordis 插件不能直接进装配：必须经 fromCordis() 包成 Provider", async () => {
     /** 没转换的上游插件。 */
     const raw = { name: "raw-upstream", apply: () => {} };
 
