@@ -2,7 +2,7 @@
 
 一个界面模块 = **服务 + 位置 + 视图**，装配面只收一个 `provideXxx()`。浏览器半与宿主半靠 endpoint 面的
 wire 契约对齐，两边互不 import。文件布局与面的总规则见
-[`how-to-write.md`](../../packages/zephyr/zephyr/.agents/standards/how-to-write.md)，
+[框架层的文件布局与面规则](../../packages/zephyr/zephyr/.agents/standards/how-to-write.md)，
 这里只写浏览器半。
 
 ## 判据一览

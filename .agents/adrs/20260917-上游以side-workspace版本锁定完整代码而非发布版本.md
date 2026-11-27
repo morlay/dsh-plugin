@@ -19,7 +19,7 @@
 
 **后果**
 
-- 上游是**只读源码副本**（红线见 [`AGENTS.md`](../../AGENTS.md)）：扩展走 cordis 插件层，本地 patch 是唯一例外，且只改工作树——`sync` 的 `reset --hard` 会抹掉它，所以每处改动都要写进 [`vendor/steps.ts`](../../vendor/steps.ts) 的两阶段清单（`patch` / `prebuild`），补丁文件放 `vendor/patches/`。步骤类型与判据的 home 是 [`zephyr-upstream-sync`](../skills/zephyr-upstream-sync/SKILL.md)，这里不复述。
+- 上游是**只读源码副本**（见[仓库根的红线](../../AGENTS.md)）：扩展走 cordis 插件层，本地 patch 是唯一例外，且只改工作树——`sync` 的 `reset --hard` 会抹掉它，所以每处改动都要写进 [`vendor/steps.ts`](../../vendor/steps.ts) 的两阶段清单（`patch` / `prebuild`），补丁文件放 `vendor/patches/`。步骤类型与判据的 home 是 [`zephyr-upstream-sync`](../skills/zephyr-upstream-sync/SKILL.md)，这里不复述。
 - 上游**不构建**：`prebuild` 只做生成物（typert 的 `.ts`）与 native addon 两件事，开发与桌面链直接吃源码（见 [ADR-开发与桌面消费上游源码面而非lib产物](./20261010-开发与桌面消费上游源码面而非lib产物.md)）。
 - 升级 = 改 `mise.toml` 的版本 → `just prepare`（sync → patch → dep → prebuild）→ `just test` / `just lint` / `just build`。
 - `vendor/deepseek-harness/` 删掉后只能靠 `just vendor sync` 重建（`pnpm install` 不会重新 clone）。

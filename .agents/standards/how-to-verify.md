@@ -160,7 +160,7 @@
   「这份清单组合起来对不对」（替换面唯一、模型面、位置台账）由 `just custom build` 加清单评审看，
   不再要求 `apps` 里写用例。
 - **测试描述行为，不描述实现**：行为变更必须连同测试一起改；只经公开使用面断言（包出口 + 契约令牌），
-  越过接口去测说明接口形状不对（见 [`how-to-write.md`](./how-to-write.md)）。
+  越过接口去测说明接口形状不对（见[写代码守什么](./how-to-write.md)）。
 
 ## 环境依赖的用例
 
@@ -393,12 +393,12 @@ git log -1                                                 # HEAD 是不是你�
 3. 把「反向验证临时改了什么」写进提交信息 —— 否则下一个人分不清那次红是证据还是故障。
 
 实例：[`server-hmr.ts`](../../packages/zephyr/zephyr-dev/src/internal/server-hmr.ts) 的 `ServerHmr` 读 `MuxServer`
-（判定见 [how-to-write.md](./how-to-write.md) 的 `inject.optional` 一节）。临时把 `onInit(ctx)` 改成不存 ctx ＝ 旧姿态，
+（判定见 [写代码守什么](./how-to-write.md) 的 `inject.optional` 一节）。临时把 `onInit(ctx)` 改成不存 ctx ＝ 旧姿态，
 红在 **「传输层有在途调用时不许换树」**（`expected vi.fn() to not be called at all, but actually been called 1 times`），
 而不是红在装配报错上。
 
 反面是**假绿**（判据绿了但什么都没验，比红更坏：红会被修，假绿会被当成已覆盖）：来源与判法见
-[how-to-write.md](./how-to-write.md) 的 `inject.optional` 一节末尾（夹具太宽 / 等待太短，及其压掉的办法）。
+[写代码守什么](./how-to-write.md) 的 `inject.optional` 一节末尾（夹具太宽 / 等待太短，及其压掉的办法）。
 
 ```sh
 # 反向验证的收尾判据（还原之后各跑一次）

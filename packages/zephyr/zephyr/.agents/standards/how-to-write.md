@@ -84,7 +84,7 @@ export class PanelContribution extends SlotContribution {
 - `own()` 收的是**撤销函数**（一般就是注册表 `register` 的返回值）；`onDispose` 时**逆序**跑（后登记的先撤），且只跑一次（重复 `onDispose` 幂等）。同一个 disposer 传两次**不去重**——调用方自己负责。
 - **子类 override `onDispose` 必须 `super.onDispose()`**：不然基类 own 住的那批静默不回滚，症状还是 `already registered`。
 - `@Slot` 声明里的贡献（`root` / `scope` / `register` / `registerFactory`）由基类自己 own，不用手写。
-- **例外：`locale` 面**。`installLocale` 返回 `void`（撤销挂在 `SlotsDefault` 自己的 fiber 上），`own()` 管不到 → 重挂会撞 boot-once，见[那条债](../../../zephyr-app/.agents/debts/20261127-locale面重挂会抛boot-once.md)。
+- **`locale` 面同样可撤销**：`installLocale` 返回撤销函数（`own()` 记账），所以同一行重挂不会再撞 boot-once；「第二条 locale 行」仍然抛（同一时刻只装一套字典）。判据 `packages/zephyr/zephyr-app/src/client/renderer/__tests__/slot-own.spec.dom.ts`。
 
 判据：`zephyr-app/src/client/renderer/__tests__/slot-own.spec.dom.ts`（挂载后有、卸载后干净、`own()` 逆序且幂等）。
 

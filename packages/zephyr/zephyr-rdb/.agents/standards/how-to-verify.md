@@ -46,11 +46,11 @@ PostgreSQL 那一半的契约测试只在环境里有真库时跑：
 - 没设时整个 describe 跳过（`describe.skipIf(!process.env.TEST_PG_URL)`），不静默失败、也不假绿——SQLite 侧的用例覆盖同一套构建逻辑，PG 侧补的是驱动差异（int8 → BigInt、`SUM(bigint)` 的 cast、真游标、真取消、`BEGIN` / `SAVEPOINT`、advisory lock、schema 注释身份）。
 - 起本地实例：`tool/pg` 的 compose，`just -f packages/zephyr/zephyr-rdb/tool/pg/justfile test` 会先 `up` 再把 `TEST_PG_URL` 递给 spec（宿主端口 25433，避开开发者自己的 Postgres）。
 
-日常验证不跑它：它绑端口、起容器，会被机器上别的进程挡住（判据见根 [how-to-verify.md](../../../../../.agents/standards/how-to-verify.md) 的「失败怎么处理」）。
+日常验证不跑它：它绑端口、起容器，会被机器上别的进程挡住（判据见根 [怎么算验证过](../../../../../.agents/standards/how-to-verify.md) 的「失败怎么处理」）。
 
 ## 三条纪律
 
-- **`bigint` 的用例要覆盖三条读路径**：表句柄的投影、`RETURNING`、`read(readBigInts(fragment(...)))`（见[债务 值归一只走了一条读路径](../debts/20261103-值归一只走了一条读路径.md)）。只测句柄会漏掉手写片段那条路径。
+- **`bigint` 的用例要覆盖三条读路径**：表句柄的投影、`RETURNING`、`read(<带列声明的片段>)`（`packages/zephyr/zephyr-rdb/src/__tests__/bigint-read.spec.ts` 的「同一列走三条路径、类型相同」）。只测句柄会漏掉手写片段那条路径。
 - **schema 的用例不需要真库**：`schema.spec.ts` / `schema-drift.spec.ts` 的渲染与漂移判定用假 shape 或 SQLite；`pg.spec.ts` / `schema-drift.spec.ts` 的 PG 段才盯落位；改渲染规则时别把两条混成一条。
 - **能力矩阵两侧都要钉**：`capability-matrix.spec.ts` 既断言 `supports` 的逐项判定，也断言缺能力时抛 `unsupported`（不是静默丢弃）。
 

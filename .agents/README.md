@@ -13,7 +13,7 @@
 | `debts/<YYYYMMDD>-*.md`   | 是                                                            |
 | `skills/`                 | **只在仓库根**（可自带 `templates/`、`references/` 与执行器） |
 
-每个目录放什么、判据是什么，见仓库根 [`AGENTS.md`](../AGENTS.md) 的 home 表。
+每个目录放什么、判据是什么，见[仓库根规则](../AGENTS.md) 的 home 表。
 
 当前分层：
 
@@ -33,5 +33,5 @@
 ## 规矩
 
 - 判据、命名与格式的 home 是 `zephyr-design` 技能；这里和别处都不复述。
-- 「什么事实写哪个 home」的表在仓库根 [`AGENTS.md`](../AGENTS.md)。
+- 「什么事实写哪个 home」的表在[仓库根规则](../AGENTS.md)。
 - 记录只描述现状：不写演变、不写评审历史；历史由 git 保证。
