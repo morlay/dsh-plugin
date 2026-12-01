@@ -1,33 +1,46 @@
 /**
- * 装配级判据：`SessionScopeContribution` 的**兜底前提**是「本链里没有 `ui-session` 行」。
+ * 装配级判据：`SessionScopeContribution`（`session` scope 的兜底）**不靠清单行序**。
  *
- * 它判断的依据只能是 `SlotScopes`（我们这条路的 adapter 台账）：上游 `SlotRegistry` 的读口是渲染器
- * 内部面 `_scopes`（`registry.ts:169`），服务面上没有 `scope` / `scopeOf`。所以两条用例分别钉：
- * 1. 无真实行 → 兜底装上 `session`（渲染前提成立）；
- * 2. 已有真实 adapter → 兜底**不装**（否则撞 `slot scope 'session' already has an adapter`）。
+ * 三条分别钉：
+ * 1. 本链里没有 `ui-session` 行 → 兜底装上（缺 `session` scope，渲染直接抛 `SlotAssemblyError`）；
+ * 2. 有真 adapter → 兜底让位（否则撞 `slot scope 'session' already has an adapter`）；
+ * 3. **兜底行写在清单前面也照样成立**（排序边 `inject.optional(UiSession)` 把它排到真行之后）。
  *
- * 反方向的已知边界：「上游行自己装的 adapter 这里看不到」——那正是本行只在「本链里没有 `ui-session`」
- * 前提下成立的原因（见 `session-scope.contribution.ts` 的注释）。
+ * 第 3 条是这次加的重点：没有排序边时，行序一反就要么撞车（兜底先装空投影，真行随后装不上），
+ * 要么静默留下空投影（真 adapter 顶不掉它）——后者正是「有会话、右栏却恒空」那条链。
+ * `rightbar-seats.spec.dom.tsx` 用两种行序钉**渲染**，这里用两种行序钉**scope 归属**。
  */
-import { bootstrapApplication } from "@morlay/zephyr";
+import { bootstrapApplication, inject, Injectable } from "@morlay/zephyr";
 import { describe, expect, test } from "@morlay/zephyr/testing";
-import {
-  provideRenderer,
-  Slot,
-  SlotContribution,
-  SlotScopes,
-  Slots,
-} from "@morlay/zephyr-app/client";
+import { provideRenderer, Slot, SlotContribution, SlotScopes, Slots } from "@morlay/zephyr-app/client";
+import { UiSession } from "../../contract/index.ts";
 import { SessionScopeContribution } from "../session-scope.contribution.ts";
 
 /** 一份「真实的」session adapter（形状无关，只验身份：装进去的是不是它）。 */
 const realAdapter = { kind: "real" } as never;
 
-/** 上游 `ui-session` 那一行的替身：只做「装一个 session adapter」这件事。 */
-@Slot({ scope: { session: realAdapter } })
-class RealSessionRow extends SlotContribution {}
+/**
+ * 上游 `ui-session` 那一行的替身：**既有 `UiSession` 令牌，又装 session adapter**。
+ *
+ * 两者必须同一行：排序边靠令牌找人，装 adapter 是那一行 `onInit` 做的事
+ * （真行见 `session-layout.ts` → 上游 `client/index.ts:633`）。拆成两行就验不到「谁先跑」。
+ */
+@Injectable()
+class RealSessionRow extends UiSession {
+  private readonly slots = inject(Slots);
 
-describe("session scope 的兜底前提", { timeout: 20_000 }, () => {
+  onInit(): void {
+    this.slots.installScope("session", realAdapter);
+  }
+}
+
+/**
+ * 只装 adapter、不带令牌的行：验「有真 adapter 但没有 `ui-session` 令牌」时兜底也认账。
+ */
+@Slot({ scope: { session: realAdapter } })
+class AdapterOnlyRow extends SlotContribution {}
+
+describe("session scope 的兜底", { timeout: 20_000 }, () => {
   test("本链里没有 ui-session 行：兜底装上 session adapter", async () => {
     const app = await bootstrapApplication({
       providers: [...provideRenderer(), SessionScopeContribution],
@@ -44,9 +57,9 @@ describe("session scope 的兜底前提", { timeout: 20_000 }, () => {
     }
   });
 
-  test("已有真实 session adapter：兜底不装（不撞 already has an adapter）", async () => {
+  test("已有真实 adapter：兜底不装（不撞 already has an adapter）", async () => {
     const app = await bootstrapApplication({
-      providers: [...provideRenderer(), RealSessionRow, SessionScopeContribution],
+      providers: [...provideRenderer(), AdapterOnlyRow, SessionScopeContribution],
     } as never);
     try {
       expect(
@@ -56,5 +69,43 @@ describe("session scope 的兜底前提", { timeout: 20_000 }, () => {
     } finally {
       await app.dispose();
     }
+  });
+
+  test("兜底行写在清单**前面**也成立：排序边把它排到 ui-session 行之后", async () => {
+    const app = await bootstrapApplication({
+      // 顺序是**故意反的**：没有排序边时这一份清单会在 `RealSessionRow.onInit` 撞
+      // `slot scope 'session' already has an adapter`（兜底先占了 scope）。
+      providers: [...provideRenderer(), SessionScopeContribution, RealSessionRow],
+    } as never);
+    try {
+      expect(
+        app.get(SlotScopes).scopeOf("session"),
+        "兜底抢在真实行之前装了空投影：排序边（inject.optional(UiSession)）没生效",
+      ).toBe(realAdapter);
+    } finally {
+      await app.dispose();
+    }
+  });
+});
+
+/** 只带 `UiSession` 令牌、**不装** adapter 的行：模拟「台账漏记了 ui-session 那一笔」。 */
+@Injectable()
+class TokenOnlyRow extends UiSession {}
+
+describe("session scope 的兜底：台账漏记时 fail loud", { timeout: 20_000 }, () => {
+  test("ui-session 行在、台账里却没有它的 adapter：抛，不静默装空投影", async () => {
+    let error: unknown;
+    try {
+      const app = await bootstrapApplication({
+        providers: [...provideRenderer(), SessionScopeContribution, TokenOnlyRow],
+      } as never);
+      await app.dispose();
+    } catch (caught) {
+      error = caught;
+    }
+    // 静默装空投影的症状是「有会话、右栏恒空」——正是右栏排查八轮的那条链，所以这里必须抛。
+    expect(String(error), "台账漏记时必须抛，不能默默占掉 session scope").toContain(
+      "没进 SlotScopes 台账",
+    );
   });
 });

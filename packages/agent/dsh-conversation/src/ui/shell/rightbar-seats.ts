@@ -3,6 +3,7 @@
 // 之前不敢用的原因是它们依赖 `sessions`；现在座位本来就在会话域（`inject(SessionController)`），那个阻塞消失。
 // 我们只做装配：`SidebarSessionViews`（每会话 reference）、store（控制器 adopt 的那一份）、`SidebarRightInjected`、
 // guide 的类型与正文/标题注册、角位 `ExpandButton`。壳内的一切（dockkit 的 pane、拆分布局、标签条）都是上游的。
+import type { SidebarRightTabRegistry } from "@deepseek-ai/dsh-client-ui-sidebar-right/src/client/tab-registry.ts";
 import { inject, Injectable, type OnDispose, type OnInit } from "@morlay/zephyr";
 import {
   ContextMenus,
@@ -12,6 +13,7 @@ import {
   Slots,
   SidebarRightRow,
   SidebarRightTabs,
+  SidebarRightTabsHandle,
 } from "@morlay/zephyr-app/client";
 import { createSidebarRightStore } from "@deepseek-ai/dsh-client-ui-sidebar-right/src/client/stores.ts";
 import { defaultSeed } from "@deepseek-ai/dsh-client-ui-sidebar-right/src/client/contract/seed.ts";
@@ -48,7 +50,21 @@ export class RightbarSeats implements OnInit, OnDispose {
 
   private readonly row = inject(SidebarRightRow);
 
+  /** 类型注册面（上游投影）：注册 / 清单 / 订阅 / `guide` / `get` 都从它读。 */
   private readonly tabs = inject(SidebarRightTabs);
+
+  /**
+   * 内核句柄（`SidebarRightTabsHandle`，我们这层的独立契约，**不是** `SidebarRightTabs` 上的 `face`）。
+   *
+   * 为什么不读契约上的 `face`：那个契约与上游 `sidebarRightTabs` 同名，dsh 形态下 `inject` 拿到的是
+   * **上游注册表实例**，我们多加的成员在那里是 `undefined`——类型上看不出来，真机上是渲染期
+   * `Cannot read properties of undefined (reading 'guide')`（`registerDynamic` 同一形态）。
+   *
+   * **可选注入 + 装配期 fail loud**（不静默退化）：本行的前置是装配里装了 `provideSidebarRight()`
+   * （它给出右栏内核与控制器）。缺它时每会话 store 没有「默认页」的来源，右栏会**空着且不报错**——
+   * 那正是右栏排查了八轮的那个坑。所以宁可在这里抛（文案直指漏装哪一条），也不返回空 store。
+   */
+  private readonly handle = inject.optional(SidebarRightTabsHandle);
 
   private readonly sessions = inject(SessionController);
 
@@ -66,8 +82,25 @@ export class RightbarSeats implements OnInit, OnDispose {
   /** guide 卡片的钉住状态。 */
   private readonly pins = createGuidePins();
 
+  /**
+   * 内核实例（句柄给的上游注册表）。**只在 `onInit` 之后读**：句柄缺失在校验处已经抛了。
+   *
+   * `defaultSeed` 的入参类型是上游**类**（带私有成员，契约结构上赋不过去），所以这一跳必须走句柄，
+   * 不能直接传 `this.tabs`。
+   */
+  private get kernel(): SidebarRightTabRegistry {
+    const handle = this.handle;
+    if (handle === undefined) {
+      throw new Error(
+        "rightbar 座位缺 SidebarRightTabsHandle：装配里漏了 provideSidebarRight()" +
+          "（每会话 store 的默认页要从右栏内核读，缺它右栏会空着且不报错）",
+      );
+    }
+    return handle.face;
+  }
+
   /** 交给渲染器的 store：`create(key)` 用控制器 adopt 的那一份。 */
-  private readonly storeHandle = createSidebarRightStore(() => defaultSeed(this.tabs.face));
+  private readonly storeHandle = createSidebarRightStore(() => defaultSeed(this.kernel));
 
   private readonly store = {
     ...this.storeHandle,
@@ -80,6 +113,9 @@ export class RightbarSeats implements OnInit, OnDispose {
   private readonly disposers: (() => void)[] = [];
 
   onInit(): void {
+    // **装配期先核一次句柄**：store 的 seed 是 thunk，缺句柄要到「第一次开一格」才炸，而那时界面已经
+    // 空着、栈也指不到装配清单。这里提前抛，排查点就落在装上。
+    void this.kernel;
     const views = new SidebarSessionViews(this.sessions);
     this.views = views;
     const t = this.locale.bind(NS);
@@ -186,7 +222,7 @@ export class RightbarSeats implements OnInit, OnDispose {
                     hooks: {
                       shortcuts: this.shortcuts.catalog,
                       guideEntries: {
-                        getSnapshot: () => this.tabs.face.guide(),
+                        getSnapshot: () => this.tabs.guide(),
                         subscribe: (listener: () => void) => this.tabs.subscribe(listener),
                       },
                       entryPins: this.pins.unpinned,
@@ -236,7 +272,7 @@ export class RightbarSeats implements OnInit, OnDispose {
     // registry（由 `SidebarRightTabsDefault` 持有）里上一次的 guide 还在 → 再注册就抛
     // 「tab kind "guide" is already registered」。生产里 `onInit` 只跑一次，走不到这个分支。
     // 只跳过「同一个 guide id」，其它重复仍然会抛（不掩盖真 bug）。
-    if (this.tabs.face.get(GUIDE_ID) === undefined) {
+    if (this.tabs.get(GUIDE_ID) === undefined) {
       this.disposers.push(this.tabs.register(guideDefinition(t)));
     }
   }
