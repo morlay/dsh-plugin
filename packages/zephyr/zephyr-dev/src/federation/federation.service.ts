@@ -21,20 +21,29 @@ import {
 import { parseFederationUrl } from "./parse-url.ts";
 import { watchOf } from "./watch.ts";
 
-/** 从某个文件向上找最近的 `package.json`（node 解析的基准就是它所在的包）。 */
+/**
+ * 从某个文件向上找最近的 `package.json`（node 解析的基准就是它所在的包）。
+ *
+ * **「这里没有清单」与「这一次读不出来」必须分开**：以前是 `readFile(candidate).catch(() => 向上爬)`
+ * ——任何读失败都被当成「这里没有清单」，基准于是**静默降级**到上一层那个清单
+ * （`fixtures/packages/consumer/package.json` → `fixtures/package.json`），从错的基准解析必然
+ * `undefined`。现象就是 `depsUrl` 偶发返回 `undefined`（浏览器退回 vite 的文件链）而单跑永远成功：
+ * 失败本身被那条 `catch` 抹掉了，连日志都没有。
+ *
+ * 判据走 {@link manifestOf}（与 `owningPackageOf` 向上找包**同一个原语**）：只有 ENOENT/ENOTDIR 给
+ * undefined，其余读失败与坏 JSON 一律抛并带上路径。顺带，清单在不在不该用 `readFile` 探（占 fd、读整份内容）。
+ * @param file - 起始文件（引用方文件或清单）。
+ * @returns 最近那份清单的路径；一路到根都没有清单时 undefined。
+ */
 async function nearestManifest(file: string | undefined): Promise<string | undefined> {
   if (file === undefined) return undefined;
   let directory = dirname(file);
   for (;;) {
     const candidate = join(directory, "package.json");
-    try {
-      await readFile(candidate, "utf8");
-      return candidate;
-    } catch {
-      const parent = dirname(directory);
-      if (parent === directory) return undefined;
-      directory = parent;
-    }
+    if ((await manifestOf(directory)) !== undefined) return candidate;
+    const parent = dirname(directory);
+    if (parent === directory) return undefined;
+    directory = parent;
   }
 }
 

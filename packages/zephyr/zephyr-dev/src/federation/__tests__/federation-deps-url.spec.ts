@@ -1,5 +1,5 @@
 import { describe, expect, test } from "@morlay/zephyr/testing";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { onTestFinished } from "vitest";
 import { join } from "node:path";
@@ -26,18 +26,19 @@ async function temporaryRoot(): Promise<string> {
 
 /**
  * 每个用例一份装配（只读 `depsUrl` 的解析面，装配便宜；用完随用例卸）。
+ * @param fixtures - 装配根（假包的宿主）；缺省用仓库里的 fixtures。
  * @returns `Federation` 的实现面。
  */
-async function federationOf(): Promise<FederationDefault> {
-  // 装配根指仓库里的 fixtures（假包的宿主），数据根与缓存走本用例的临时目录。
+async function federationOf(fixtures: string = FIXTURES): Promise<FederationDefault> {
+  // 装配根指假包的宿主，数据根与缓存走本用例的临时目录。
   const app = await bootstrapApplication({
     providers: [
       {
         provide: AppEnv,
         useValue: createTestingAppEnv({
           root: await temporaryRoot(),
-          profileDir: FIXTURES,
-          workingDirectory: FIXTURES,
+          profileDir: fixtures,
+          workingDirectory: fixtures,
         }),
       },
       FederationDefault,
@@ -45,6 +46,34 @@ async function federationOf(): Promise<FederationDefault> {
   });
   onTestFinished(() => app.dispose());
   return app.get(Federation) as FederationDefault;
+}
+
+/**
+ * 造一份「最近那份清单读不出来」的树（与 fixtures 里那份同构，只有一处不同：引用方的 `package.json`
+ * 是个**同名目录**，存在但读不出来）。
+ *
+ * 用它当故障注入：`readFile` 拿到的是 EISDIR（**不是** ENOENT），也就是「这一次读失败」——
+ * EACCES / EBUSY / 瞬时 IO 错都走同一条分支，且换机器也一样（不需要改权限，root 下也成立）。
+ * @returns 装配根与引用方文件路径。
+ */
+async function unreadableImporterTree(): Promise<{ fixtures: string; importer: string }> {
+  const fixtures = await mkdtemp(join(tmpdir(), "dsh-fed-unreadable-"));
+  onTestFinished(() => rm(fixtures, { recursive: true, force: true }));
+  await writeFile(
+    join(fixtures, "package.json"),
+    JSON.stringify({ name: "fixture-profile", version: "0.0.0" }),
+    "utf8",
+  );
+  const consumer = join(fixtures, "packages", "consumer");
+  await mkdir(join(consumer, "package.json"), { recursive: true });
+  const nested = join(consumer, "node_modules", "fixture-nested-exports");
+  await mkdir(nested, { recursive: true });
+  await writeFile(
+    join(nested, "package.json"),
+    JSON.stringify({ name: "fixture-nested-exports", version: "4.0.0", exports: "./index.js" }),
+    "utf8",
+  );
+  return { fixtures, importer: join(consumer, "src", "index.ts") };
 }
 
 describe("FederationDefault.depsUrl", () => {
@@ -73,6 +102,16 @@ describe("FederationDefault.depsUrl", () => {
         join(FIXTURES, "packages", "consumer", "src", "index.ts"),
       ),
     ).toBe("/_zephyr/@modules/fixture-nested-exports@4.0.0/index.js?v=" + BUNDLER_REV);
+  });
+
+  test("引用方清单读不出来：抛（带路径），不吞成 undefined", async () => {
+    const { fixtures, importer } = await unreadableImporterTree();
+    const federation = await federationOf(fixtures);
+    // 以前这条链把「这一次读失败」当成「这里没有清单」→ 基准静默降级到上一层那个清单，
+    // 从错的基准解析必然 undefined：真机上就是「只从引用方可见的包」偶发解析不到，而单跑永远成功。
+    await expect(federation.depsUrl("fixture-nested-exports", importer)).rejects.toThrow(
+      /读不了包清单 .*consumer[/]package\.json/u,
+    );
   });
 
   test("解析不到的包返回 undefined（不编地址）", async () => {
