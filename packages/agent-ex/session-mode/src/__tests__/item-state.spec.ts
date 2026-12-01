@@ -3,7 +3,7 @@
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parse } from "smol-toml";
+import { parseToml } from "@morlay/zephyr-app";
 import { SessionId } from "@morlay/dsh-session/contract";
 import { assembleContextFor, defineTool, type Agent } from "@morlay/dsh-agent/contract";
 import type { TestContext } from "./support/context.ts";
@@ -169,7 +169,7 @@ describe("另存为写回的是完整定义（含系统提示词）", () => {
 
     await ctx.sessionModes.saveAsNewMode(agent.session.id, "custom", "自定义");
 
-    const written = parse(await readFile(join(home, "modes", "custom.toml"), "utf8")) as Record<
+    const written = parseToml(await readFile(join(home, "modes", "custom.toml"), "utf8")) as Record<
       string,
       unknown
     >;
@@ -234,7 +234,7 @@ describe("保存为默认 / 删除（写 {dshHome}/modes/*.toml）", () => {
     await ctx.sessionModes.setModePatch(agent.session.id, { instructions: false });
     await ctx.sessionModes.saveAsDefault(agent.session.id);
 
-    const written = parse(await readFile(join(home, "modes", "coding.toml"), "utf8")) as Record<
+    const written = parseToml(await readFile(join(home, "modes", "coding.toml"), "utf8")) as Record<
       string,
       unknown
     >;
