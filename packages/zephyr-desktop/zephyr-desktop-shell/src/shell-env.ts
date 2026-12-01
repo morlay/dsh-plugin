@@ -62,6 +62,55 @@ export async function loginShellEnv(
   }
 }
 
+// 宿主 env 里不许出现的名字：Electron 读到它就不再支持 asar，而它会被宿主派生的**每个**子进程继承。
+// 只钉这一个名字，**不是所有 `ELECTRON_*`**：`ELECTRON_RUN_AS_NODE` 是桌面部署故意透传的（`main.ts`
+// 的 `DSH_PTC_ELECTRON_RUN_AS_NODE` 与 `vendor/patches/source-loader.patch`），摘了 PTC 立刻坏。
+const HOST_FORBIDDEN_ENV_NAMES: readonly string[] = ["ELECTRON_NO_ASAR"];
+
+/** 已经装过守卫的那层 `process.env`：连调两次不再套一层 Proxy。 */
+const guardedHostEnvs = new WeakSet<object>();
+
+/**
+ * 这个键名是不是禁用项。
+ * @param key - 写入 / 定义的属性名。
+ * @returns 是否必须被吞掉（Windows 的环境名大小写不敏感，判据与上游 `DSH_` 一致）。
+ */
+function isForbiddenEnvName(key: string | symbol): boolean {
+  return typeof key === "string" && HOST_FORBIDDEN_ENV_NAMES.includes(key.toUpperCase());
+}
+
+/**
+ * 把 {@link HOST_FORBIDDEN_ENV_NAMES} 挡在宿主 `process.env` 之外：已经中的毒先擦掉，之后任何写入都不落
+ * 进真表（真表干净，子进程才拿不到——子进程的 env 是上游从 `process.env` 现取的）。
+ *
+ * 为什么必须动 `process.env` 本身、而不是各 spawn 点摘键：Windows Job runner 与 Linux scope helper 的
+ * env 由上游内部 `childEnv()` 现取（`subprocess-local/src/runner-launch.ts:92-110` → `windows-job.ts:153` /
+ * `linux-scope.ts:653,700`），spawn spec 的 `env` 到不了它们；而 runner 的 `argv[0]` 就是
+ * `process.execPath`（桌面里＝应用本体）。逐点摘键会让症状变成「runner 起不来 / MODULE_NOT_FOUND」。
+ *
+ * 为什么是 Proxy：`Object.defineProperty(process.env, …)` 抛 `ERR_INVALID_OBJECT_DEFINE_PROPERTY`，
+ * 装不了「不可写属性」那条路。
+ *
+ * 写入被**吞掉**（返回成功、真表不写）：投毒的插件不该因为这一格就激活失败。
+ */
+export function guardHostEnv(): void {
+  const target = process.env;
+  if (guardedHostEnvs.has(target)) return;
+  for (const name of HOST_FORBIDDEN_ENV_NAMES) Reflect.deleteProperty(target, name);
+  const guarded = new Proxy(target, {
+    set(table, key, value) {
+      if (isForbiddenEnvName(key)) return true;
+      return Reflect.set(table, key, value);
+    },
+    defineProperty(table, key, descriptor) {
+      if (isForbiddenEnvName(key)) return true;
+      return Reflect.defineProperty(table, key, descriptor);
+    },
+  });
+  guardedHostEnvs.add(guarded);
+  process.env = guarded;
+}
+
 /**
  * 用登录 shell 的环境覆盖进程环境：同名键以登录 shell 为准，登录 shell 没给出的键保留。
  * @param target - 目标环境（`process.env`）。

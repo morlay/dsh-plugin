@@ -1,7 +1,59 @@
+import { execFile } from "node:child_process";
 import { userInfo } from "node:os";
+import { promisify } from "node:util";
 import { describe, expect, test } from "@morlay/zephyr/testing";
 import { vi } from "vitest";
-import { defaultShellPath, inheritShellEnv, loginShellEnv, parseEnvDump } from "../shell-env.ts";
+import {
+  defaultShellPath,
+  guardHostEnv,
+  inheritShellEnv,
+  loginShellEnv,
+  parseEnvDump,
+} from "../shell-env.ts";
+
+const execFileAsync = promisify(execFile);
+
+/** 真子进程只回报两件事：`undefined` 记成 null，好把「没这个键」与「空串」分开。 */
+const PROBE =
+  'console.log(JSON.stringify({noAsar: process.env.ELECTRON_NO_ASAR === undefined ? null : process.env.ELECTRON_NO_ASAR, runAsNode: process.env.ELECTRON_RUN_AS_NODE === undefined ? null : process.env.ELECTRON_RUN_AS_NODE}))';
+
+/** 子进程看到的两个键。 */
+interface ProbeResult {
+  readonly noAsar: string | null;
+  readonly runAsNode: string | null;
+}
+
+/**
+ * 起一个真子进程读它的 env。
+ * @param env - 显式递下去的 env；不给就让它继承本进程的真环境（宿主派生进程走的就是这条路）。
+ * @returns 子进程看到的两个键。
+ */
+async function probe(env?: NodeJS.ProcessEnv): Promise<ProbeResult> {
+  const options = env === undefined ? {} : { env };
+  const { stdout } = await execFileAsync(process.execPath, ["-e", PROBE], options);
+  return JSON.parse(stdout) as ProbeResult;
+}
+
+/** 这些用例会写到的名字：跑完逐个复原。 */
+const TOUCHED_ENV_NAMES = ["ELECTRON_NO_ASAR", "ELECTRON_RUN_AS_NODE", "DSH_PTC_ELECTRON_RUN_AS_NODE"] as const;
+
+/**
+ * 装守卫会换掉 `process.env` 本身：用例自己把真表复原（`isolate: false`，同一个 worker 共享进程状态）。
+ * @param body - 用例主体。
+ */
+async function withGuardedEnv(body: () => Promise<void>): Promise<void> {
+  const original = process.env;
+  const before = TOUCHED_ENV_NAMES.map((name) => [name, original[name]] as const);
+  try {
+    await body();
+  } finally {
+    process.env = original;
+    for (const [name, value] of before) {
+      if (value === undefined) delete original[name];
+      else original[name] = value;
+    }
+  }
+}
 
 describe("登录 shell 环境（整份继承）", () => {
   test("解析 env -0（NUL 分隔，值里可以有空格）", () => {
@@ -56,5 +108,69 @@ describe("默认 shell", () => {
     expect(defaultShellPath()).toBe(
       accountShell === null || accountShell === "" ? undefined : accountShell,
     );
+  });
+});
+
+// 宿主 env 守卫（issue #13）：第三方插件把 `ELECTRON_NO_ASAR` 写进宿主 `process.env` 且不还原，宿主派生的
+// 子进程就全丢 asar 支持（症状落在 `pwsh` / `glob` / `grep` / 后台任务 / 终端上，报错却指向别处）。
+// 这里判的是「真表干净」与「真子进程看不到」，不是守卫的内部结构。
+describe("宿主 env 守卫", () => {
+  test("装之前中的毒被擦掉；装之后写不进去；真子进程看不到（继承与显式 env 两条路）", async () => {
+    await withGuardedEnv(async () => {
+      // 壳在插件激活之前就装了守卫，但 CLI / 登录 shell 可能已经把毒递进来了：装的时候先擦一次。
+      process.env.ELECTRON_NO_ASAR = "1";
+      guardHostEnv();
+      expect(Object.keys(process.env)).not.toContain("ELECTRON_NO_ASAR");
+
+      // 插件激活期投毒：写成功（不炸它），但真表不落。
+      process.env.ELECTRON_NO_ASAR = "1";
+      expect(Object.keys(process.env)).not.toContain("ELECTRON_NO_ASAR");
+
+      await expect(probe()).resolves.toEqual({ noAsar: null, runAsNode: null });
+      await expect(probe(process.env)).resolves.toEqual({ noAsar: null, runAsNode: null });
+    });
+  });
+
+  test("遍历面：in 为 false、读回 undefined（不是空串）、大写小写都挡（Windows 环境名不区分大小写）", async () => {
+    await withGuardedEnv(async () => {
+      guardHostEnv();
+      process.env.ELECTRON_NO_ASAR = "1";
+      process.env.electron_no_asar = "1";
+      expect("ELECTRON_NO_ASAR" in process.env).toBe(false);
+      expect("electron_no_asar" in process.env).toBe(false);
+      expect(process.env.ELECTRON_NO_ASAR).toBeUndefined();
+    });
+  });
+
+  test("反向①：要透传的 `ELECTRON_RUN_AS_NODE` 不被摘，真子进程看得到", async () => {
+    await withGuardedEnv(async () => {
+      process.env.DSH_PTC_ELECTRON_RUN_AS_NODE = "1";
+      process.env.ELECTRON_RUN_AS_NODE = "1";
+      guardHostEnv();
+      expect(process.env.ELECTRON_RUN_AS_NODE).toBe("1");
+      expect(process.env.DSH_PTC_ELECTRON_RUN_AS_NODE).toBe("1");
+      await expect(probe()).resolves.toEqual({ noAsar: null, runAsNode: "1" });
+    });
+  });
+
+  test("反向②：父进程没设时不许凭空造出这个键", async () => {
+    await withGuardedEnv(async () => {
+      delete process.env.ELECTRON_NO_ASAR;
+      guardHostEnv();
+      expect(process.env.ELECTRON_NO_ASAR).toBeUndefined();
+      await expect(probe()).resolves.toEqual({ noAsar: null, runAsNode: null });
+    });
+  });
+
+  test("幂等：连调两次行为不变，也不套一层 Proxy（探针键读回原值，毒照样写不进）", async () => {
+    await withGuardedEnv(async () => {
+      guardHostEnv();
+      process.env.ZEPHYR_GUARD_PROBE = "kept";
+      guardHostEnv();
+      expect(process.env.ZEPHYR_GUARD_PROBE).toBe("kept");
+      process.env.ELECTRON_NO_ASAR = "1";
+      expect(process.env.ELECTRON_NO_ASAR).toBeUndefined();
+      delete process.env.ZEPHYR_GUARD_PROBE;
+    });
   });
 });

@@ -284,6 +284,9 @@ async function loadEntry(runtimeDir: string, entry: string): Promise<string | un
   // 父进程的 NODE_OPTIONS 可能又挂一份 loader（pnpm 注入）：这里只留闭包里的那一份。
   delete env.NODE_OPTIONS;
   delete env.ELECTRON_RUN_AS_NODE;
+  // 宿主 env 可能已经被第三方插件投过毒（issue #13）：带上它子进程就丢掉 asar 支持，症状是「找不到模块」。
+  // 与 `commands/dev.ts` 起壳那一处同形——两处清单要么一样，要么就得说清为什么不一样。
+  delete env.ELECTRON_NO_ASAR;
   return new Promise((done) => {
     const child = spawn(
       process.execPath,

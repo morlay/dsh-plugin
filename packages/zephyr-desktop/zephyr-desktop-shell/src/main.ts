@@ -4,6 +4,19 @@
 // 参数属性（`constructor(private ctx)`），Node/Electron 的 strip-only 解析**不支持**它。loader 必须在
 // 任何 `.ts` 被加载**之前**挂上，所以不能写在业务模块里。
 import { reportFailure } from "./failure.ts";
+import { guardHostEnv } from "./shell-env.ts";
+
+// 宿主的 env 里不许有 `ELECTRON_NO_ASAR`（issue #13）：第三方插件会把它写进宿主 `process.env` 且不还原，
+// 之后宿主派生的每个子进程都丢掉 asar 支持——`pwsh` / `glob` / `grep` / 后台任务 / 终端全死，报错却指向别处。
+// 上游只摘凭据形状与 `DSH_*`，`ELECTRON_*` 一路漏通（`vendor/…/subprocess/src/index.ts:73-87`），
+// 所以只能在我们这侧拦。**这一句必须是模块求值的第一件事**：插件激活与宿主装配都在下面的 import 之后。
+// 两条「别简化」的判据，简化后症状会以完全不同的样子回来（runner 起不来、报 MODULE_NOT_FOUND）：
+// · 不是逐点摘键：Windows Job runner 与 Linux scope helper 的 env 由上游内部 `childEnv()` 现取
+//   （`subprocess-local/src/runner-launch.ts:92-110` → `windows-job.ts:153` / `linux-scope.ts:653,700`），
+//   spawn spec 的 `env` 到不了它们，而 runner 的 argv[0] 就是 `process.execPath`（桌面里＝应用本体）。
+// · 不是给 `process.env` 装不可写属性：`Object.defineProperty(process.env, …)` 抛
+//   `ERR_INVALID_OBJECT_DEFINE_PROPERTY`（实测）。所以只能换一层 Proxy，见 `shell-env.ts`。
+guardHostEnv();
 
 // 按**变量**动态 import：该包只有 `register.mjs`（没有类型声明），字面量形式会让 tsc 要一份 d.ts。
 const loaderPackage: string = "@morlay/dsh-oxc-node";
