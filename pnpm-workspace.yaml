@@ -19,6 +19,23 @@ linkWorkspacePackages: true
 hoistWorkspacePackages: true
 autoInstallPeers: true
 
+# pnpm 12 的 `skills` 权限：依赖可以把自带 `skills/` 链进 agent 的技能目录（.claude/skills 等）。
+# 三个依赖都声明了它，**一律拒**：
+# · `tsdown` —— 只是一张指向 GitHub 的指针，且我们只把它当**库**用，没有 agent 需要「怎么写 tsdown 配置」
+# · `chrome-devtools-mcp` —— 7 个浏览器调试 skill，本装配不装 browser-use
+# · `@deepseek-ai/dsh-agent-preset` —— `dsh-doc` 虽与领域相关，但自动链进来的是**依赖版本内容**：
+#   随 DEEPSEEK_HARNESS_VERSION 漂、不在 git status 里、没有评审；而本仓技能的唯一 home 是
+#   `.agents/skills/`，要就显式拷进去过评审。另外它主张「按已安装版本的文档与源码回答」，而我们的
+#   agent 本来就能直接读 vendor/deepseek-harness/{docs,packages}。
+# 拒了不改任何运行期行为（包内容照装，只是不往技能目录链），只是不再每次 install 打三行待批。
+permissions:
+  "@deepseek-ai/dsh-agent-preset":
+    skills: false
+  chrome-devtools-mcp:
+    skills: false
+  tsdown:
+    skills: false
+
 # 所有 node 进程（含 tsdown 加载 config、脚本直跑 TS）自动挂 oxc 的注册钩子：TS loader 这件事
 # 从此只有这一处，不需要各处写 `--import`，也不需要 tsx。
 nodeOptions: "--import @oxc-node/core/register"
