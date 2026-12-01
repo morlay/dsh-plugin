@@ -87,7 +87,12 @@ async function mountRightbar(sessionShellFirst: boolean) {
   const slots = app.get(Slots);
   const unmount = app.get(UiRenderer).mount(container);
   return {
-    app, slots, container, errors, warnings, unmount,
+    app,
+    slots,
+    container,
+    errors,
+    warnings,
+    unmount,
     dispose: async () => {
       unmount();
       consoleError.mockRestore();
@@ -103,20 +108,35 @@ describe("右栏端到端（装配级）", { timeout: 60_000 }, () => {
       const handle = await mountRightbar(sessionShellFirst);
       try {
         expect(handle.slots.entries("rightbar" as never).length, "rightbar 座位").toBe(1);
-        expect(handle.slots.entries("rightbar.session" as never).length, "rightbar.session 座位").toBe(1);
-        await new Promise(resolve => setTimeout(resolve, 800));
+        expect(
+          handle.slots.entries("rightbar.session" as never).length,
+          "rightbar.session 座位",
+        ).toBe(1);
+        await new Promise((resolve) => setTimeout(resolve, 800));
         const html = handle.container.innerHTML;
         expect(html, "root 树应渲染出来").toContain('data-slot="root"');
-        expect(handle.errors.filter(m => /slot entry crashed/.test(m)), "slot entry crashed").toHaveLength(0);
-        expect(handle.errors.filter(m => /useTabInfo is not a function/.test(m)), "useTabInfo").toHaveLength(0);
-        expect(handle.errors.filter(m => /Objects are not valid as a React child/.test(m)), "React child").toHaveLength(0);
-        expect(handle.errors.filter(m => /SlotOwnershipError/.test(m)), "SlotOwnershipError").toHaveLength(0);
+        expect(
+          handle.errors.filter((m) => /slot entry crashed/.test(m)),
+          "slot entry crashed",
+        ).toHaveLength(0);
+        expect(
+          handle.errors.filter((m) => /useTabInfo is not a function/.test(m)),
+          "useTabInfo",
+        ).toHaveLength(0);
+        expect(
+          handle.errors.filter((m) => /Objects are not valid as a React child/.test(m)),
+          "React child",
+        ).toHaveLength(0);
+        expect(
+          handle.errors.filter((m) => /SlotOwnershipError/.test(m)),
+          "SlotOwnershipError",
+        ).toHaveLength(0);
 
         // 装配期的首拉必须等 session 组挂上（SessionEndpointClient.onInit 是 async）：不等的话
         // 首次 session/list 打在「组还没挂载」上，请求根本没发出去——真机症状是「首次打开会话列表是空的」，
         // 一直被当成「还没加载」。这条判据就是从 stderr 的「首次拉取目录失败」转过来的。
         expect(
-          handle.warnings.filter(m => /首次拉取目录失败/.test(m)),
+          handle.warnings.filter((m) => /首次拉取目录失败/.test(m)),
           "首次拉取目录失败：首拉必须等 session 组挂载之后再发",
         ).toHaveLength(0);
       } finally {

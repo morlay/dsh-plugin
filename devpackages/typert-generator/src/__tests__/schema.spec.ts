@@ -113,7 +113,13 @@ describe("ts 2 schema", () => {
   test("无初始化器的枚举成员按 TS 隐式值展开（.ts 与 .d.ts 一致）", async () => {
     const expected = 'z.union([z.literal(0), z.literal("idle"), z.literal("running")])';
     const fromSource = await indexOf(
-      ["export enum AgentPhase {", "  Unknown,", "  Idle = 'idle',", "  Running = 'running',", "}"].join("\n"),
+      [
+        "export enum AgentPhase {",
+        "  Unknown,",
+        "  Idle = 'idle',",
+        "  Running = 'running',",
+        "}",
+      ].join("\n"),
       "models.ts",
     );
     const fromDeclaration = await indexOf(

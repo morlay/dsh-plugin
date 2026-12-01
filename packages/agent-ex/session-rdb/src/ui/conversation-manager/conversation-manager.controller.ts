@@ -271,9 +271,7 @@ export class ConversationManagerController {
     if (options.signal?.aborted === true) abort();
     try {
       const zips = await Promise.all(files.map((file) => zipBase64(file)));
-      const value = unwrap<SessionImportManyValue>(
-        await this.endpoint.importMany({ zips, jobId }),
-      );
+      const value = unwrap<SessionImportManyValue>(await this.endpoint.importMany({ zips, jobId }));
       if (!Array.isArray(value.items)) {
         throw new ConversationManagerRequestError("批量导入响应不可用", undefined);
       }

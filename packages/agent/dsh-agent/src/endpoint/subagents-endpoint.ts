@@ -70,5 +70,8 @@ export class SubagentsEndpoint {
 type SubagentsWire = AsyncReturn<DropParam<SubagentRuntimeHost, AbortSignal>>;
 
 export type SubagentsEndpointCovered = AssertTrue<
-  AssertWireFace<Pick<SubagentsWire, "prompt" | "interruptByUser">, Pick<SubagentsEndpoint, "prompt" | "interruptByUser">>
+  AssertWireFace<
+    Pick<SubagentsWire, "prompt" | "interruptByUser">,
+    Pick<SubagentsEndpoint, "prompt" | "interruptByUser">
+  >
 >;

@@ -70,7 +70,9 @@ describe("分叉：从某条消息 fork", () => {
       ok?: boolean;
       error?: { message?: string; code?: string };
     };
-    expect(outcome, `上游 session/fork 的原样结果：${JSON.stringify(outcome)}`).toMatchObject({ ok: true });
+    expect(outcome, `上游 session/fork 的原样结果：${JSON.stringify(outcome)}`).toMatchObject({
+      ok: true,
+    });
 
     // 从第二个回合的边界分叉：直接调动作面（真 wire），不经 DOM。
     // 返回值是判据：`false` = mutate 把失败吞成了「没生效」（面在、wire 或语义不对）。

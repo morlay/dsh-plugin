@@ -31,7 +31,9 @@ interface UpstreamMethod {
  */
 function upstreamMethods(): readonly UpstreamMethod[] {
   // 宿主贡献的顶层键是 `invocations`（不是 `descriptors`）：网关校验读的就是它。
-  const contribution = UPSTREAM_TERMINAL_TYPERT as { readonly invocations?: readonly UpstreamMethod[] };
+  const contribution = UPSTREAM_TERMINAL_TYPERT as {
+    readonly invocations?: readonly UpstreamMethod[];
+  };
   return contribution.invocations ?? [];
 }
 
@@ -59,7 +61,10 @@ describe("terminal 组的 wire 形状与上游宿主 descriptor 一致", () => {
   test("逐方法比：wire 形参名与流式标记都相同", () => {
     const ours = remoteDescriptorsOf(TerminalEndpoint).descriptors.map(shapeOf).sort();
     const upstream = upstreamMethods()
-      .map((method) => `${method.method}(${wireNamesOf(method)})${method.mode === "stream" ? " [stream]" : ""}`)
+      .map(
+        (method) =>
+          `${method.method}(${wireNamesOf(method)})${method.mode === "stream" ? " [stream]" : ""}`,
+      )
       .sort();
     expect(ours).toEqual(upstream);
   });

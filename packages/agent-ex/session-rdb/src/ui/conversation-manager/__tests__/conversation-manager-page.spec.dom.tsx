@@ -566,9 +566,9 @@ describe("对话管理页：动作", () => {
     await renderPage({ archived: [] });
     const row = screen.getAllByRole("listitem")[0];
     if (row === undefined) throw new Error("missing row");
-    expect([...row.querySelectorAll("[data-action]")].map((node) => node.getAttribute("data-action"))).toEqual(
-      ["archive", "export", "remove"],
-    );
+    expect(
+      [...row.querySelectorAll("[data-action]")].map((node) => node.getAttribute("data-action")),
+    ).toEqual(["archive", "export", "remove"]);
   });
 
   test("标题行只有日常动作：导入与导出筛选结果，没有数据体检与整理数据", async () => {
@@ -576,12 +576,14 @@ describe("对话管理页：动作", () => {
     const heading = bench.container.querySelector('[class*="pageHeading"]');
     if (heading === null) throw new Error("missing heading");
     expect(
-      [...heading.querySelectorAll("[data-action]")].map((node) => node.getAttribute("data-action")),
+      [...heading.querySelectorAll("[data-action]")].map((node) =>
+        node.getAttribute("data-action"),
+      ),
     ).toEqual(["import", "export-filtered"]);
     // 运维动作（体检 / 整理 / 修复 / 定位）在端点上，页面上连按钮都没有。
     expect(bench.container.querySelector('[data-action="consistency"]')).toBeNull();
     expect(bench.container.querySelector('[data-action="gc"]')).toBeNull();
-    expect(bench.container.querySelector('[data-consistency]')).toBeNull();
+    expect(bench.container.querySelector("[data-consistency]")).toBeNull();
   });
 
   test("导入只有新建一条路：选文件直接发请求，不再有覆盖确认弹窗", async () => {
@@ -725,7 +727,6 @@ describe("对话管理页：动作", () => {
       );
     });
   });
-
 });
 
 const TOTALS_165 = {

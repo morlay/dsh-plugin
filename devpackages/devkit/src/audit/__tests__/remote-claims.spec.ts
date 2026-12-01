@@ -15,8 +15,8 @@ import {
 } from "../remote-claims.ts";
 
 const CONTRACT = [
-  "@Injectable({ name: \"settings\" })",
-  "@RemoteGroup({ name: \"settings\" })",
+  '@Injectable({ name: "settings" })',
+  '@RemoteGroup({ name: "settings" })',
   "export abstract class SettingsEndpoint {}",
 ].join("\n");
 
@@ -34,8 +34,8 @@ const ROUTE_ROW = [
   "@Injectable()",
   "export class OpenInAppHostRow extends fromCordis(OpenInAppHost, Plugin) {",
   "  onInit(): void {",
-  "    this.webServer.register({ kind: \"exact\", path: \"/open-in-app/apps\", handler });",
-  "    this.connection.fetch.register({ path: \"/api/present.host\" });",
+  '    this.webServer.register({ kind: "exact", path: "/open-in-app/apps", handler });',
+  '    this.connection.fetch.register({ path: "/api/present.host" });',
   "  }",
   "}",
   "export const provideOpenInApp = provide([OpenInAppHostRow]);",
@@ -53,10 +53,19 @@ describe("remoteFactsOf", () => {
   test("`@RemoteGroup()` 无名的行沿**跨文件**契约类解析组名", async () => {
     const shared = new Map<string, { group: string; base: string }>();
     const contract = await remoteFactsOf("pkg/src/endpoint/settings.group.ts", CONTRACT, shared);
-    const host = await remoteFactsOf("pkg/src/server/setting-endpoint.service.ts", HOST_ROW, shared);
+    const host = await remoteFactsOf(
+      "pkg/src/server/setting-endpoint.service.ts",
+      HOST_ROW,
+      shared,
+    );
     expect(contract.demands.map((demand) => demand.group)).toEqual(["settings"]);
     expect(host.claims).toEqual([
-      { kind: "handler", group: "settings", row: "class:SettingEndpointDefault", file: "pkg/src/server/setting-endpoint.service.ts" },
+      {
+        kind: "handler",
+        group: "settings",
+        row: "class:SettingEndpointDefault",
+        file: "pkg/src/server/setting-endpoint.service.ts",
+      },
     ]);
     expect(host.unknown).toEqual([]);
   });
@@ -73,7 +82,7 @@ describe("remoteFactsOf", () => {
     const source = [
       "export const provideX = provide([",
       "  SomeRow,",
-      "  remoteDescriptor(() => import(\"@deepseek-ai/dsh-x/remote\")),",
+      '  remoteDescriptor(() => import("@deepseek-ai/dsh-x/remote")),',
       "]);",
     ].join("\n");
     const facts = await remoteFactsOf("pkg/src/server/x.provide.ts", source);
@@ -120,10 +129,18 @@ describe("装配清单 → 装上的行", () => {
       removals: [],
       withouts: assembly.withouts,
     });
-    expect([...installed.rows].sort()).toEqual(["class:OpenInAppHostRow", "class:SettingEndpointDefault"]);
+    expect([...installed.rows].sort()).toEqual([
+      "class:OpenInAppHostRow",
+      "class:SettingEndpointDefault",
+    ]);
     expect(
-      missingClaimsOf({ demands, claims, installedRows: installed.rows, upstreamGroupsOf: groupsOf, exempt: new Set() })
-        .missing,
+      missingClaimsOf({
+        demands,
+        claims,
+        installedRows: installed.rows,
+        upstreamGroupsOf: groupsOf,
+        exempt: new Set(),
+      }).missing,
     ).toEqual([]);
   });
 
@@ -167,8 +184,16 @@ describe("装配清单 → 装上的行", () => {
       removals: [],
       withouts: assembly.withouts,
     });
-    const { missing } = missingClaimsOf({ demands, claims, installedRows: installed.rows, upstreamGroupsOf: groupsOf, exempt: new Set() });
-    expect(missing.map((item) => [item.group, item.claimedSomewhere])).toEqual([["settings", true]]);
+    const { missing } = missingClaimsOf({
+      demands,
+      claims,
+      installedRows: installed.rows,
+      upstreamGroupsOf: groupsOf,
+      exempt: new Set(),
+    });
+    expect(missing.map((item) => [item.group, item.claimedSomewhere])).toEqual([
+      ["settings", true],
+    ]);
   });
 
   test("豁免清单里的组不报（理由写在 `rules.ts`）", async () => {

@@ -12,18 +12,12 @@
 import { PermissionSelect } from "@deepseek-ai/dsh-client-ui-permission-presets/src/client/PermissionSelect.tsx";
 import type { PermissionSelectProps } from "@deepseek-ai/dsh-client-ui-permission-presets/src/client/PermissionSelect.tsx";
 import { accessZh } from "@deepseek-ai/dsh-client-ui-permission-presets/src/client/locales.ts";
-import { CommandId, type CommandExecuteValue  } from "@morlay/dsh-command/endpoint";
+import { CommandId, type CommandExecuteValue } from "@morlay/dsh-command/endpoint";
 import { CommandRunner } from "@morlay/dsh-command/contract";
 import { SessionId } from "@morlay/dsh-session/endpoint";
 import { SessionController } from "@morlay/dsh-conversation/ui";
 import { provideSessionsStore } from "@morlay/dsh-conversation/ui";
-import {
-  without,
-  bootstrapApplication,
-  configure,
-  Injectable,
-  type App,
-} from "@morlay/zephyr";
+import { without, bootstrapApplication, configure, Injectable, type App } from "@morlay/zephyr";
 import {
   ClientConnectionDefault,
   provideClientConnection,
@@ -65,7 +59,6 @@ function rowOf(state: HostState): Record<string, unknown> {
 /** 目录面替身：每次 `list` 都读宿主当前状态（等价于宿主推送后的一次读取）。 */
 @Injectable()
 class FakeSessionRemote {
-
   /** `session/control`：本 spec 断的不是这条流，给一条只随 abort 收尾的空流。 */
   control(signal: AbortSignal): AsyncIterable<never> {
     return emptyStream(signal);

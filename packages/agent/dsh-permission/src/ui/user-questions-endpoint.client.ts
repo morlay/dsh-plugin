@@ -17,7 +17,6 @@ import { UserQuestionsEndpoint } from "../endpoint/user-questions-endpoint.ts";
 /** `userQuestions` 组的客户端契约实例。 */
 @RemoteClient()
 export class UserQuestionsEndpointClient extends UserQuestionsEndpoint {
-
   /** 传输：转发走它（我们的组不注册进上游 `remote`）。 */
   protected readonly transport = inject(RemoteTransport);
 

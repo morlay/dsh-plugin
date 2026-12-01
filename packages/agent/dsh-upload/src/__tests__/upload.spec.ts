@@ -83,7 +83,6 @@ class FakeAgentDirectory extends AgentDirectory {
   }
 }
 
-
 /** 假连接面（**宿主面**）：只兑现上游构造期用到的那一处——往宿主登记一条 streaming 路由。 */
 @Injectable()
 class FakeConnection extends Connection {
@@ -121,9 +120,7 @@ async function boot(appEnv: AppEnvFixture): Promise<{ app: App; connection: Fake
       // 真附件存储：内容寻址落盘到**本用例**的数据根（`appEnv.values.dataDir` 就是那份临时目录）。
       // 以前这里是替身：`saveFile`/`readImage` 全抛、`fileHostPath` 恒 `undefined`——
       // 上传这条链在这个包里一次都没碰过磁盘（判据见 `.agents/standards/how-to-verify.md`）。
-      ...provideAttachment(
-        configure(AttachmentStoreDefault, { dshHome: appEnv.values.dataDir }),
-      ),
+      ...provideAttachment(configure(AttachmentStoreDefault, { dshHome: appEnv.values.dataDir })),
       FakeConnection,
       CommandRegistryDefault,
       RemoteHandlersDefault,

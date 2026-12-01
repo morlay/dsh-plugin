@@ -101,9 +101,10 @@ describe("命令弹层 store", () => {
       expect(state.selected).toBe(0);
       // 目录是**经 wire** 来的：会话 id 必须原样出现在 `commands/list` 的参数里
       // （以前 `FakeCatalog.list()` 不接收它，这条协议细节没有任何判据）。
-      expect(calls.map((call) => call.args?.["sessionId"]), "`commands/list` 要带会话 id").toEqual([
-        "s1",
-      ]);
+      expect(
+        calls.map((call) => call.args?.["sessionId"]),
+        "`commands/list` 要带会话 id",
+      ).toEqual(["s1"]);
     } finally {
       await dispose();
     }

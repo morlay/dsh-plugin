@@ -170,11 +170,11 @@ describe("权限 / inbox 的宿主端点", () => {
     { timeout: 20_000 },
     async ({ appEnv }) => {
       const { app, sessionId } = await boot(appEnv);
-      const result = await app.get(UserQuestionsEndpointClient).answer(
-        SessionId(sessionId),
-        ToolCallId("call-unknown"),
-        { answers: [{ id: "q1", selected: ["ok"] }] },
-      );
+      const result = await app
+        .get(UserQuestionsEndpointClient)
+        .answer(SessionId(sessionId), ToolCallId("call-unknown"), {
+          answers: [{ id: "q1", selected: ["ok"] }],
+        });
       // 裸值口径：`false` 是上游队列的判定（未知 call 不可作答），不再是 `{ ok, value }`。
       expect(result).toBe(false);
     },

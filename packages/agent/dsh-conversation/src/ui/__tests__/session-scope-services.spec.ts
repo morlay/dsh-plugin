@@ -44,7 +44,6 @@ const ROWS = {
 /** 目录面替身：本 spec 的被测面是 scope 读面，不是列表拉取。 */
 @Injectable()
 class FakeSessionRemote {
-
   /** `session/control`：本 spec 断的不是这条流，给一条只随 abort 收尾的空流。 */
   control(signal: AbortSignal): AsyncIterable<never> {
     return emptyStream(signal);

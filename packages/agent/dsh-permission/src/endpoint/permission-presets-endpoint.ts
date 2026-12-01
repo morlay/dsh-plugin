@@ -5,7 +5,10 @@
 // `setPreset(request): PermissionSelection`。wire 名见它的 `lib/typert.host.ts`（`catalog` 无形参、`setPreset` 收 `request`）。
 //
 // 应答是**裸值**：`RemoteResult` 由桥与客户端面各包一层，宿主不再包。类型从上游派生（不手抄）。
-import type { PermissionCatalog, PermissionPresetService as PermissionPresetsHost } from "@deepseek-ai/dsh-permission-presets";
+import type {
+  PermissionCatalog,
+  PermissionPresetService as PermissionPresetsHost,
+} from "@deepseek-ai/dsh-permission-presets";
 import type { AssertTrue, AssertWireFace } from "@morlay/zephyr-app/client";
 import type { AsyncReturn } from "@morlay/zephyr-app/typert";
 import { RemoteGroup, RemoteMethod, groupNameOf } from "@morlay/zephyr-app/remote";

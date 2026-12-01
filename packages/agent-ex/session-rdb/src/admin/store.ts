@@ -71,7 +71,6 @@ export class SessionPersistenceRdb
     logger: () => this.logger,
   });
 
-
   private readonly repair = createRepair({
     ready: () => this.opened,
     backend: () => this.backendOf(),
@@ -184,10 +183,7 @@ export class SessionPersistenceRdb
   }
 
   // 批量导入：逐条结算，坏包不影响其它包（取消在逐条之间查）。
-  importMany(
-    zips: readonly Uint8Array[],
-    signal?: AbortSignal,
-  ): Promise<SessionImportBatchResult> {
+  importMany(zips: readonly Uint8Array[], signal?: AbortSignal): Promise<SessionImportBatchResult> {
     return this.importer.importMany(zips, signal);
   }
 

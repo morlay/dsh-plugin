@@ -21,6 +21,11 @@ export class RegistryRunner extends CommandRunner {
   async run(sessionId: SessionId, name: string, input?: string): Promise<CommandExecuteValue> {
     const agent = this.agents.get(sessionId);
     if (agent === undefined) throw new Error(`commands: 会话 "${sessionId}" 没有 agent`);
-    return runCommand({ registry: this.registry, agent, line: commandLineOf(name, input), where: "commands" });
+    return runCommand({
+      registry: this.registry,
+      agent,
+      line: commandLineOf(name, input),
+      where: "commands",
+    });
   }
 }

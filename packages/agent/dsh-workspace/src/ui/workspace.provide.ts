@@ -17,7 +17,7 @@ import { WorkspaceFilesEndpointClient } from "./workspace-files-endpoint.client.
 //
 // **要 `uiSession` / `uiWorkspace` 的上游行不在这里**：它们参与会话界面大组装，归 `@morlay/dsh-conversation`。
 export const provideWorkspaceUi = provide([
-    WorkspaceEndpointClient,
+  WorkspaceEndpointClient,
   WorkspaceControllerDefault,
   WorkspaceFilesEndpointClient,
   SidebarFilesSlots,

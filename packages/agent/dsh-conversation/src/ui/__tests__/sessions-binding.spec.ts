@@ -91,7 +91,11 @@ class ControlHost {
     this.subscribers.add(subscriber);
     yield {
       type: "baseline",
-      value: { projections: { s1: { asOfSeq: -1, values: { permissions: { currentValue: "workspace-write" } } } } },
+      value: {
+        projections: {
+          s1: { asOfSeq: -1, values: { permissions: { currentValue: "workspace-write" } } },
+        },
+      },
     };
     while (!signal.aborted) {
       const frame = subscriber.pending.shift();
@@ -420,23 +424,27 @@ describe("sessions 行的目录与 binding", () => {
     },
   );
 
-  test("`seq` 递增连推两帧：中继拿到的是最新值（不吞帧、不回退）", { timeout: 20_000 }, async () => {
-    const { app, control } = await boot();
-    const service = app.get(SessionController);
-    const projections = app.get(Projections);
-    service.retain(SessionId("s1"), { source: "gateway" });
-    await until(() => control.subscriberCount >= 2);
+  test(
+    "`seq` 递增连推两帧：中继拿到的是最新值（不吞帧、不回退）",
+    { timeout: 20_000 },
+    async () => {
+      const { app, control } = await boot();
+      const service = app.get(SessionController);
+      const projections = app.get(Projections);
+      service.retain(SessionId("s1"), { source: "gateway" });
+      await until(() => control.subscriberCount >= 2);
 
-    control.pushFrame(permissionFrame(2, "read-only"));
-    await until(() => relayValueOf(projections) === "read-only");
-    control.pushFrame(permissionFrame(3, "danger-full-access"));
+      control.pushFrame(permissionFrame(2, "read-only"));
+      await until(() => relayValueOf(projections) === "read-only");
+      control.pushFrame(permissionFrame(3, "danger-full-access"));
 
-    await until(() => relayValueOf(projections) === "danger-full-access");
-    expect(relayValueOf(projections), "后一帧必须落地（吞帧会表现为「有时对有时不对」）").toBe(
-      "danger-full-access",
-    );
-    expect(seatValueOf(service), "两个消费方读的是同一个逻辑值").toBe("danger-full-access");
-  });
+      await until(() => relayValueOf(projections) === "danger-full-access");
+      expect(relayValueOf(projections), "后一帧必须落地（吞帧会表现为「有时对有时不对」）").toBe(
+        "danger-full-access",
+      );
+      expect(seatValueOf(service), "两个消费方读的是同一个逻辑值").toBe("danger-full-access");
+    },
+  );
 
   // ③ 验的是「**不按 `type` 判**」：上游换个标签 / 加个别名，只要形状里带 `changes`，中继就得处理。
   // 我们曾经按 `type` 判（`type !== "projection"` 就丢），于是与上游的宽容度不同：

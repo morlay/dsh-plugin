@@ -260,7 +260,6 @@ reportAgainstBaseline(
   },
 );
 
-
 // ── 端点认领差集 ─────────────────────────────────────────────────────────────
 // 判据：客户端会调的每个 remote 组，宿主侧必须有认领者，且该认领者所在的行必须在应用的装配清单里。
 // 组名级：只抓「整个组没认领」（浏览器 404 的形态）；方法级由各包的闭环判据守。
@@ -363,7 +362,9 @@ const remoteUnknowns = reports.flatMap((entry) =>
 
 if (allClaims.length > 0 && allDemands.length > 0) {
   const demandGroups = new Set(allDemands.map((demand) => demand.group));
-  const claimGroups = new Set(allClaims.map((claim) => claim.group).filter((group) => group !== ""));
+  const claimGroups = new Set(
+    allClaims.map((claim) => claim.group).filter((group) => group !== ""),
+  );
   console.log(
     "· 端点认领差集原料：需求 " +
       String(demandGroups.size) +
@@ -381,8 +382,10 @@ if (allClaims.length === 0 && allDemands.length === 0) {
 } else {
   // 先把两类 `spec:` 都解析成组名，再算差集（`missingClaimsOf` 是同步的）。
   const specifiers = new Set<string>();
-  for (const claim of allClaims) if (claim.row.startsWith("spec:")) specifiers.add(claim.row.slice(5));
-  for (const demand of allDemands) if (demand.group.startsWith("spec:")) specifiers.add(demand.group.slice(5));
+  for (const claim of allClaims)
+    if (claim.row.startsWith("spec:")) specifiers.add(claim.row.slice(5));
+  for (const demand of allDemands)
+    if (demand.group.startsWith("spec:")) specifiers.add(demand.group.slice(5));
   for (const specifier of specifiers) await resolveUpstreamGroups(specifier);
   const groupsOf = (specifier: string): readonly string[] => upstreamGroups.get(specifier) ?? [];
 
@@ -395,7 +398,9 @@ if (allClaims.length === 0 && allDemands.length === 0) {
     const source = await readFile(file, "utf8").catch(() => undefined);
     if (source === undefined) {
       // 不是静默跳过：没有清单的应用也要出现在报告里，否则「新应用漏判据」没人知道。
-      console.log("· 端点认领差集（应用 " + app + "）：跳过（无清单 apps/" + app + "/src/zephyr.provide.ts）");
+      console.log(
+        "· 端点认领差集（应用 " + app + "）：跳过（无清单 apps/" + app + "/src/zephyr.provide.ts）",
+      );
       continue;
     }
     const assembly = await assemblyFactsOf(source);
@@ -414,20 +419,22 @@ if (allClaims.length === 0 && allDemands.length === 0) {
       exempt: new Set(REMOTE_CLAIM_EXEMPT.keys()),
     });
     const lines = missing.map((item) => {
-      const why = item.claimedSomewhere ? "有行但没装上（被 without 剔了 / 清单没装）" : "没有认领者";
+      const why = item.claimedSomewhere
+        ? "有行但没装上（被 without 剔了 / 清单没装）"
+        : "没有认领者";
       const demandsText = [...new Set(item.demands)].slice(0, 3).join(", ");
       return item.group + "  " + why + "  需求方：" + demandsText;
     });
     const label =
-      "端点认领差集（应用 " +
-      app +
-      "：每个浏览器会调的组，宿主侧都要有装上清单的认领者）";
+      "端点认领差集（应用 " + app + "：每个浏览器会调的组，宿主侧都要有装上清单的认领者）";
     if (REMOTE_CLAIM_MODE === "gate") {
       report(label, lines);
     } else if (lines.length === 0) {
       console.log("✓ " + label + "（report 档）");
     } else {
-      console.log("· " + label + "：" + String(lines.length) + " 处（report 档：只打印、不计失败）");
+      console.log(
+        "· " + label + "：" + String(lines.length) + " 处（report 档：只打印、不计失败）",
+      );
       for (const line of lines) console.log("    " + line);
     }
     for (const line of unknown) console.log("    ⚠ " + line);
@@ -436,11 +443,17 @@ if (allClaims.length === 0 && allDemands.length === 0) {
 
 // 解析不出来的东西单独打印：**不能当通过**，但也不静默——它要变成补解析或一条写明理由的豁免。
 if (remoteUnknowns.length > 0) {
-  console.log("· 端点认领差集：解析不出 " + String(remoteUnknowns.length) + " 处（补解析或写豁免理由）");
+  console.log(
+    "· 端点认领差集：解析不出 " + String(remoteUnknowns.length) + " 处（补解析或写豁免理由）",
+  );
   for (const line of remoteUnknowns.slice(0, 20)) console.log("    " + line);
 }
 if (remoteClaimUnresolved.length > 0) {
-  console.log("· 端点认领差集：认领行的组名解析不出 " + String(remoteClaimUnresolved.length) + " 处（补解析）");
+  console.log(
+    "· 端点认领差集：认领行的组名解析不出 " +
+      String(remoteClaimUnresolved.length) +
+      " 处（补解析）",
+  );
   for (const line of remoteClaimUnresolved.slice(0, 20)) console.log("    " + line);
 }
 

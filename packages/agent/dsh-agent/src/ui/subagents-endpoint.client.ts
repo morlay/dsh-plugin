@@ -28,9 +28,12 @@ export class SubagentsEndpointClient extends SubagentsEndpoint implements OnInit
       const dispose = await this.remote.$mount(remoteDescriptorsOf(SubagentsEndpoint));
       ctx.effect(() => dispose);
     } catch (error) {
-      throw new Error(`挂载 remote.${groupNameOf(SubagentsEndpoint)} 失败：${(error as Error).message}`, {
-        cause: error,
-      });
+      throw new Error(
+        `挂载 remote.${groupNameOf(SubagentsEndpoint)} 失败：${(error as Error).message}`,
+        {
+          cause: error,
+        },
+      );
     }
   }
 }

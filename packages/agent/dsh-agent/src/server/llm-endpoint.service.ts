@@ -4,11 +4,7 @@
 // `server/` 里不写 endpoint 字符串。参数形状来自 `endpoint/llm-endpoint.ts`。
 import { RemoteHandlers } from "@morlay/zephyr-app";
 import { inject, Injectable, type OnInit } from "@morlay/zephyr";
-import {
-  RemoteGroup,
-  RemoteMethod,
-  registerRemoteGroup,
-} from "@morlay/zephyr-app/remote";
+import { RemoteGroup, RemoteMethod, registerRemoteGroup } from "@morlay/zephyr-app/remote";
 
 import { Llm } from "../contract/llm.contract.ts";
 import type {

@@ -9,7 +9,12 @@
  */
 import type { DirectoryPickerCapability } from "@deepseek-ai/dsh-host-directory-picker";
 import { Injectable, type App } from "@morlay/zephyr";
-import { RemoteHandlers, provideApiGateway, provideRemoteAccess, provideTypert } from "@morlay/zephyr-app";
+import {
+  RemoteHandlers,
+  provideApiGateway,
+  provideRemoteAccess,
+  provideTypert,
+} from "@morlay/zephyr-app";
 import { bootTwoSided, clientWithTransport } from "@morlay/zephyr-app/testing";
 import { describe, expect, test } from "@morlay/zephyr/testing";
 import { DirectoryPickerBackend, WorkspaceRegistry } from "@morlay/dsh-workspace";

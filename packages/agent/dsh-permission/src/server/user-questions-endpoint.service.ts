@@ -12,7 +12,10 @@ import { inject, type OnDispose, type OnInit } from "@morlay/zephyr";
 import { RemoteHandlers } from "@morlay/zephyr-app";
 import { RemoteGroup, registerRemoteGroup } from "@morlay/zephyr-app/remote";
 import { UserQuestionQueue } from "../contract/user-question-queue.contract.ts";
-import { UserQuestionsEndpoint, type UserQuestionsCallId } from "../endpoint/user-questions-endpoint.ts";
+import {
+  UserQuestionsEndpoint,
+  type UserQuestionsCallId,
+} from "../endpoint/user-questions-endpoint.ts";
 /** `userQuestions` 组的宿主实现。 */
 @RemoteGroup()
 export class UserQuestionsEndpointDefault

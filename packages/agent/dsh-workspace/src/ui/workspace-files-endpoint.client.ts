@@ -53,9 +53,12 @@ export class WorkspaceFilesEndpointClient extends WorkspaceFilesEndpoint impleme
       const dispose = await this.remote.$mount(remoteDescriptorsOf(WorkspaceFilesEndpoint));
       ctx.effect(() => dispose);
     } catch (error) {
-      throw new Error(`挂载 remote.${groupNameOf(WorkspaceFilesEndpoint)} 失败：${(error as Error).message}`, {
-        cause: error,
-      });
+      throw new Error(
+        `挂载 remote.${groupNameOf(WorkspaceFilesEndpoint)} 失败：${(error as Error).message}`,
+        {
+          cause: error,
+        },
+      );
     }
   }
   /**
@@ -134,7 +137,13 @@ export class WorkspaceFilesEndpointClient extends WorkspaceFilesEndpoint impleme
     signal: AbortSignal,
   ): AsyncIterable<WorkspaceFileWatchFrame> {
     const face = remoteNamespaceOf(this.remote, this.name) as
-      | { changes?: (sessionId: SessionId, path: string, signal: AbortSignal) => AsyncIterable<WorkspaceFileWatchFrame> }
+      | {
+          changes?: (
+            sessionId: SessionId,
+            path: string,
+            signal: AbortSignal,
+          ) => AsyncIterable<WorkspaceFileWatchFrame>;
+        }
       | undefined;
     const stream = face?.changes;
     if (stream === undefined) {

@@ -7,10 +7,17 @@
 import type { AssertTrue, AssertWireFace } from "@morlay/zephyr-app/client";
 import type { AsyncReturn, DropParam } from "@morlay/zephyr-app/typert";
 import type { SessionSkillCatalog as SkillCatalogHost } from "@deepseek-ai/dsh-api-session-controller";
-import type { SkillListRequest, SkillListValue } from "@deepseek-ai/dsh-api-session-controller/types";
+import type {
+  SkillListRequest,
+  SkillListValue,
+} from "@deepseek-ai/dsh-api-session-controller/types";
 import { RemoteGroup, RemoteMethod, groupNameOf } from "@morlay/zephyr-app/remote";
 
-export type { SkillEntry, SkillListRequest, SkillListValue } from "@deepseek-ai/dsh-api-session-controller/types";
+export type {
+  SkillEntry,
+  SkillListRequest,
+  SkillListValue,
+} from "@deepseek-ai/dsh-api-session-controller/types";
 
 /**
  * 组名（`skills`）：唯一 home 是契约类上的 `@RemoteGroup({ name })`。

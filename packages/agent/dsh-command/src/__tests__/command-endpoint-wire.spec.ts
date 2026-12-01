@@ -18,7 +18,11 @@ import { describe, expect, test } from "@morlay/zephyr/testing";
 import { RemoteHandlers, RemoteHandlersDefault } from "@morlay/zephyr-app";
 import { remoteDescriptorsOf } from "@morlay/zephyr-app/remote";
 import { Command, CommandRegistryDefault } from "../index.ts";
-import { CommandEndpointDefault, RegistryCatalog, RegistryRunner } from "@morlay/dsh-command/server";
+import {
+  CommandEndpointDefault,
+  RegistryCatalog,
+  RegistryRunner,
+} from "@morlay/dsh-command/server";
 import { CommandEndpoint } from "../endpoint/index.ts";
 
 /** 会话身份：agent 目录与命令目录都按它寻址。 */
@@ -61,7 +65,9 @@ async function commandApp(): Promise<App> {
     ],
     timeoutMs: 20_000,
   });
-  await app.get(AgentLoop).create(SESSION, { provider: "deepseek-official", model: "deepseek-flash" });
+  await app
+    .get(AgentLoop)
+    .create(SESSION, { provider: "deepseek-official", model: "deepseek-flash" });
   return app;
 }
 
@@ -90,7 +96,9 @@ describe("commands 组的 wire 形状", () => {
       expect(executed.result.kind).toBe("success");
       expect(app.get(ProbeCommand).handled).toEqual(["v2"]);
       // ② 旧形状（`{ request: {...} }`）：宿主拿不到会话，必须**明确报错**而不是静默丢写。
-      await expect(handlers.invoke("commands/execute", { request: {} })).rejects.toThrow(/没有 agent/);
+      await expect(handlers.invoke("commands/execute", { request: {} })).rejects.toThrow(
+        /没有 agent/,
+      );
     } finally {
       await app.dispose();
     }

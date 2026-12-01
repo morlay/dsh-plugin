@@ -17,7 +17,6 @@ import { PermissionPresetsEndpoint } from "../endpoint/permission-presets-endpoi
 /** `permissionPresets` 组的客户端契约实例。 */
 @RemoteClient()
 export class PermissionPresetsEndpointClient extends PermissionPresetsEndpoint {
-
   /** 传输：转发走它（我们的组不注册进上游 `remote`）。 */
   protected readonly transport = inject(RemoteTransport);
 }

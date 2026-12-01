@@ -20,7 +20,9 @@ const t = ((key: ConversationManagerKey, args?: Record<string, unknown>) => {
 }) as never;
 
 // 页面的动作面替身：只把导入那条换成「等取消」的，其余给空实现。
-function facesWith(options: { importZip: (file: File, o?: ConversationImportOptions) => Promise<string> }) {
+function facesWith(options: {
+  importZip: (file: File, o?: ConversationImportOptions) => Promise<string>;
+}) {
   return {
     listRows: vi.fn(async () => ({ items: [], total: 0, page: 1, pageSize: 20 })),
     archive: vi.fn(async () => undefined),

@@ -44,7 +44,10 @@ async function boot(
 
 describe("装配面", () => {
   test("对照组：官方两行在位时两个令牌是官方实现", async () => {
-    const app = await boot([...policyOf(await workspaceRoot()), ...provide([SandboxDefault, FsSandbox])()]);
+    const app = await boot([
+      ...policyOf(await workspaceRoot()),
+      ...provide([SandboxDefault, FsSandbox])(),
+    ]);
 
     expect(app.get(Sandbox)).toBeInstanceOf(LocalSandboxProvider);
     expect(app.get(FileSystem)).toBeInstanceOf(LocalFileSystem);

@@ -59,7 +59,9 @@ export class SubagentsEndpointDefault extends SubagentsEndpoint implements OnIni
     return await this.subagents.prompt(upstream, new AbortController().signal);
   }
 
-  override async interruptByUser(childSessionId: SubagentInterruptByUserRequestId): Promise<SubagentInterruptByUserValue> {
+  override async interruptByUser(
+    childSessionId: SubagentInterruptByUserRequestId,
+  ): Promise<SubagentInterruptByUserValue> {
     // 上游只收一个品牌化的子会话身份；权限判定（user 侧）在它内部做。
     return this.subagents.interruptByUser(SessionId(childSessionId));
   }

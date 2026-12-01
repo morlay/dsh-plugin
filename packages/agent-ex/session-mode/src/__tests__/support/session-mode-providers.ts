@@ -119,7 +119,10 @@ export function sessionModeTestProviders(options: SessionModeTestOptions = {}): 
   return [
     ...base,
     // 数据根是部署值：测试直接给值（`modes/*.toml` 与 storages 都落在它下面）。
-    { provide: AppEnv, useValue: createTestingAppEnv({ root: options.dataRoot ?? tempDataRoot() }) },
+    {
+      provide: AppEnv,
+      useValue: createTestingAppEnv({ root: options.dataRoot ?? tempDataRoot() }),
+    },
     ...replacement,
     ...storageProviders(options.storage),
     ...provideSessionMode(...features),

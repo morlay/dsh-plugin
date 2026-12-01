@@ -6,10 +6,7 @@ import { SessionId } from "@morlay/dsh-session/endpoint";
 import { SkillCatalogHost } from "../skill-catalog.service.ts";
 import { inject, type Context, type OnDispose, type OnInit } from "@morlay/zephyr";
 import { RemoteHandlers } from "@morlay/zephyr-app";
-import {
-  registerRemoteGroup,
-  RemoteGroup,
-} from "@morlay/zephyr-app/remote";
+import { registerRemoteGroup, RemoteGroup } from "@morlay/zephyr-app/remote";
 import {
   SkillEndpoint,
   type SkillListRequest,

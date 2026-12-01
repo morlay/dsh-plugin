@@ -16,12 +16,7 @@ import { onTestFinished } from "vitest";
 import { startHarness } from "../../__tests__/support/host.ts";
 import { openInitializedSqlite } from "../../__tests__/support/sqlite.ts";
 import { zipOf } from "../../__tests__/support/zip.ts";
-import {
-  meta,
-  oneTurnLogStepFirst,
-  turnLog,
-  twoTurnLog,
-} from "@morlay/dsh-session/testing";
+import { meta, oneTurnLogStepFirst, turnLog, twoTurnLog } from "@morlay/dsh-session/testing";
 
 interface Wired {
   readonly handlers: RemoteHandlers;

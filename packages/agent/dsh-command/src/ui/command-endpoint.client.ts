@@ -14,7 +14,11 @@
 // 而契约被宿主侧共用，宿主没有 `Remote` 这个服务）。
 import type { CommandSubmitAttachment } from "@deepseek-ai/dsh-commands/types";
 import type { SessionId } from "@morlay/dsh-session/endpoint";
-import { CommandEndpoint, type CommandExecuteValue, type CommandListValue } from "@morlay/dsh-command/endpoint";
+import {
+  CommandEndpoint,
+  type CommandExecuteValue,
+  type CommandListValue,
+} from "@morlay/dsh-command/endpoint";
 import { RemoteClient, groupNameOf, remoteDescriptorsOf } from "@morlay/zephyr-app/remote";
 import { inject, type Context, type OnInit } from "@morlay/zephyr";
 import { Remote, RemoteTransport } from "@morlay/zephyr-app/client";
@@ -61,7 +65,11 @@ export class CommandEndpointClient extends CommandEndpoint implements OnInit {
     line: string,
     submittedAttachments: readonly CommandSubmitAttachment[],
   ): Promise<CommandExecuteValue> {
-    return (await this.invoke("execute", { sessionId, line, submittedAttachments })) as CommandExecuteValue;
+    return (await this.invoke("execute", {
+      sessionId,
+      line,
+      submittedAttachments,
+    })) as CommandExecuteValue;
   }
 
   /**

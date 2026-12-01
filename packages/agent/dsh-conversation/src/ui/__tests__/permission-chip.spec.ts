@@ -28,11 +28,9 @@ import { describe, expect, test, type AppEnvFixture } from "@morlay/dsh-conversa
 import { SessionController } from "@morlay/dsh-conversation/ui";
 import { provideSessionsStore } from "@morlay/dsh-conversation/ui";
 
-
 /** 目录读取的替身：本 spec 的被测面是"那一行命令"，不是列表拉取。 */
 @Injectable()
 class FakeSessionRemote {
-
   /** `session/control`：本 spec 断的不是这条流，给一条只随 abort 收尾的空流。 */
   control(signal: AbortSignal): AsyncIterable<never> {
     return emptyStream(signal);
@@ -81,34 +79,37 @@ async function boot(appEnv: AppEnvFixture): Promise<{
 }> {
   // 目录替身：用例用它改「宿主目录里有哪些行」（装配里交给 `SessionEndpointClient` 令牌）。
   const directoryFake = new FakeSessionRemote();
-  const two = await bootTwoSided({
-    createHost: () => [
-      RemoteHandlersDefault,
-      ...provideSession(),
-      ...provideSessionProjection(),
-      { provide: AppEnv, useValue: appEnv },
-      ...provideAgent(),
-      // 顺序即装配顺序：`shell` / `bash` 的适配面要先就位，权限行构造期就读 `ctx.shell.sandboxMode`。
-      SubprocessDefault,
-      SandboxDefault,
-      SandboxPolicyDefault,
-      BashSandbox,
-      ...providePermissionFor("workspace-write"),
-      ...provideCommand(),
-      // 循环期：要真 `AgentLoop` 建会话、真命令运行时派发这一行（与宿主侧同一份行清单）。
-      ToolExecutorNative,
-      { provide: AgentLoopDefault, config: { agents: [] } },
-    ],
-    // client = sessions + 命令执行器；传输由 `clientWithTransport` 接到 host 的执行面上。
-    createClient: (booted) =>
-      clientWithTransport(booted, [
-        { provide: SessionEndpointClient, useFactory: () => directoryFake },
-        CommandEndpointClient,
-        RemoteCommandRunner,
-        ...provideSessionsStore(without(SessionEndpointClient)),
-      ]),
-    // 卸载跟着 fixture 的清理链走：它跑在「删临时目录」之前（`onTestFinished` 更晚，见 `fixtures.ts`）。
-  }, appEnv);
+  const two = await bootTwoSided(
+    {
+      createHost: () => [
+        RemoteHandlersDefault,
+        ...provideSession(),
+        ...provideSessionProjection(),
+        { provide: AppEnv, useValue: appEnv },
+        ...provideAgent(),
+        // 顺序即装配顺序：`shell` / `bash` 的适配面要先就位，权限行构造期就读 `ctx.shell.sandboxMode`。
+        SubprocessDefault,
+        SandboxDefault,
+        SandboxPolicyDefault,
+        BashSandbox,
+        ...providePermissionFor("workspace-write"),
+        ...provideCommand(),
+        // 循环期：要真 `AgentLoop` 建会话、真命令运行时派发这一行（与宿主侧同一份行清单）。
+        ToolExecutorNative,
+        { provide: AgentLoopDefault, config: { agents: [] } },
+      ],
+      // client = sessions + 命令执行器；传输由 `clientWithTransport` 接到 host 的执行面上。
+      createClient: (booted) =>
+        clientWithTransport(booted, [
+          { provide: SessionEndpointClient, useFactory: () => directoryFake },
+          CommandEndpointClient,
+          RemoteCommandRunner,
+          ...provideSessionsStore(without(SessionEndpointClient)),
+        ]),
+      // 卸载跟着 fixture 的清理链走：它跑在「删临时目录」之前（`onTestFinished` 更晚，见 `fixtures.ts`）。
+    },
+    appEnv,
+  );
   if (two.client === undefined) throw new Error("client 没装上");
   // 会话建在**后端**：`SessionStore` / `AgentLoop` 是宿主那侧的行。
   const sessionId = two.host.get(SessionStore).prepare().id;
@@ -121,7 +122,12 @@ async function boot(appEnv: AppEnvFixture): Promise<{
     );
   // 目录里要有这条会话：`binding()` 的判据是 `ids.includes(id)`。
   directoryFake.setRows([String(sessionId)]);
-  return { app: two.client, host: two.host, sessionId: String(sessionId), directory: directoryFake };
+  return {
+    app: two.client,
+    host: two.host,
+    sessionId: String(sessionId),
+    directory: directoryFake,
+  };
 }
 
 /** 会话的 `permissions` 投影当前值。 */

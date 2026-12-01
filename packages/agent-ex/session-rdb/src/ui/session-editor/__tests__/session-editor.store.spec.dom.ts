@@ -72,7 +72,10 @@ function fakeRemote(options: FakeRemoteOptions = {}): FakeRemote {
         const sessionId = String(request["sessionId"]);
         const itemId = String(request["itemId"]);
         record(`session/updateQueue:${itemId}`, request);
-        pending.set(sessionId, (pending.get(sessionId) ?? []).filter((id) => id !== itemId));
+        pending.set(
+          sessionId,
+          (pending.get(sessionId) ?? []).filter((id) => id !== itemId),
+        );
         return ok({ accepted: true });
       },
     },
@@ -88,12 +91,14 @@ function fakeRemote(options: FakeRemoteOptions = {}): FakeRemote {
 //
 // `fork` 是**客户端面**那一跳（真实现里它在同一拍把子会话植入客户端目录）：替身只回 id 并留痕，
 // 因为「当场入目录」是上游 `sessions/manager.ts` 的职责，由上游用例覆盖。
-function fakeSessions(options: {
-  unresolvable?: readonly string[];
-  faceless?: readonly string[];
-  childForked?: string;
-  forkFails?: boolean;
-} = {}): {
+function fakeSessions(
+  options: {
+    unresolvable?: readonly string[];
+    faceless?: readonly string[];
+    childForked?: string;
+    forkFails?: boolean;
+  } = {},
+): {
   sessions: {
     fork(opts: { sessionId: string; atSeq?: number }): Promise<string>;
     scope(id: string): unknown;
@@ -116,7 +121,11 @@ function fakeSessions(options: {
       return {
         get: (name: string) =>
           name === "conversation"
-            ? { input: { for: () => ({ setDraft: (text: string) => drafts.push({ sessionId: id, text }) }) } }
+            ? {
+                input: {
+                  for: () => ({ setDraft: (text: string) => drafts.push({ sessionId: id, text }) }),
+                },
+              }
             : undefined,
       };
     },
@@ -131,7 +140,9 @@ const persisted = (
   sessionId: string,
 ): { draft?: unknown; view?: unknown; viewRequest?: unknown } | null => {
   const raw = localStorage.getItem(PERSIST + sessionId);
-  return raw === null ? null : (JSON.parse(raw) as { draft?: unknown; view?: unknown; viewRequest?: unknown });
+  return raw === null
+    ? null
+    : (JSON.parse(raw) as { draft?: unknown; view?: unknown; viewRequest?: unknown });
 };
 
 const localeStub = {
@@ -273,12 +284,7 @@ describe("SessionEditorStore 的动作闭环", () => {
     try {
       expect(await store.faceOf("s1").recall(["第一块", "第二块"], 6)).toBe(true);
       // 顺序判据：派生 -> 清继承的待发输入 -> 切 -> 归档（回填发生在切之前，见下一条断言）。
-      expect(trace).toEqual([
-        "fork:s1@5",
-        "session/projections",
-        `open:${child}`,
-        "archive:s1",
-      ]);
+      expect(trace).toEqual(["fork:s1@5", "session/projections", `open:${child}`, "archive:s1"]);
       // 空重放：一条 prompt 都不发（原始 remote 只剩「读子会话待发输入」那一跳）。
       expect(calls.filter((call) => call.endpoint === "session/prompt")).toEqual([]);
       // 草稿进的是**子会话**那一格：切过去就在，父会话不受影响。
@@ -298,10 +304,11 @@ describe("SessionEditorStore 的动作闭环", () => {
     const { store, dispose } = await storeWith(remote, sessions);
     try {
       expect(await store.faceOf("s1").recall(["第一块"], 6)).toBe(true);
-      expect(calls.filter((call) => call.endpoint.startsWith("session/updateQueue")).map((call) => call.endpoint)).toEqual([
-        "session/updateQueue:p1",
-        "session/updateQueue:p2",
-      ]);
+      expect(
+        calls
+          .filter((call) => call.endpoint.startsWith("session/updateQueue"))
+          .map((call) => call.endpoint),
+      ).toEqual(["session/updateQueue:p1", "session/updateQueue:p2"]);
       // 删的是**子会话**的队列（父会话那一格不动）。
       for (const call of calls.filter((item) => item.endpoint.startsWith("session/updateQueue"))) {
         expect(call.args).toMatchObject({ sessionId: child, action: { kind: "remove" } });

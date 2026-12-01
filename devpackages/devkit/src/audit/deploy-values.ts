@@ -64,7 +64,11 @@ export const DEPLOY_READ_ALLOW: ReadonlyMap<string, string> = new Map([
 ]);
 
 /** 判据范围的目录前缀（相对仓库根）。 */
-export const DEPLOY_SCOPES: readonly string[] = ["packages/agent/", "packages/agent-ex/", "packages/dsh-bundle/"];
+export const DEPLOY_SCOPES: readonly string[] = [
+  "packages/agent/",
+  "packages/agent-ex/",
+  "packages/dsh-bundle/",
+];
 
 /** 不进扫描的目录名（产物）。 */
 const SKIP_DIRS: ReadonlySet<string> = new Set(["node_modules", "dist", "lib", "target", ".tmp"]);
@@ -219,7 +223,13 @@ export async function deployFilesOf(root: string): Promise<string[]> {
   for (const scope of DEPLOY_SCOPES) {
     const relativeScope = scope.replace(/\/$/u, "");
     const dir = join(root, relativeScope);
-    if (!(await stat(dir).then((info) => info.isDirectory(), () => false))) continue;
+    if (
+      !(await stat(dir).then(
+        (info) => info.isDirectory(),
+        () => false,
+      ))
+    )
+      continue;
     await walk(dir, relativeScope);
   }
   return out.sort();

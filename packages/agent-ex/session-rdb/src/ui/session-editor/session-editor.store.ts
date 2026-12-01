@@ -35,7 +35,6 @@ interface Dictionaries {
   bind(ns: string): SessionEditorTranslate;
 }
 
-
 /**
  * 从会话作用域按名字读一个服务。
  *
@@ -221,7 +220,9 @@ class SessionEditorController {
         }
       | undefined;
     if (face === undefined) {
-      throw new Error("remote.session 还没有挂载：装配里要装 `SessionEndpointClient`（它 $mount 上游那份）");
+      throw new Error(
+        "remote.session 还没有挂载：装配里要装 `SessionEndpointClient`（它 $mount 上游那份）",
+      );
     }
     return face;
   }
@@ -429,5 +430,4 @@ class SessionEditorController {
       this.logger.warn("草稿交接失败（子会话的持久草稿位写不进去）：%o", error);
     }
   }
-
 }

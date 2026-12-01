@@ -60,5 +60,8 @@ export class DirectoryPickerEndpoint {
 type DirectoryPickerWire = AsyncReturn<DropParam<DirectoryPickerHost, AbortSignal>>;
 
 export type DirectoryPickerEndpointCovered = AssertTrue<
-  AssertWireFace<Pick<DirectoryPickerWire, "list" | "createDirectory" | "pick">, DirectoryPickerEndpoint>
+  AssertWireFace<
+    Pick<DirectoryPickerWire, "list" | "createDirectory" | "pick">,
+    DirectoryPickerEndpoint
+  >
 >;

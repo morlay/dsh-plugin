@@ -117,8 +117,14 @@ describe("重试：点重试 → 派生新会话、重放该轮输入、父会�
       expect(seedAt, "继承条数 = 切点 + 1（不多不少）").toBe(cut + 1);
       expect(child.slice(0, seedAt), "继承段与父会话逐条相同").toEqual(before.slice(0, seedAt));
       const userTexts = [...userTextsOf(child.slice(0, seedAt)), ...insertedOf(child).map(textOf)];
-      expect(userTexts, "库里 user/message 的总数 = 继承 1 条 + 重放 1 条").toEqual(["turn 1 input", "second turn"]);
-      expect(userTexts.filter((text) => text === "second turn"), "被重放那条只出现一次（双条判据）").toHaveLength(1);
+      expect(userTexts, "库里 user/message 的总数 = 继承 1 条 + 重放 1 条").toEqual([
+        "turn 1 input",
+        "second turn",
+      ]);
+      expect(
+        userTexts.filter((text) => text === "second turn"),
+        "被重放那条只出现一次（双条判据）",
+      ).toHaveLength(1);
 
       // ④ 排队区与「输入没丢」是两件事，对照着判：重试那条 prompt 是 `mode: "queue"` 发的，
       // 但**空队列不等于丢了输入** —— 它在日志里（③），只是已经被这一轮消费掉了（`next-turn` 里不再挂着）。

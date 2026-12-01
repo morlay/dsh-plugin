@@ -86,7 +86,11 @@ const EMPTY_CONTEXT: WalkContext = { cls: "", provider: "" };
  * @param visit 命中回调。
  * @param context 进入时的上下文。
  */
-function walk(node: unknown, visit: (node: Node, context: WalkContext) => void, context: WalkContext = EMPTY_CONTEXT): void {
+function walk(
+  node: unknown,
+  visit: (node: Node, context: WalkContext) => void,
+  context: WalkContext = EMPTY_CONTEXT,
+): void {
   if (Array.isArray(node)) {
     for (const item of node) walk(item, visit, context);
     return;
@@ -119,8 +123,13 @@ function contextOf(node: Node, context: WalkContext): WalkContext {
   if (node.type === "VariableDeclarator") {
     const id = nameOf(node["id"]);
     const init = node["init"] as Node | null | undefined;
-    const isFunction = init?.type === "ArrowFunctionExpression" || init?.type === "FunctionExpression";
-    const isProvide = init !== null && init !== undefined && init.type === "CallExpression" && calleeName(init) === "provide";
+    const isFunction =
+      init?.type === "ArrowFunctionExpression" || init?.type === "FunctionExpression";
+    const isProvide =
+      init !== null &&
+      init !== undefined &&
+      init.type === "CallExpression" &&
+      calleeName(init) === "provide";
     return { cls: "", provider: (isFunction || isProvide) && id !== "" ? id : context.provider };
   }
   return context;
@@ -265,7 +274,10 @@ export async function remoteFactsOf(
     if (node.type === "ClassDeclaration" || node.type === "ClassExpression") {
       const name = nameOf(node["id"]);
       if (name !== "") {
-        classes.set(name, { group: groupOfDecorators(node["decorators"]), base: nameOf(node["superClass"]) });
+        classes.set(name, {
+          group: groupOfDecorators(node["decorators"]),
+          base: nameOf(node["superClass"]),
+        });
       }
       return;
     }
@@ -334,7 +346,12 @@ export async function remoteFactsOf(
 
   for (const row of handlerRows) {
     // 组名可能写在**另一个文件/另一个包**的契约类上：这里解析不出来时留空，由汇总器按合并类表再解析。
-    claims.push({ kind: "handler", group: resolveGroup(row, classes), row: "class:" + row, file: normalized });
+    claims.push({
+      kind: "handler",
+      group: resolveGroup(row, classes),
+      row: "class:" + row,
+      file: normalized,
+    });
   }
   for (const list of lists) {
     for (const row of list.rows) {
@@ -363,7 +380,10 @@ export async function remoteFactsOf(
  * @param classes 类表。
  * @returns 组名；解析不出来为空串。
  */
-function resolveGroup(className: string, classes: Map<string, { group: string; base: string }>): string {
+function resolveGroup(
+  className: string,
+  classes: Map<string, { group: string; base: string }>,
+): string {
   let current = classes.get(className);
   for (let hop = 0; hop < 8 && current !== undefined; hop += 1) {
     if (current.group !== "") return current.group;
@@ -485,9 +505,10 @@ export function missingClaimsOf(input: {
   }
   const claimed = new Map<string, boolean>();
   for (const claim of input.claims) {
-    const groups = claim.kind === "descriptor"
-      ? input.upstreamGroupsOf(claim.row.slice("spec:".length))
-      : [claim.group];
+    const groups =
+      claim.kind === "descriptor"
+        ? input.upstreamGroupsOf(claim.row.slice("spec:".length))
+        : [claim.group];
     const installed = claim.row !== "" && input.installedRows.has(claim.row);
     for (const group of groups) {
       claimed.set(group, (claimed.get(group) ?? false) || installed);

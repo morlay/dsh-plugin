@@ -10,7 +10,14 @@
 import * as UiSidebarFilesPlugin from "@deepseek-ai/dsh-client-ui-sidebar-files/client";
 import { inject, Injectable, type Context } from "@morlay/zephyr";
 import { fromCordis } from "@morlay/zephyr/compat";
-import { Locale, Remote, Shortcuts, SidebarRight, SidebarRightTabs, Slots } from "@morlay/zephyr-app/client";
+import {
+  Locale,
+  Remote,
+  Shortcuts,
+  SidebarRight,
+  SidebarRightTabs,
+  Slots,
+} from "@morlay/zephyr-app/client";
 import { remoteNamespaceKey } from "@morlay/zephyr-app/client/remote";
 import { WorkspaceFilesEndpointClient } from "./workspace-files-endpoint.client.ts";
 

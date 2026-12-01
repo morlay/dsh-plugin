@@ -44,8 +44,8 @@
 判据（可执行）：每个投影契约配一条双向守卫，两个方向都要 `true`：
 
 ```ts
-export type SlotsCovered = AssertTrue<AssertCoveredStrict<SlotRegistry, Slots>>;  // 上游有、我们缺
-export type SlotsNoExtra = AssertTrue<AssertCoveredStrict<Slots, SlotRegistry>>;  // 我们多、上游没有
+export type SlotsCovered = AssertTrue<AssertCoveredStrict<SlotRegistry, Slots>>; // 上游有、我们缺
+export type SlotsNoExtra = AssertTrue<AssertCoveredStrict<Slots, SlotRegistry>>; // 我们多、上游没有
 ```
 
 多出来的成员不是「删掉就完」：它们是**真实需求**，正确去处是另立契约（`SlotScopes` / `SlotLedger`

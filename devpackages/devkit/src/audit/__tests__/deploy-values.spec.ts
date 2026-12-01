@@ -90,9 +90,9 @@ describe("部署值读点", () => {
       false,
     );
     expect(isDeployCheckedPath("apps/zephyr-custom/src/zephyr.provide.ts")).toBe(false);
-    expect(isDeployCheckedPath("packages/agent-ex/session-mode/src/__tests__/mode-store.spec.ts")).toBe(
-      false,
-    );
+    expect(
+      isDeployCheckedPath("packages/agent-ex/session-mode/src/__tests__/mode-store.spec.ts"),
+    ).toBe(false);
   });
 
   // 这条判的是**间接读 home**，不是「凡 process.env 就红」：provider 的 `apiKeyEnv`、沙箱规则的

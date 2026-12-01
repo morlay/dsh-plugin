@@ -117,12 +117,12 @@ branch / usage 两个位子不跟着抄。
 
 ## 出口
 
-| 出口         | 是什么                                                                                   |
-| ------------ | ---------------------------------------------------------------------------------------- |
-| `.`          | 契约与默认实现（`SessionPersistenceRdb` / `SessionDerivedStateRdb` / `SessionEditorDefault`）  |
-| `./endpoint` | 两组 remote 契约（`sessionEditor` / `sessionAdmin`）、两端共用的类型、分支原语与配平算法 |
-| `./server`   | 宿主面装配函数（`provideBetterSession` / `provideSessionBalance`）与端点实现             |
-| `./ui`       | 浏览器面的装配函数与实现                                                                 |
+| 出口         | 是什么                                                                                        |
+| ------------ | --------------------------------------------------------------------------------------------- |
+| `.`          | 契约与默认实现（`SessionPersistenceRdb` / `SessionDerivedStateRdb` / `SessionEditorDefault`） |
+| `./endpoint` | 两组 remote 契约（`sessionEditor` / `sessionAdmin`）、两端共用的类型、分支原语与配平算法      |
+| `./server`   | 宿主面装配函数（`provideBetterSession` / `provideSessionBalance`）与端点实现                  |
+| `./ui`       | 浏览器面的装配函数与实现                                                                      |
 
 ## 判据
 

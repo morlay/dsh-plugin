@@ -43,7 +43,7 @@ describe("模式配置的 TOML 持久化", () => {
     // - `C:\notes`：反斜杠后面紧跟字母 n（旧实现按「转义换行」逐字替换，会把这半个写坏）
     // - `\d+`：正则里的反斜杠（跟着 d，不是 TOML 的转义字母）
     // - 真的三引号：写进多行串会被提前闭合
-    const prefix = "第一行\n路径 C:\\notes\\a.txt\n正则 \\d+ 与 \"引号\"\n三引号 \"\"\" 结尾";
+    const prefix = '第一行\n路径 C:\\notes\\a.txt\n正则 \\d+ 与 "引号"\n三引号 """ 结尾';
     await writeMode(root, "escaping", { name: "转义", persona: { prefix, suffix: "" } });
 
     const text = await readFile(join(root, "modes", "escaping.toml"), "utf8");

@@ -78,7 +78,8 @@ export class ComposerStub {
       ok?: boolean;
       error?: { message?: string };
     };
-    if (outcome.ok === false) throw new Error(outcome.error?.message ?? "workspace/archiveSession 失败");
+    if (outcome.ok === false)
+      throw new Error(outcome.error?.message ?? "workspace/archiveSession 失败");
   }
 
   binding(sessionId: string): unknown {

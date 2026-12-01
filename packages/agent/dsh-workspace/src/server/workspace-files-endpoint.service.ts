@@ -54,15 +54,14 @@ export class WorkspaceFilesEndpointRow extends WorkspaceFilesEndpoint implements
     // 装配期就报「上游实例与 wire 面不同步」，而不是等第一次请求炸成
     // `this.files.list is not a function`。
     if (!isWorkspaceFilesFace(this.files)) {
-      throw new Error("workspaceFiles: 上游实例缺少 read / readBytes / stat / list / search / changes");
+      throw new Error(
+        "workspaceFiles: 上游实例缺少 read / readBytes / stat / list / search / changes",
+      );
     }
     this.disposers.push(registerRemoteGroup(this.handlers, this));
   }
 
-  override async list(
-    sessionId: SessionId,
-    path: string,
-  ): Promise<WorkspaceDirectoryListing> {
+  override async list(sessionId: SessionId, path: string): Promise<WorkspaceDirectoryListing> {
     return await this.files.list(await this.scopeOf(sessionId), path, signalOf());
   }
 

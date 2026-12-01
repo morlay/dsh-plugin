@@ -12,7 +12,13 @@
  */
 import { bootstrapApplication, inject, Injectable } from "@morlay/zephyr";
 import { describe, expect, test } from "@morlay/zephyr/testing";
-import { provideRenderer, Slot, SlotContribution, SlotScopes, Slots } from "@morlay/zephyr-app/client";
+import {
+  provideRenderer,
+  Slot,
+  SlotContribution,
+  SlotScopes,
+  Slots,
+} from "@morlay/zephyr-app/client";
 import { UiSession } from "../../contract/index.ts";
 import { SessionScopeContribution } from "../session-scope.contribution.ts";
 

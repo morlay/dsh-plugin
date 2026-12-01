@@ -202,11 +202,7 @@ function hostOf(deps: ImporterDeps): ImportHost {
  */
 export function createImporter(deps: ImporterDeps) {
   return {
-    async importZip(
-      zip: Uint8Array,
-      targetId?: string,
-      signal?: AbortSignal,
-    ): Promise<string> {
+    async importZip(zip: Uint8Array, targetId?: string, signal?: AbortSignal): Promise<string> {
       await deps.ready();
       return await importZipIntoStore(
         hostOf(deps),

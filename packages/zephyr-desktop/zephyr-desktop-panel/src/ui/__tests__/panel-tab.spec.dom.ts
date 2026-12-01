@@ -54,7 +54,10 @@ describe("桌面浏览器面板的注册", { timeout: 60_000 }, () => {
     const app = await mountRegistry();
     try {
       expect(
-        app.get(SidebarRightTabs).entries().map((entry) => entry.id),
+        app
+          .get(SidebarRightTabs)
+          .entries()
+          .map((entry) => entry.id),
         "非桌面宿主也注册了：守卫漏了——这一页没有网页容器，只会是空占位页",
       ).not.toContain(PANEL_ID);
     } finally {

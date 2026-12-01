@@ -82,10 +82,10 @@ Chrome DevTools）；打不开（端口全占）就标灰并记一行，不弹�
 
 判据（两条路径一样，窗口一开就能看）：
 
-| 形态                           | 产物位置                                                     | 应该看到                                                                       |
-| ------------------------------ | ------------------------------------------------------------ | ------------------------------------------------------------------------------ |
-| `zephyr desktop dev`          | 工作区的 `node_modules/@morlay/zephyr-desktop-shell/dist/` | `dist/preload.mjs` 存在；页面里 `__DSH_BROWSER_PANE__` 与 `dshDesktop` 都在 |
-| `zephyr desktop bundle`       | `<app>/Contents/Resources/app.asar` 内的 `dist/preload.mjs` | 同上（打包期还有一步硬判：缺 `dist/preload.mjs` 直接失败）                     |
+| 形态                    | 产物位置                                                    | 应该看到                                                                    |
+| ----------------------- | ----------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `zephyr desktop dev`    | 工作区的 `node_modules/@morlay/zephyr-desktop-shell/dist/`  | `dist/preload.mjs` 存在；页面里 `__DSH_BROWSER_PANE__` 与 `dshDesktop` 都在 |
+| `zephyr desktop bundle` | `<app>/Contents/Resources/app.asar` 内的 `dist/preload.mjs` | 同上（打包期还有一步硬判：缺 `dist/preload.mjs` 直接失败）                  |
 
 缺产物时窗口**不开**（兜底让缺失可见，不让缺失不崩）：`openWindow` 先判文件在不在，缺了记 `加载 preload` 到
 `<日志目录>/shell-entry.log`（macOS：`~/Library/Logs/zephyr-desktop/`）然后按启动失败退出；preload 在但

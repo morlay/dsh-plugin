@@ -94,7 +94,9 @@ function tmpdirOf(name: string): string {
 }
 
 export default defineConfig(async () => {
-  await Promise.all(SUITES.map(async (suite) => await mkdir(tmpdirOf(suite.name), { recursive: true })));
+  await Promise.all(
+    SUITES.map(async (suite) => await mkdir(tmpdirOf(suite.name), { recursive: true })),
+  );
   return {
     oxc: { decorator: { legacy: true } },
     test: {
@@ -104,7 +106,11 @@ export default defineConfig(async () => {
         test: {
           name: suite.name,
           // worker 里的 `os.tmpdir()` 指向本层目录：夹具的 `mkdtemp`、上游 spill 的启动清扫都跟着走。
-          env: { TMPDIR: tmpdirOf(suite.name), TMP: tmpdirOf(suite.name), TEMP: tmpdirOf(suite.name) },
+          env: {
+            TMPDIR: tmpdirOf(suite.name),
+            TMP: tmpdirOf(suite.name),
+            TEMP: tmpdirOf(suite.name),
+          },
           pool: suite.pool,
           environment: suite.environment,
           include: [...suite.include],

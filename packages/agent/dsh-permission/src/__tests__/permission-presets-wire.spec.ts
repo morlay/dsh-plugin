@@ -96,7 +96,9 @@ async function postCatalog(origin: string): Promise<WireReading> {
 }
 
 describe("permissionPresets 组的 wire 载体", { timeout: 180_000 }, () => {
-  test("`POST /api/permissionPresets/catalog` 被认领，回的是本包端点的预设目录", async ({ appEnv }) => {
+  test("`POST /api/permissionPresets/catalog` 被认领，回的是本包端点的预设目录", async ({
+    appEnv,
+  }) => {
     const host = await mountHost(appEnv.values.dataDir, [...providePermission()]);
     appEnv.onCleanup(() => host.dispose());
 
@@ -111,10 +113,9 @@ describe("permissionPresets 组的 wire 载体", { timeout: 180_000 }, () => {
       body.result?.value?.options?.map((option) => option.value),
       "预设目录的三个档位（来自 `providePermission` 的预设表）",
     ).toEqual(["read-only", "workspace-write", "danger-full-access"]);
-    expect(
-      Array.isArray(body.result?.value?.defaultOptions),
-      "目录里的 `defaultOptions`",
-    ).toBe(true);
+    expect(Array.isArray(body.result?.value?.defaultOptions), "目录里的 `defaultOptions`").toBe(
+      true,
+    );
   });
 
   test("只剔本包的端点行时仍被认领（上游实现接管），不是 404", async ({ appEnv }) => {

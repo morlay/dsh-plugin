@@ -95,9 +95,9 @@ describe("会话链路（纯 node：真 WebSocket）", { timeout: 15_000 }, () =
       // 判据是**客户端发出去的键名**：`session/list` 的 wire 名来自契约（`_request`；上游
       // `SessionController.list(_request, signal)` 的形参名，整组里唯一带下划线的那条）。
       // 按 `request` 发时宿主 gateway 会拒成 `unexpected "request"`——这条用例就是那个回归。
-      expect(listArgKeys[0], `session/list 的 wire 参数键：${JSON.stringify(listArgKeys)}`).toEqual([
-        "_request",
-      ]);
+      expect(listArgKeys[0], `session/list 的 wire 参数键：${JSON.stringify(listArgKeys)}`).toEqual(
+        ["_request"],
+      );
 
       // 等推送经 `$events` 流回来（`SessionControllerDefault` 自己订阅了 `api-session/*`）。
       await new Promise((resolve) => setTimeout(resolve, 100));

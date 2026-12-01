@@ -61,7 +61,7 @@ describe("toPromptParts", () => {
 
   test("用户消息里出现非用户块（上游违约）同样抛", () => {
     expect(() => toPromptParts([{ type: "tool-call" } as never])).toThrow(
-/不可提交的内容块：tool-call/,
+      /不可提交的内容块：tool-call/,
     );
   });
 });

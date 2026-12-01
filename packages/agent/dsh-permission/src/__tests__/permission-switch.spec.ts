@@ -40,29 +40,32 @@ interface Booted {
  * @returns 双端装配与建好的会话 id。
  */
 async function boot(appEnv: AppEnvFixture): Promise<Booted> {
-  const two = await bootTwoSided({
-    createHost: () => [
-      ...provideSession(),
-      ...provideSessionProjection(),
-      { provide: AppEnv, useValue: appEnv },
-      ...provideAgent(),
-      // 顺序即装配顺序：`shell` / `bash` 的适配面要先就位，权限行构造期就读 `ctx.shell.sandboxMode`。
-      SubprocessDefault,
-      SandboxDefault,
-      SandboxPolicyDefault,
-      BashSandbox,
-      ...providePermissionFor("workspace-write"),
-      // `/permission` 这条命令由上游 `permission-presets` 往命令注册表里注册（`ctx.inject(['commands'])`）。
-      ...provideCommand(),
-      // 循环期：要真 `AgentLoop` 建会话。
-      ToolExecutorNative,
-      { provide: AgentLoopDefault, config: { agents: [] } },
-      RemoteHandlersDefault,
-    ],
-    // client 装配：只持传输（`LocalRemote` 是两 ctx 之间唯一的桥）。
-    createClient: (booted) => clientWithTransport(booted, []),
-    // 卸载跟着 fixture 的清理链走：它跑在「删临时目录」之前（`onTestFinished` 更晚，见 `fixtures.ts`）。
-  }, appEnv);
+  const two = await bootTwoSided(
+    {
+      createHost: () => [
+        ...provideSession(),
+        ...provideSessionProjection(),
+        { provide: AppEnv, useValue: appEnv },
+        ...provideAgent(),
+        // 顺序即装配顺序：`shell` / `bash` 的适配面要先就位，权限行构造期就读 `ctx.shell.sandboxMode`。
+        SubprocessDefault,
+        SandboxDefault,
+        SandboxPolicyDefault,
+        BashSandbox,
+        ...providePermissionFor("workspace-write"),
+        // `/permission` 这条命令由上游 `permission-presets` 往命令注册表里注册（`ctx.inject(['commands'])`）。
+        ...provideCommand(),
+        // 循环期：要真 `AgentLoop` 建会话。
+        ToolExecutorNative,
+        { provide: AgentLoopDefault, config: { agents: [] } },
+        RemoteHandlersDefault,
+      ],
+      // client 装配：只持传输（`LocalRemote` 是两 ctx 之间唯一的桥）。
+      createClient: (booted) => clientWithTransport(booted, []),
+      // 卸载跟着 fixture 的清理链走：它跑在「删临时目录」之前（`onTestFinished` 更晚，见 `fixtures.ts`）。
+    },
+    appEnv,
+  );
   if (two.client === undefined) throw new Error("client 没装上");
   const sessionId = two.host.get(SessionStore).prepare().id;
   await two.host
@@ -130,7 +133,11 @@ describe("权限 chip 的宿主侧", () => {
     { timeout: 30_000 },
     async ({ appEnv }) => {
       const { host, client, sessionId } = await boot(appEnv);
-      const executed = await commandClientOf(client).execute(SessionId(sessionId), "/permission ", []);
+      const executed = await commandClientOf(client).execute(
+        SessionId(sessionId),
+        "/permission ",
+        [],
+      );
       expect(executed.result.kind).toBe("success");
       expect(permissionOf(host, sessionId)).toMatchObject({ currentValue: "workspace-write" });
     },

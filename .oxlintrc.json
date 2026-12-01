@@ -34,7 +34,7 @@
     // 换不掉时只有两条路：上游确实没给替代 → 记债并写清销账条件；否则按行豁免
     // （`// oxlint-disable-next-line typescript/no-deprecated` + 同一处说明为什么现在不能换）。
     "typescript/no-deprecated": "error",
-    "typescript/no-namespace": "error",
+    "typescript/no-namespace": "error"
   },
   "overrides": [
     {
@@ -45,7 +45,13 @@
       // 字符串形式的 allow 是**按名字全局匹配**（不认包，oxlint 已把它标成将来会移除的写法）：
       // 它连带豁免同名声明，这正是上游那份说法的口径（"This allowance also covers unrelated
       // declarations with the same three names under the current linter"）。
-      "files": ["**/__tests__/**", "**/*.spec.ts", "**/*.spec.tsx", "**/*.spec.dom.ts", "**/*.spec.dom.tsx"],
+      "files": [
+        "**/__tests__/**",
+        "**/*.spec.ts",
+        "**/*.spec.tsx",
+        "**/*.spec.dom.ts",
+        "**/*.spec.dom.tsx"
+      ],
       "rules": {
         "typescript/no-deprecated": [
           "error",

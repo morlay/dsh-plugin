@@ -55,6 +55,9 @@ describe("open-in-app 的 HTTP 路由", { timeout: 180_000 }, () => {
     const { status, text } = await getApps(host.origin);
     // 这条是判据的**反方向**：行不在，路由就没人挂，线上就是用户看到的那个 404。
     expect(status, "缺 `OpenInAppHostRow` 时必须 404").toBe(404);
-    expect(text.trim(), "404 的正文来自我们自己的 WebServer（没有 fallback 时就是 `Not Found`）").toBe("Not Found");
+    expect(
+      text.trim(),
+      "404 的正文来自我们自己的 WebServer（没有 fallback 时就是 `Not Found`）",
+    ).toBe("Not Found");
   });
 });

@@ -65,9 +65,9 @@ describe("subagents/* 的宿主面", { timeout: 30_000 }, () => {
 
   test("空的子会话地址由上游拒绝（抛 `RemoteError`，不是静默成功）", async () => {
     const app = await boot();
-    await expect(app.get(RemoteHandlers).invoke("subagents/interruptByUser", { childSessionId: "" })).rejects.toThrow(
-      /invalid payload/,
-    );
+    await expect(
+      app.get(RemoteHandlers).invoke("subagents/interruptByUser", { childSessionId: "" }),
+    ).rejects.toThrow(/invalid payload/);
   });
 
   test("prompt 在没有 provider 的装配里由上游报错，而不是「没实现」", async () => {

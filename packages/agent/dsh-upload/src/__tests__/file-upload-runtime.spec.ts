@@ -7,7 +7,12 @@
 // 这个 spec 用**同一形状**的 ctx 复现那条读法（no-op 子插件 + `fiber.ctx.extend`，与 `createScope` 一致）。
 import { FileUpload } from "../contract/file-upload.contract.ts";
 import { provideFileUploadUi } from "../ui/file-upload.provide.ts";
-import { ClientConnection, Remote, RemoteDefault, provideRemoteTransport } from "@morlay/zephyr-app/client";
+import {
+  ClientConnection,
+  Remote,
+  RemoteDefault,
+  provideRemoteTransport,
+} from "@morlay/zephyr-app/client";
 import { Connection } from "@morlay/zephyr-app/contract";
 import { bootstrapApplication, inject, Injectable, type App, type Context } from "@morlay/zephyr";
 import { describe, expect, test } from "@morlay/zephyr/testing";

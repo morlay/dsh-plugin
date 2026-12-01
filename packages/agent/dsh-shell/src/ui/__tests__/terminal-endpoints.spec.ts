@@ -20,7 +20,13 @@ import { Remote } from "@morlay/zephyr-app/client";
 import { remoteNamespaceOf } from "@morlay/zephyr-app/client/remote";
 import { onTestFinished } from "vitest";
 import { configure, type App } from "@morlay/zephyr";
-import { AppEnv, RemoteHandlers, provideApiGateway, provideRemoteAccess, provideTypert } from "@morlay/zephyr-app";
+import {
+  AppEnv,
+  RemoteHandlers,
+  provideApiGateway,
+  provideRemoteAccess,
+  provideTypert,
+} from "@morlay/zephyr-app";
 import { inject, Injectable, rootContextKey, type Context, type OnInit } from "@morlay/zephyr";
 import { ClientConnectionDefault, provideClientConnection } from "@morlay/zephyr-app/client";
 import { bootTwoSided, clientWithTransport, createTestingAppEnv } from "@morlay/zephyr-app/testing";
@@ -101,7 +107,9 @@ async function boot(): Promise<App> {
       clientWithTransport(host, [
         // 上游 `ClientTerminals` 构造期读 `connection.generation`（重连时重开 roster）：真连接面给上，
         // 但它不承载本 spec 的调用——调用走 `clientWithTransport` 接的宿主执行面。
-        ...provideClientConnection(configure(ClientConnectionDefault, { origin: "http://127.0.0.1:1" })),
+        ...provideClientConnection(
+          configure(ClientConnectionDefault, { origin: "http://127.0.0.1:1" }),
+        ),
         TerminalEndpointClient,
         WebTerminalsDefault,
       ]),
@@ -132,7 +140,9 @@ describe("terminal 组的客户端面（全链路）", () => {
     const app = await boot();
     const terminals = app.get(WebTerminalsDefault).terminals;
     expect(typeof terminals.view, "上游 client 半的入口实例").toBe("function");
-    expect(app.get(TerminalEndpointClient).mounted, "构建 webTerminals 的前提是那一面已挂").toBe(true);
+    expect(app.get(TerminalEndpointClient).mounted, "构建 webTerminals 的前提是那一面已挂").toBe(
+      true,
+    );
   });
 
   test("没有宿主时明确失败（不假装挂上了、也不静默成 undefined）", async () => {
@@ -153,7 +163,9 @@ describe("terminal 组的客户端面（全链路）", () => {
       expect(client.mounted, "挂载是客户端自己的事：没有宿主也照样挂面").toBe(true);
       const result = await client.environment("session-1" as SessionArgument, undefined);
       expect(result.ok, "调用必须明确失败，不能静默给 undefined").toBe(false);
-      expect(JSON.stringify(result), "失败面要说清缺什么").toContain("没有宿主接 terminal/environment");
+      expect(JSON.stringify(result), "失败面要说清缺什么").toContain(
+        "没有宿主接 terminal/environment",
+      );
     } finally {
       await app.dispose().catch(() => {});
     }
@@ -163,6 +175,10 @@ describe("terminal 组的客户端面（全链路）", () => {
 describe("provideShellUi 的行清单", () => {
   test("顺序 = 依赖序：客户端（自带挂载）→ webTerminals → 标签", () => {
     // 清单里没有单独的挂载行：`terminal` 那组 descriptor 由 `TerminalEndpointClient.onInit` 挂。
-    expect(provideShellUi()).toEqual([TerminalEndpointClient, WebTerminalsDefault, SidebarTerminalSlots]);
+    expect(provideShellUi()).toEqual([
+      TerminalEndpointClient,
+      WebTerminalsDefault,
+      SidebarTerminalSlots,
+    ]);
   });
 });

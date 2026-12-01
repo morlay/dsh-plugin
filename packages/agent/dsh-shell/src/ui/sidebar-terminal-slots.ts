@@ -7,7 +7,14 @@ import * as UiSidebarTerminalPlugin from "@deepseek-ai/dsh-client-ui-sidebar-ter
 import { ClientTerminals } from "@deepseek-ai/dsh-api-terminal-controller/client";
 import { inject, Injectable, type Context, type OnInit } from "@morlay/zephyr";
 import { fromCordis } from "@morlay/zephyr/compat";
-import { Locale, Shortcuts, SidebarRight, SidebarRightTabs, Slots, Theme } from "@morlay/zephyr-app/client";
+import {
+  Locale,
+  Shortcuts,
+  SidebarRight,
+  SidebarRightTabs,
+  Slots,
+  Theme,
+} from "@morlay/zephyr-app/client";
 import { TerminalEndpointClient } from "./terminal-endpoint.client.ts";
 
 /** `ctx.webTerminals`：浏览器侧的终端视图与进程清理面。 */
@@ -44,7 +51,9 @@ export class WebTerminalsDefault implements OnInit {
     // （注入就是排序边）。这一面缺了说明有人把客户端形态换成了不挂载的替身：在这里就报，
     // 别等到打开终端 tab 才在调用处炸成 `Cannot read properties of undefined (reading 'environment')`。
     if (!this.terminal.mounted) {
-      throw new Error("terminal 那组 remote 没挂上：提供 TerminalEndpointClient（它的 onInit 负责挂载）");
+      throw new Error(
+        "terminal 那组 remote 没挂上：提供 TerminalEndpointClient（它的 onInit 负责挂载）",
+      );
     }
     // 传**本行 ctx**（不是 `ctx.root`）：子能读父，而服务生命周期随本行卸载（挂根上就漏了）。
     // 跨行的读取（`SidebarTerminalSlots` 装上游终端标签）由它显式取实例传给 deps，不按名字读 store。
