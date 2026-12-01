@@ -26,9 +26,7 @@
     "prepublishOnly": "pnpm exec devkit build --filter @morlay/dsh-attachment"
   },
   "dependencies": {
-    "@morlay/zephyr": "workspace:^"
-  },
-  "devDependencies": {
+    "@morlay/zephyr": "workspace:^",
     "@morlay/zephyr-app": "workspace:^"
   },
   "peerDependencies": {
