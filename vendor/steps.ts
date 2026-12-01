@@ -165,6 +165,26 @@ export const patch: Step[] = [
   // `experimentalDecorators` 的上游口径。typert 的生成走本仓库自己的 AST 生成器，不读它们，所以能在
   // patch 阶段就删干净（`prebuild` 只写产物、不再改上游的配置面）。
   { type: "rm", glob: "**/tsconfig*.json" },
+  // **翻历史的页预算 500 → 50**（UI 侧 `HISTORY_PAGE_OPTIONS`）。实测同一个 1.3 万事件的会话：
+  // 500 条/页的单页响应 7.42 MiB、宿主读一页分配约 220 MB，连续翻页把 V8 堆顶到 1 GiB 以上
+  // （活动监视器 footprint 1.3–1.6 G）；50 条/页响应 1.07 MiB、分配约 32 MB，且不再把 SQLite
+  // 页缓存（`cache_size` 64 MB）灌满——那 49 MiB 常驻是 GC 收不掉的。
+  //
+  // 必须同时改 `JUMP_PAGE_MESSAGES`（200 → 50）：`turnWindow.minMessages` 要 ≤ `maxMessages`
+  // （`history.ts` 的 `validateHistoryWindow`），只改前者会让 turn 跳转直接 `gateway/bad-request`。
+  // 上游 `tests/` 里仍有断言 500 的用例：本仓门禁不跑上游测试（根 AGENTS.md 的上游只读红线）。
+  {
+    type: "text",
+    file: "packages/api/session-controller/src/client/sessions/session.ts",
+    pattern: "maxMessages: 500",
+    to: "maxMessages: 50",
+  },
+  {
+    type: "text",
+    file: "packages/api/session-controller/src/client/sessions/session.ts",
+    pattern: "JUMP_PAGE_MESSAGES = 200",
+    to: "JUMP_PAGE_MESSAGES = 50",
+  },
 ];
 
 // 前置是 sync + patch 的干净基线（上游 tsconfig 已在 patch 末尾删掉；typert 用自建的 AST 生成器）。
