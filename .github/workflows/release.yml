@@ -38,7 +38,6 @@ jobs:
       - run: just test
         env:
           TEST_PG_URL: postgres://postgres:postgres@localhost:5432/postgres
-      - run: just build
 
   publish:
     needs: check
