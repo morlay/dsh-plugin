@@ -3,9 +3,8 @@
 // 坏配置不阻断启动——用户写坏一份 toml 不该让宿主起不来。四种坏法一个口径：整份配置按"没有规则"处理，
 // 并 warn 一条点名（文件路径 + 坏在哪）。不认识的字段也算坏：多写一个键说明这份文件不是本版本认的形状，
 // 挑一半字段生效比一条都不生效更难查。
-import { parse } from "smol-toml";
 import { inject, Injectable, Logger, type Context, type OnInit } from "@morlay/zephyr";
-import { AppEnv } from "@morlay/zephyr-app";
+import { AppEnv, parseToml } from "@morlay/zephyr-app";
 import { SandboxFile } from "./contract/sandbox-file.contract.ts";
 import { SandboxRules, type SandboxSettings } from "./contract/sandbox-rules.contract.ts";
 import { ruleSourceOf, type RuleSource } from "./rules.ts";
@@ -128,7 +127,9 @@ export class SandboxRulesDefault extends SandboxRules implements OnInit {
   private load(raw: string): { settings: SandboxSettings; source: RuleSource } | undefined {
     let document: Record<string, unknown>;
     try {
-      document = parse(raw) as Record<string, unknown>;
+      // 编码规则只有一份（框架层 parseToml，与 dsh-setting / session-mode 同一面）：坏文本它如实抛，
+      // 吞不吞是本包的口径 —— 下面三条 degraded() 就是那个口径。
+      document = parseToml(raw);
     } catch (error) {
       return this.degraded(`is not valid TOML (${String(error)})`);
     }

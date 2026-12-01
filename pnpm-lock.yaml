@@ -570,9 +570,6 @@ importers:
       '@morlay/zephyr-app':
         specifier: workspace:^
         version: link:../../zephyr/zephyr-app
-      smol-toml:
-        specifier: 'catalog:'
-        version: 1.9.1
     devDependencies:
       '@morlay/dsh-session':
         specifier: workspace:^
