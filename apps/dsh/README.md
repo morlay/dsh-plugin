@@ -26,11 +26,15 @@ just dsh up                                    # 构建 + 起（构建由 compos
 
 ## 验之前：容器里装的是不是刚发的
 
-`target/.dsh/profiles/web/node_modules` 是**上次 bootstrap 的快照**：entrypoint 只在缺 `@morlay/better-session`
-时重装，装过一次就永远跳过 —— 所以「registry 上发了新包」**不会**自动进容器，容器会一直跑旧内容。
+`target/.dsh/profiles/web/node_modules` 是**上次 bootstrap 的快照**。entrypoint 按**版本**判它能不能用：
+四个 `@morlay/*` 在清单里的版本、以及 `node_modules` 里装的版本，都对上 `ZEPHYR_VERSION` 才跳过安装；
+任一个对不上就四个一起重装（实测一次 ~12s，版本没变时启动不花这笔时间）。所以**发了新版本、把
+`ZEPHYR_VERSION` 改成它**，`just dsh up` 自己就会换掉旧快照 —— 按包名判（旧写法）的话，装过一次就
+永远跳过，容器一直跑旧内容，表现是「修了但真机没变」，而源码、产物、发布线都对。
 
-**版本号答不了这件事**：本地 registry 允许同版本覆盖发布（`--force-republish`），新旧内容都叫
-`0.2.0-alpha.0`。要比内容：
+**版本号答不了「同版本重发」**：本地 registry 允许同版本覆盖发布（`--force-republish`），新旧内容都叫
+`0.2.0-alpha.0`。那时清单与模块的版本都对得上，entrypoint 不会重装；而 `pnpm add` 见 lockfile 命中会
+跳过解析、从 store 复用旧 tarball —— **只清 `.pnpm` 不够**。要比内容：
 
 ```sh
 PKG=session-mode; VER=0.2.0-alpha.0
@@ -39,13 +43,17 @@ tar xzf /tmp/p.tgz -C /tmp && shasum -a 256 /tmp/package/dist/ui.mjs
 docker exec dsh-dsh-web-1 shasum -a 256 "/dsh/profiles/web/node_modules/@morlay/$PKG/dist/ui.mjs"
 ```
 
-两个 sha256 相同 = 容器装的就是刚发的那份；不同 = 重装。重装**只动包、不动库**：
+两个 sha256 相同 = 容器装的就是刚发的那份；不同 = 重装。同版本重发要重装就删**锁 + 模块**
+（只删模块没用：lockfile 命中会跳过解析，store 再把旧 tarball 复用回来），重装只动包、不动库：
 
 ```sh
 rm -rf apps/dsh/target/.dsh/profiles/web/node_modules/@morlay
 rm -rf apps/dsh/target/.dsh/profiles/web/node_modules/.pnpm
-just dsh up                                   # entrypoint 发现缺包 -> 重新装
+rm -f  apps/dsh/target/.dsh/profiles/web/pnpm-lock.yaml
+just dsh up                                   # entrypoint 发现版本对不上 -> 四个一起重装
 ```
+
+**或者干脆发新版本**（`just publish-npm` + 改 `ZEPHYR_VERSION`）：这条什么都不用删，也是本地验发布线的正路。
 
 ## 删东西之前：先 `ls -la`
 
