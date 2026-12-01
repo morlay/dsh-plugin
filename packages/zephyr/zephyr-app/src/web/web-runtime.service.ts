@@ -15,9 +15,6 @@ export class WebRuntimeService implements OnInit {
   private readonly logger = inject(Logger);
 
   onInit(): void {
-    this.logger.info(
-      "[web] %s",
-      `${this.webServer.protocol}//${this.webServer.host}:${this.webServer.port}/`,
-    );
+    this.logger.info("[web] %s", this.webServer.getOrigin());
   }
 }

@@ -59,7 +59,9 @@ export * from "./remote/remote-result.ts";
 export * from "./remote-access/remote-access.contract.ts";
 export * from "./typert/typert.contract.ts";
 export * from "./typert/gateway.contract.ts";
-export * from "./web/web-server.contract.ts";
+// **显式命名导出，不用 `export *`**：这个契约的投影判据（`*Covered` / `*NoExtra`）住在同目录的
+// `web-server.coverage.ts`，不该进公共 barrel；具名导出让「往契约文件加一个导出」必须改这一行。
+export { WebServer, type HttpHost, type RegisteredRoute } from "./web/web-server.contract.ts";
 export * from "./web/web-startup.contract.ts";
 // 设置项的**注册机制**：schema 注册表 + `@Setting` 装饰器。各域用它注册自己的设置项，
 // setting 包只留数据面（`settings.json` 的读写）。

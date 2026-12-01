@@ -40,6 +40,8 @@ export class WebServerDefault extends WebServer implements OnInit, OnDispose {
 
   private readonly registered: RegisteredRoute[] = [];
 
+  private readonly indexTaps: ((html: string) => string)[] = [];
+
   private fallback: FallbackHandler | undefined;
 
   private http: Server | undefined;
@@ -57,6 +59,21 @@ export class WebServerDefault extends WebServer implements OnInit, OnDispose {
 
   routesOf(): readonly RegisteredRoute[] {
     return this.registered;
+  }
+
+  /**
+   * 本地客户端访问本监听器的根 URL（`http://127.0.0.1:3080` 形态）。
+   *
+   * **listen 之前读就抛**：那时 `port` 还是占位的 `0`，返回 `http://127.0.0.1:0` 会让调用方把假地址
+   * 当真去连（上游对同一处境也是抛）。
+   * @returns 根 URL（不带尾斜杠）。
+   * @throws 端口还没 listen。
+   */
+  getOrigin(): string {
+    if (this.port === 0) throw new Error("webserver: origin 在 listen 之前读（端口还是 0）");
+    // IPv6 字面量要方括号：`http://[::1]:3080`。
+    const host = this.host.includes(":") ? `[${this.host}]` : this.host;
+    return `${this.protocol}//${host}:${this.port}`;
   }
 
   register(route: WebRoute): () => void {
@@ -89,6 +106,20 @@ export class WebServerDefault extends WebServer implements OnInit, OnDispose {
     return () => {
       if (this.fallback === handler) this.fallback = undefined;
     };
+  }
+
+  tapIndex(transform: (html: string) => string): () => void {
+    this.indexTaps.push(transform);
+    return () => {
+      const at = this.indexTaps.indexOf(transform);
+      if (at !== -1) this.indexTaps.splice(at, 1);
+    };
+  }
+
+  applyIndexTaps(html: string): string {
+    let out = html;
+    for (const transform of this.indexTaps) out = transform(out);
+    return out;
   }
 
   // 等 listen 完成再返回：装配完成的那一刻端口就必须可用（否则调用方拿到 `port: 0`）。

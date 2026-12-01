@@ -155,6 +155,32 @@ describe("路由表与 fallback / upgrade", { timeout: 10_000 }, () => {
   });
 });
 
+describe("index 改写与 origin", { timeout: 10_000 }, () => {
+  test("tapIndex 按注册顺序跑；撤销只摘掉自己那一条", ({ web }) => {
+    const { webServer } = web;
+    const undoA = webServer.tapIndex((html) => `${html}A`);
+    const undoB = webServer.tapIndex((html) => `${html}B`);
+    try {
+      expect(webServer.applyIndexTaps("<p>")).toBe("<p>AB");
+      undoB();
+      expect(webServer.applyIndexTaps("<p>"), "撤销 B 不该动 A").toBe("<p>A");
+    } finally {
+      undoA();
+    }
+    expect(webServer.applyIndexTaps("<p>"), "全摘掉就是原文").toBe("<p>");
+  });
+
+  test("getOrigin 给出可连的根 URL", ({ web }) => {
+    const { webServer } = web;
+    expect(webServer.getOrigin()).toBe(`http://127.0.0.1:${String(webServer.port)}`);
+  });
+
+  test("listen 之前读 getOrigin 抛：不把占位的 0 当端口报出去", () => {
+    // 直接构造一个实例（`port` 还是字段初始化的 0）：只验那一句判断，不起服务。
+    expect(() => new WebServerDefault().getOrigin()).toThrow(/listen/u);
+  });
+});
+
 describe("gzip", { timeout: 10_000 }, () => {
   test("文本响应带 gzip：能正常结束，且解压后内容一致", async ({ web }) => {
     const { base } = web;
