@@ -1,30 +1,40 @@
-# DSH Plugin(s)
+# Zephyr
 
-DeepSeek Harness 的插件工作区：上游 `@deepseek-ai/*` 只读，扩展只走 cordis 插件层（plugin / settings namespace / 本地 patch），
-不改上游源码。
+DeepSeek Harness（DSH）的插件工作区。上游 `@deepseek-ai/*` 在 `vendor/` 里只读；我们只用 cordis 插件层扩展它
+（plugin / settings namespace / 本地 patch），不改上游源码。
 
-设计与落点：[系统设计](.agents/designs/20260917-系统设计.md)（沿它的层索引进到各层设计）；术语归属：[定义权地图](.agents/GLOSSARY-MAP.md)；
-记录树与技能清单：[`.agents/README.md`](.agents/README.md)。
+## 三条命令
 
-## 结构
+```sh
+just test     # 全量测试
+just build    # 全量构建
+just audit    # 结构性判据（依赖方向 / 契约守卫 / 文档引用 / 部署值读点）
+```
 
-| 目录                         | 是什么                                                                                                                        |
-| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `packages/zephyr/*`          | 框架层：`zephyr`（cordis 的强类型 DSL）、`zephyr-app`（宿主 + 浏览器框架）、`zephyr-cli`（启动器）、`zephyr-ui`、`zephyr-rdb` |
-| `packages/agent/*`           | 能力层：每个域一个包，四块职能（`contract` / `endpoint` / `server` / `ui`），另有 BFF `dsh-conversation`                      |
-| `packages/agent-ex/*`        | 扩展层：替换默认实现或追加能力（`better-session` / `session-mode` / `configurable-sandbox` / `agent-use`）                    |
-| `packages/zephyr-desktop/*`  | 桌面：Electron 壳与往命令树追加 `desktop dev` / `desktop bundle` 的插件                                                       |
-| `packages/boot/dsh-oxc-node` | 全仓唯一的 TS loader 入口（module hooks，ESM only）                                                                           |
-| `apps/zephyr-custom/`        | 示例工作区：provider 清单与 `zephyr.config.ts`（装配面）                                                                      |
-| `devpackages/*`              | 本地工具（不发布）：devkit（build + audit）/ dts-prepare / typert-generator                                                   |
-| `vendor/deepseek-harness/`   | 上游 side workspace：按 `DEEPSEEK_HARNESS_VERSION` 锁定的只读源码副本                                                         |
+其它入口见 [`justfile`](justfile)（`just --list`）。本地起应用：`just dev`；打整装产物：`just custom build`。
 
-各包的门面与用法在它自己的 `README.md`。`packages/**` 全部发布（`devpackages/**` 与 `apps/**` 不发布）；
-GitHub Packages 走 CI，npmjs 只经本地 `just publish-npm`（见[仓库根规则](AGENTS.md) 与[设计 npm 发布线](.agents/designs/20261118-npm发布线.md)）。
+## 层与包
 
-## 命令
+依赖只能向下，反向 import 即错（[系统设计](.agents/designs/20260917-系统设计.md#二分层与依赖)）。
 
-常用入口见 [`justfile`](justfile)（`just --list`）：`just test` / `just lint` / `just build` / `just audit`；组装验证 `just custom build`；
-上游同步与版本见 [`mise.toml`](mise.toml) 与 [`zephyr-upstream-sync`](.agents/skills/zephyr-upstream-sync/SKILL.md)。
+| 层     | 目录                       | 它是什么                                                           |
+| ------ | -------------------------- | ------------------------------------------------------------------ |
+| 框架   | `packages/zephyr/`         | cordis 的强类型 DSL 与装配内核、宿主/浏览器框架、启动器            |
+| 能力   | `packages/agent/`          | 每个域一个包（`contract` / `endpoint` / `server` / `ui` 四块职能） |
+| 扩展   | `packages/agent-ex/`       | 换掉默认实现，或往既有装配面追加行                                 |
+| bundle | `packages/dsh-bundle/`     | 把扩展反向翻译成 dsh 能装的插件声明                                |
+| 桌面   | `packages/zephyr-desktop/` | Electron 壳与桌面命令树                                            |
+| 装配   | `apps/`                    | 部署清单与部署值（`zephyr-custom` 从源码装，`dsh` 验发布线）       |
+| 工具链 | `devpackages/`             | 不发布：devkit 的构建与审计、声明树、类型产物生成                  |
+| 上游   | `vendor/deepseek-harness/` | 按 `mise.toml` 的版本锁定的只读源码副本                            |
 
-agent 工作指引见[仓库根规则](AGENTS.md)，记录树的布局与命名见 [`.agents/README.md`](.agents/README.md)。
+`packages/**` 全部发布；`devpackages/**` 与 `apps/**` 不发布。各包的门面与用法看它自己的 `README.md`。
+
+## 从哪读下去
+
+- 改代码之前：[仓库根规则](AGENTS.md)（域与 owner、红线、事实写哪）—— 一份 `AGENTS.md` 就是一个域
+- 想知道某个词什么意思：[定义权地图](.agents/GLOSSARY-MAP.md)
+- 想知道为什么这样分层：[系统设计](.agents/designs/20260917-系统设计.md)
+- 想跟上游演进：[上游同步](.agents/skills/zephyr-upstream-sync/SKILL.md)
+
+发布只走 `just publish`（CI 发 GitHub Packages）或 `just publish-npm`（本地 / npmjs），见[交付与发布](.agents/standards/how-to-verify.md#交付与发布)。
