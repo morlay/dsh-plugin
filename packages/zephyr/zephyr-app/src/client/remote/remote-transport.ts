@@ -4,6 +4,7 @@
 //   客户端 `{ type:'open', streamId, endpoint:'<ns>/<method>', payload }`
 //   宿主   `{ type:'item', streamId, value }`（结果）→ `{ type:'end' }`
 // 这里只抽象成 `invoke()`：实现可以是 mux（生产）、内存（测试）。
+import type { ConnectionWebSocket } from "@deepseek-ai/dsh-client-connection/src/client/socket.ts";
 import type { ClientConnection } from "@morlay/zephyr-app/contract";
 
 /** 一次 remote 调用。 */
@@ -121,7 +122,7 @@ export function muxTransport(
   connectionOf?: () => ClientConnection,
   fetchOf?: RemoteFetch,
 ): RemoteTransportFace {
-  let socket: WebSocket | undefined;
+  let socket: ConnectionWebSocket | undefined;
   /** 逻辑流的下行队列（`openStream` 开的那几条）。 */
   const streams = new Map<string, StreamSink>();
   let seq = 0;
@@ -148,7 +149,7 @@ export function muxTransport(
    * `$events` 流、同一条 waterfall 被投两边；而换了一代 socket 之后又必须重发，否则推送与
    * 审批/提问从此收不到。句柄比较两种情形都自然成立。
    */
-  let eventsOpenedOn: WebSocket | undefined;
+  let eventsOpenedOn: ConnectionWebSocket | undefined;
 
   /** 发一帧：已 open 直接发，否则排队。 */
   const send = (text: string): void => {
@@ -216,7 +217,7 @@ export function muxTransport(
     }, delay);
   };
 
-  const ensure = (): WebSocket => {
+  const ensure = (): ConnectionWebSocket => {
     if (socket !== undefined && (socket.readyState === 0 || socket.readyState === 1)) return socket;
     // 已经要建了：待跑的那次重连作废（否则会在新 socket 之外再建一条）。
     cancelReconnect();
@@ -261,7 +262,7 @@ export function muxTransport(
         console.error("[remote] mux open 后补发排队帧失败：", error);
       }
     });
-    socket.addEventListener("message", (event: MessageEvent) => {
+    socket.addEventListener("message", (event: { readonly data: unknown }) => {
       try {
         let frame: {
           type?: string;

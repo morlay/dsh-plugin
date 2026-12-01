@@ -55,7 +55,7 @@ class FakeConnection extends ClientConnection {
     subscribe: () => () => {},
   };
 
-  readonly rpc = {};
+  readonly rpc = { call: async () => ({ ok: true as const, value: undefined }) };
 
   readonly fetch = {
     register:

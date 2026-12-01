@@ -175,7 +175,7 @@ export class RemoteHandlersDefault extends RemoteHandlers implements OnInit, OnD
 /**
  * 上游共享通道的**拦截器注册面**（`HostConnectionRpc.intercept`）。
  *
- * 契约 `Connection` 出的是客户端消费面（`rpc.open`），宿主面的 `intercept` 不进去——两边共用一个
+ * 宿主契约 `Connection` 的 `rpc` 面就是上游 `HostConnectionRpc`（拦截器注册面），客户端那个 `call` 不进去——一边一个面，共用一个
  * 运行期对象，所以这一读法收在本文件，别处不再各写一次。
  */
 interface HostRpcChannel {

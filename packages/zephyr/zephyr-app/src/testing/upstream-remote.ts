@@ -3,7 +3,8 @@
 // 为什么不用替身：B（dsh 宿主）里提供 `remote` 的就是这一份实现。它与我们的 `Remote` 是否可互换，
 // 只能拿真实现验——替身验的是「我们以为它要什么」。
 //
-// 依赖只补到「能挂载、能调用」：`typert`（`remotes.register`）与 `connection`（`rpc.call`）。流不走（`rpc.open` 非空即可）。
+// 依赖只补到「能挂载、能调用」：`typert`（`remotes.register`）与 `connection`（`rpc.call`）。流不走，
+// 但 `ClientConnectionRpc.open` 要给个非空占位（上游用它判「有本地流载体」）。
 import * as UpstreamRemotePlugin from "@deepseek-ai/dsh-api-gateway/client";
 import { bootstrapApplication } from "@morlay/zephyr";
 

@@ -1,22 +1,12 @@
 // connection 的 client 半：**自己实现**（不走上游 `apply`，也不依赖它的 `installConnection`）。
 //
-// 契约只有四个成员：`interactions` / `openWebSocket` / `rpc` / `start`。
+// 契约成员见 `connection/client.contract.ts`（逐条取上游 `ConnectionHandle` 的类型）。
 // 上游实现把它们和认证、全局 transport 钩子缠在一起，且实测 `ctx.provide` 没进我们的作用域——
-// 与其猜，不如按契约自己实现：同源 HTTP + WebSocket，`rpc.open` 走 fetch。
+// 与其猜，不如按契约自己实现：socket 自己建，**rpc 面直接用上游的 `createWebConnectionRpc`**
+// （相关号、信封校验与失败口径都是上游的，我们只把 `fetch` 接到本进程的 origin 上）。
+import { createWebConnectionRpc } from "@deepseek-ai/dsh-client-connection/src/client/rpc.ts";
 import { Injectable, type Context, type OnInit } from "@morlay/zephyr";
 import { ClientConnection, type ConnectionGeneration } from "@morlay/zephyr-app/contract";
-
-/** RPC 载体：`open(channel, endpoint, payload)` 走同源 HTTP POST。 */
-interface RpcFace {
-  readonly open?: (
-    channel: string,
-    endpoint: string,
-    payload: unknown,
-    signal?: AbortSignal,
-  ) => Promise<unknown>;
-  readonly handle: (channel: string, handler: unknown) => () => void;
-  readonly intercept: (channel: string, matches: unknown, handler: unknown) => () => void;
-}
 
 /** 装配选项：`origin` 是「这个进程对外的地址」，浏览器里默认取 `location`。 */
 export interface ClientConnectionOptions {
@@ -86,7 +76,7 @@ export class ClientConnectionDefault extends ClientConnection implements OnInit 
       if (this.lastSocket !== socket) return;
       this.setState("connected");
       // 换代只在这里发生：socket **真的建起来了**才算新的一代（断开本身不算——断线风暴会把它变成一串空转）。
-      this.mintGeneration(socket);
+      this.mintSocketGeneration(socket);
     });
     // 断开与失败都算"没连上"：宿主关了之后侧栏不该还显示「已连接」。
     socket.addEventListener("close", () => {
@@ -98,19 +88,14 @@ export class ClientConnectionDefault extends ClientConnection implements OnInit 
     return socket;
   };
 
-  readonly rpc: RpcFace = {
-    open: async (channel, endpoint, payload, signal) => {
-      const response = await fetch(`${this.origin}${channel}/${endpoint}`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(payload),
-        ...(signal === undefined ? {} : { signal }),
-      });
-      return response.json();
-    },
-    handle: () => () => {},
-    intercept: () => () => {},
-  };
+  /**
+   * 逻辑 RPC 通道：**上游的实现**（`createWebConnectionRpc`），只换掉 `fetch` 的地址。
+   *
+   * 上游那张面只有 `call`（必需）与 `open`（流载体，浏览器传输省略）；`open` 不提供正是它的口径。
+   */
+  readonly rpc = createWebConnectionRpc((input, init) =>
+    fetch(`${this.origin}/${String(input).replace(/^\//u, "")}`, init),
+  );
 
   /** 当前连接状态：由**真实 socket 生命周期**驱动（open / close / error）。 */
   private snapshot: "connected" | "connecting" | "disconnected" = "connecting";
@@ -145,15 +130,40 @@ export class ClientConnectionDefault extends ClientConnection implements OnInit 
    *    `ui-commands`、`ui-skill`、设置镜像…）把**作废旧代缓存**挂在它上面，不发就全空转。
    * @param socket - 刚建起来的那条 socket。
    */
-  private mintGeneration(socket: WebSocket): void {
+  private mintSocketGeneration(socket: WebSocket): void {
     // 同一条 socket 只铸一次；不是当前那一条（已被换掉）不铸。
     if (this.lastSocket !== socket || this.mintedSockets.has(socket)) return;
     this.mintedSockets.add(socket);
+    this.mintGeneration({ home: this.origin });
+  }
+
+  /**
+   * 铸一代并广播：快照换对象 + 通知 + `connection/reset`。
+   * @param host - 这一代的主机信息（自己的 socket 用本进程 origin；登记来的源用它报的）。
+   */
+  private mintGeneration(host: ConnectionGeneration["host"]): void {
     this.generationId += 1;
-    this.generationSnapshot = { id: this.generationId, host: { home: this.origin } };
+    this.generationSnapshot = { id: this.generationId, host };
     for (const listener of Array.from(this.generationListeners)) listener();
     this.ctx?.emit("connection/reset");
   }
+
+  /**
+   * 登记「谁来报告换代」（上游可能调它；本形态的换代本来由自己的 socket 铸）。
+   *
+   * 真跑那个源：它 `ready(host)` 一次就铸一代，撤销时 abort。
+   * @param source - 上游形状的换代源。
+   * @returns 撤销函数。
+   */
+  readonly registerGenerationSource: ClientConnection["registerGenerationSource"] = (source) => {
+    const abort = new AbortController();
+    void source(abort.signal, (host) => {
+      this.mintGeneration(host);
+    }).catch(() => undefined);
+    return () => {
+      abort.abort();
+    };
+  };
 
   /** 本行的 ctx：`connection/reset` 从这里发；`openWebSocket` 可能早于 `onInit`（装配期建连）。 */
   private ctx: Context | undefined;
@@ -169,10 +179,10 @@ export class ClientConnectionDefault extends ClientConnection implements OnInit 
    * 立刻重连：把当前 socket 断开，传输层（`muxTransport`）会在下一次调用 `openWebSocket` 时重开。
    * @returns 无。
    */
-  reconnect(): void {
+  readonly reconnect = (): void => {
     this.setState("connecting");
     this.lastSocket?.close();
-  }
+  };
 
   /** 当前由本行建出的 socket（`reconnect` 要能把它掐掉）。 */
   private lastSocket: WebSocket | undefined;

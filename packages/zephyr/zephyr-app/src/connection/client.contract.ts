@@ -2,45 +2,53 @@
 //
 // 上游浏览器半的 `apply` 把传输、认证与全局钩子缠在一起，且它注册的服务名与宿主同名（`connection`）——
 // 同一份契约面装不下两个进程的角色，所以这里单独一个契约：`client-connection`。
+import type { ConnectionHandle } from "@deepseek-ai/dsh-client-connection/src/client/index.ts";
 import { Injectable } from "@morlay/zephyr";
+import type { AssertCoveredStrict, AssertTrue } from "../contract-coverage.ts";
 
-/** 连接世代（上游 `connection.generation`）：`id` 递增，`host` 是当前连接的主机信息。 */
-export interface ConnectionGeneration {
-  readonly id: number;
-  /** 当前连接的主机信息（上游 `$host` 读 `host.home`）。 */
-  readonly host: { readonly home: string };
+/** 连接世代（上游 `ConnectionGeneration`）：`id` 递增，`host` 是当前连接的主机信息。 */
+export type ConnectionGeneration = ConnectionHandle["generation"] extends {
+  getSnapshot(): (infer Generation) | undefined;
 }
+  ? Generation
+  : never;
 
+/**
+ * 本契约的面：**逐条取上游 `ConnectionHandle` 的成员类型**，不手抄。
+ *
+ * 手抄的代价已经付过一次：`rpc` 曾写成 `{ open?: … }`（上游那一位是**流**载体，浏览器传输本就省略它），
+ * 而真正被上游组件调的 `call` 根本不在面里 —— 真机 `connection.rpc.call is not a function`。
+ * 现在每个成员都是 `ConnectionHandle[...]`，末尾的双向守卫负责「少一条 / 多一条」当场变红。
+ */
 interface ClientConnectionFace {
-  readonly interactions: "answer" | "none";
+  readonly interactions: ConnectionHandle["interactions"];
   /**
-   * 连接世代：**总是 observable**（未连接时给 `{ id: 0, host: undefined }`）。
+   * 连接世代：**恒有值**（未连接给 `{ id: 0, host: { home: origin } }`），比上游的 `| undefined` 窄。
    *
-   * 消费方（上游 `ClientRemoteService.$host`、`ui-workspace`）无条件 `getSnapshot()`，
-   * 给 `undefined` 会在渲染期直接炸。
+   * 窄得有据：消费方（上游 `ClientRemoteService.$host`、`ui-workspace`）无条件 `getSnapshot().host.home`，
+   * 给 `undefined` 就是渲染期直接炸。守卫的方向②把这处窄化显式列进 Omit（见文件末）。
    */
   readonly generation: {
     getSnapshot(): ConnectionGeneration;
     subscribe(fn: () => void): () => void;
   };
-  readonly isLoopback: boolean;
-  /**
-   * 建一条 socket。**这条缝同时是换代的来源**：`open` 事件里铸新一代并广播 `connection/reset`。
-   *
-   * 曾经的 `registerGenerationSource`（"谁来报告换代"）在这里删掉了：本仓的 socket 只有一个提供者
-   * （传输层经这个工厂建连），声明一个没人实现的注册口就是第 5 次「实现了一半」——它空实现、全仓
-   * 0 调用者，于是换代永不发生、上游 15+ 行的复位全部空转。
-   */
-  readonly openWebSocket: (path: string) => WebSocket;
-  readonly rpc: { readonly open?: (...args: never[]) => unknown };
+  readonly isLoopback: ConnectionHandle["isLoopback"];
+  /** 建一条 socket。**这条缝同时是换代的一个来源**：`open` 事件里铸一代并广播 `connection/reset`。 */
+  readonly openWebSocket: ConnectionHandle["openWebSocket"];
+  /** 逻辑 RPC 通道：`call` 是上游组件用的那一位（`open` 是流载体，浏览器传输省略它）。 */
+  readonly rpc: ConnectionHandle["rpc"];
   /** 连接恢复状态：设置页读它渲染「重连」入口。 */
-  readonly state: {
-    getSnapshot(): "connected" | "disconnected" | "connecting" | undefined;
-    subscribe(fn: () => void): () => void;
-  };
+  readonly state: ConnectionHandle["state"];
   /** 立刻重连（没有长连接时可空实现）。 */
   reconnect(): void;
-  readonly start: (sinks: unknown) => { stop(): void };
+  /**
+   * 登记「谁来报告换代」（上游 `registerGenerationSource`）。
+   *
+   * 我们这一形态的换代本来由自己的 socket 铸（见 `openWebSocket`），所以它是**面在、但不是我们的驱动源**：
+   * 上游组件（若装进来）调它时，登记的函数会被真的跑起来，它 `ready(host)` 一次我们就铸一代。
+   */
+  readonly registerGenerationSource: ConnectionHandle["registerGenerationSource"];
+  readonly start: ConnectionHandle["start"];
 }
 
 // 显式对齐上游注册名 `connection`（`vendor/…/client/connection/src/client/index.ts:337` 的
@@ -66,7 +74,27 @@ export abstract class ClientConnection implements ClientConnectionFace {
   /** 立刻重连（重置退避并替换当前尝试）。 */
   abstract reconnect(): void;
 
+  /** 登记「谁来报告换代」（本形态的换代仍由自己的 socket 铸，见面上那条注释）。 */
+  abstract registerGenerationSource: ClientConnectionFace["registerGenerationSource"];
+
   abstract readonly rpc: ClientConnectionFace["rpc"];
 
   abstract readonly start: ClientConnectionFace["start"];
 }
+
+/** 方向①（上游有、我们缺）：上游浏览器半的 `connection` 面有而契约没列的成员。 */
+export type ClientConnectionCovered = AssertTrue<
+  AssertCoveredStrict<ConnectionHandle, ClientConnection>
+>;
+
+/** 方向②（我们多、上游没有）：契约多出来的成员。 */
+/**
+ * 方向②的显式窄化：`generation` 的 `getSnapshot()` 我们**保证有值**（见面上那条注释），
+ * 上游允许 `| undefined`。窄化是为了让无条件的 `host.home` 读法不崩，不是漏抄。
+ */
+type ClientConnectionNarrowed = "generation";
+
+/** 方向②（我们多、上游没有）：显式窄化见 {@link ClientConnectionNarrowed}，其余成员一个不许多。 */
+export type ClientConnectionNoExtra = AssertTrue<
+  AssertCoveredStrict<Omit<ClientConnection, ClientConnectionNarrowed>, ConnectionHandle>
+>;

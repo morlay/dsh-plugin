@@ -166,7 +166,7 @@ class FakeConnection extends ClientConnection {
 
   readonly registerGenerationSource = () => () => {};
 
-  readonly rpc = {};
+  readonly rpc = { call: async () => ({ ok: true as const, value: undefined }) };
 
   reconnect(): void {}
 

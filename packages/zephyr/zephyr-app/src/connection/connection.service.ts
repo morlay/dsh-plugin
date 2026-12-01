@@ -16,6 +16,7 @@ import type {
 import {
   inject,
   Injectable,
+  kFace,
   Logger,
   type Context,
   type OnDispose,
@@ -97,6 +98,52 @@ export class ConnectionDefault
   private disposeApi: (() => void) | undefined;
 
   /**
+   * **壳转发**：契约的五个成员都转发给 `mount` 出来的上游实例。
+   *
+   * 为什么要转发：本行与 `WebServerDefault` 互为依赖环（它必需我们、我们可选它），而
+   * `orderByDependencies` 对环**保持原序** ⇒ 环的进入点决定谁先 mount；后 mount 的一方从令牌表里
+   * 拿到的是**壳**（适配行实例），不是这里 mount 完成的上游 face。转发之后两种入口都拿得到可用面
+   * （症状对照：`connection.admit is not a function` → 500 空正文）。
+   * @returns 上游实例。
+   * @throws 还没 `mount`：读它的是装配顺序错误的消费方。
+   */
+  private get face(): Connection {
+    const face = (this as unknown as Record<symbol, unknown>)[kFace];
+    if (face === undefined) {
+      throw new Error(
+        "connection 还没 mount 完：读它的是装配顺序错误的消费方（环里的另一方要先 mount）",
+      );
+    }
+    return face as Connection;
+  }
+
+  get rpc(): Connection["rpc"] {
+    return this.face.rpc;
+  }
+
+  get fetch(): Connection["fetch"] {
+    return this.face.fetch;
+  }
+
+  /**
+   * 准入（upgrade 与 `/api` 前缀共用同一次判定）。
+   * @param request - 信任围栏要的请求头。
+   * @returns 放行的 peer，或拒绝状态。
+   */
+  admit(request: ConnectionTrustRequest): PeerAdmission {
+    return this.face.admit(request);
+  }
+
+  /**
+   * `/api` 前缀的共享分派器（exact 路由优先、其次 rpc 拦截器、都没有时 404）。
+   * @param channel - 共享通道。
+   * @returns fetch 处理面。
+   */
+  createSharedFetchHandler(channel: "/api"): ReturnType<Connection["createSharedFetchHandler"]> {
+    return this.face.createSharedFetchHandler(channel);
+  }
+
+  /**
    * `mount` 拿到上游实例后，把两条补丁与 `/api` 前缀显式装好。
    *
    * `webServer` 是我们的外部依赖：上游按 `webServer` 这个名字读 carrier（信任围栏拿 host / protocol），
@@ -106,6 +153,10 @@ export class ConnectionDefault
     const connection = (await this.mount(ctx, undefined, {
       webServer: this.webServer,
     })) as HostConnectionService;
+    // 壳转发里只有 `browserPeer` 不走 `face` 那个 getter：上游 `HostConnection` 把它声明成**字段**，
+    // 类内既不能 accessor 覆写（TS2611）也不能重声明（TS2612）——直接在 mount 之后拷过来。
+    (this as unknown as { browserPeer: Connection["browserPeer"] }).browserPeer =
+      connection.browserPeer;
     // 两条补丁**在任何 `rpc.intercept` 之前**装上：一条通道只容一个物理拦截器（上游对第二个直接抛）。
     shareRpcChannels(connection, this.logger);
     admitLocalPeer(connection, this.logger);

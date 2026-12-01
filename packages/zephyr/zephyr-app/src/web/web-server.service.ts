@@ -136,7 +136,10 @@ export class WebServerDefault extends WebServer implements OnInit, OnDispose {
           `[web] ${req.method ?? "GET"} ${path} → ${res.statusCode} ${Date.now() - startedAt}ms\n`,
         );
       });
-      void this.dispatch(gzipIfAcceptable(req, res), req).catch(() => {
+      void this.dispatch(gzipIfAcceptable(req, res), req).catch((error: unknown) => {
+        // **500 不许静默**：以前这里只是 `res.end()`，正文空、日志无——真因（`connection.admit is not
+        // a function`）就这么被藏了一轮。现在连路径一起落一条 error。
+        this.logger.error("[web] %s %s 处理失败：%s", req.method ?? "GET", path, String(error));
         if (!res.headersSent) res.statusCode = 500;
         res.end();
       });

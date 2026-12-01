@@ -3,7 +3,8 @@
 // 上游 `ClientRemoteService` 把每个 namespace 注册成独立 cordis 服务、再靠实例上的动态 getter
 // 伪装成 `remote.<ns>`；我们这层包装会丢掉那层 getter，导致 `remote.session` 永远 undefined。
 // 这里按契约直接实现：`$mount` 只登记 descriptor，`remote.<ns>` 由 Proxy 按 descriptor 组请求，
-// 请求走 `connection.rpc.open('/api', '<ns>/<method>', args)`（与上游同一条 wire 通道）。
+// 请求走 `RemoteTransport`（`muxTransport`：流走 `/api/remote.mux`、unary 走 `/api` 的 HTTP）——
+// 也就是上游同一条 wire，但**不经过** `connection.rpc`。
 import { inject, Injectable, rootContextKey, type Context } from "@morlay/zephyr";
 import { ClientConnection } from "@morlay/zephyr-app/contract";
 import { Remote } from "@morlay/zephyr-app/contract";

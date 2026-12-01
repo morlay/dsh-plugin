@@ -9,12 +9,14 @@
  */
 import { createServer } from "node:http";
 import { connect, type AddressInfo } from "node:net";
-import { bootstrapApplication, Injectable, provide } from "@morlay/zephyr";
+import { bootstrapApplication, Injectable, provide, type App } from "@morlay/zephyr";
+import { onTestFinished } from "vitest";
 import {
   bootTwoSided,
   configureWebStartup,
   describe,
   expect,
+  provideConnection,
   test as base,
   WebServer,
   WebServerDefault,
@@ -111,6 +113,88 @@ describe("auth: required 的路由（上游 0.2.3 的 owner Peer 档）", { time
       expect(called).toBe(0);
     } finally {
       await strict.dispose();
+    }
+  });
+});
+
+/**
+ * 起一份带真 `Connection` 的装配，并按指定顺序排 `Connection` / `WebServer` 两行。
+ *
+ * **顺序就是这条判据的一半**：两行互为依赖环（`Connection` 必需 `WebServer`、`WebServer` 可选 `Connection`），
+ * `orderByDependencies` 对环保持原序 ⇒ 一种顺序下 `WebServerDefault` 捕到的是 mount 完成的上游 face，
+ * 另一种捕到的是**壳**（适配行实例）。壳这一路曾经 `connection.admit is not a function` → 500 空正文。
+ * @param webFirst - `true` 时把 `WebServerDefault` 排在 `ConnectionDefault` 之前。
+ * @returns 应用、基址与 `WebServerDefault` 捕到的那个连接面。
+ */
+async function bootWithConnection(webFirst: boolean): Promise<{
+  readonly app: App;
+  readonly base: string;
+  readonly captured: { admit?: unknown } | undefined;
+}> {
+  const app = await bootstrapApplication({
+    providers: webFirst
+      ? [Startup0, ...provideConnection(), WebServerDefault]
+      : [Startup0, WebServerDefault, ...provideConnection()],
+    timeoutMs: 15_000,
+  });
+  onTestFinished(() => app.dispose().catch(() => {}));
+  const server = app.get(WebServer);
+  // 读私有字段是为了判「捕到的是谁」——这条用例的价值就在这个身份上。
+  const captured = (server as unknown as { connection?: { admit?: unknown } }).connection;
+  return { app, base: `http://127.0.0.1:${String(server.port)}`, captured };
+}
+
+describe("auth: required 的路由（上游 0.2.3 的 owner Peer 档）", { timeout: 10_000 }, () => {
+  test("准入通过（本机 loopback 就是 owner peer）：handler 真的被调到，回 200", async () => {
+    // **正向零覆盖**过一轮：以前只有「没有连接面 → 403」那条，于是「连接面在、但拿到的是壳」
+    // （`connection.admit is not a function` → 500 空正文）没人咬。
+    const { app, base } = await bootWithConnection(false);
+    let called = 0;
+    app.get(WebServer).register({
+      kind: "exact",
+      path: "/_test/owner-admitted",
+      auth: "required",
+      handler: (_q, s) => {
+        called += 1;
+        s.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
+        s.end("ok");
+      },
+    });
+
+    const response = await fetch(`${base}/_test/owner-admitted`);
+
+    expect(response.status, "准入没通过就是 500/403，说明 webServer 拿到的 connection 不可用").toBe(
+      200,
+    );
+    expect(await response.text()).toBe("ok");
+    expect(called, "准入通过之后 handler 必须真的跑").toBe(1);
+  });
+
+  test("两种装配顺序都成立：捕到壳的那一路也要能准入（壳转发）", async () => {
+    // 顺序 (a)：`WebServer` 在后 ⇒ 捕到 mount 完成的上游 face；
+    // 顺序 (b)：`WebServer` 在前 ⇒ 捕到**壳**（令牌表里先放的是适配行实例，`bindFace` 还没轮到它）。
+    // 真机恰好是 (a)，所以这条路径的缺陷只在「换顺序」时才 500——判据必须两种都跑。
+    for (const webFirst of [false, true] as const) {
+      const { app, base, captured } = await bootWithConnection(webFirst);
+      const label = webFirst ? "WebServer 在前（壳）" : "WebServer 在后（face）";
+      expect(typeof captured?.admit, `${label}：webServer 捕到的连接面没有 admit（壳没转发）`).toBe(
+        "function",
+      );
+
+      let called = 0;
+      app.get(WebServer).register({
+        kind: "exact",
+        path: `/_test/order-${webFirst ? "web-first" : "face-first"}`,
+        auth: "required",
+        handler: (_q, s) => {
+          called += 1;
+          s.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
+          s.end("ok");
+        },
+      });
+      const response = await fetch(`${base}/_test/order-${webFirst ? "web-first" : "face-first"}`);
+      expect(response.status, `${label}：准入没通过（500 就是捕到了不可用的壳）`).toBe(200);
+      expect(called, `${label}：准入通过后 handler 必须真的跑`).toBe(1);
     }
   });
 });
