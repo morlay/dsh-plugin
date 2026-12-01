@@ -213,8 +213,12 @@ export interface FileAddress {
  * `pnpm` 的布局只保证"**能解析的**才在"——vendor 里的包、以及当前包没声明为依赖的工作区包，从 importer
  * 出发都解析不到。但它们是**仓库内的包**（有自己的 `exports`、自己的 `./client` 出口），不该被当成三方。
  * 所以扫一遍仓库内的清单，懒建一次索引。
+ *
+ * **按基准目录分桶缓存**（曾经是一份全局的单次缓存）：`workspaceRootOf(from)` 就是调用方给的基准，
+ * 而 `isolate: false` 的 worker 里多个 spec 文件共享同一进程 —— 谁先调谁就决定了「仓库根」是谁，
+ * 后面所有调用方都拿到**别人那份索引**（临时目录的调用方会把仓库根换成空目录）。并发下这是随机 miss。
  */
-let workspaceIndex: Promise<Map<string, string>> | undefined;
+const workspaceIndexes = new Map<string, Promise<Map<string, string>>>();
 
 /**
  * 仓库根：**显式给**（装配方经 `AppEnv.workspaceRoot` 传入），不自动向上找目录。
@@ -245,28 +249,37 @@ export async function workspacePackagesMatching(
 }
 
 async function workspaceIndexOf(from: string): Promise<Map<string, string>> {
-  workspaceIndex ??= (async () => {
-    const index = new Map<string, string>();
-    const root = workspaceRootOf(from);
-    if (root === undefined) return index;
-    const { glob } = await import("node:fs/promises");
-    for (const pattern of [
-      "packages/*/*/package.json",
-      "vendor/*/packages/*/*/package.json",
-      // 上游把自己的依赖 vendors 在仓库内（cordis、cosmokit…），它们也参与联邦寻址。
-      "vendor/*/vendor/*/package.json",
-    ]) {
-      for await (const file of glob(pattern, { cwd: root })) {
-        const path = join(root, file);
-        const manifest = JSON.parse(await readFile(path, "utf8").catch(() => "{}")) as {
-          name?: string;
-        };
-        if (manifest.name !== undefined) index.set(manifest.name, dirname(path));
-      }
+  const root = workspaceRootOf(from);
+  const cached = workspaceIndexes.get(root);
+  if (cached !== undefined) return await cached;
+  const built = buildWorkspaceIndex(root);
+  workspaceIndexes.set(root, built);
+  return await built;
+}
+
+/**
+ * 扫一遍仓库内的清单建索引。
+ * @param root - 基准目录（`workspaceRootOf` 的口径）。
+ * @returns 包名 → 包根。
+ */
+async function buildWorkspaceIndex(root: string): Promise<Map<string, string>> {
+  const index = new Map<string, string>();
+  const { glob } = await import("node:fs/promises");
+  for (const pattern of [
+    "packages/*/*/package.json",
+    "vendor/*/packages/*/*/package.json",
+    // 上游把自己的依赖 vendors 在仓库内（cordis、cosmokit…），它们也参与联邦寻址。
+    "vendor/*/vendor/*/package.json",
+  ]) {
+    for await (const file of glob(pattern, { cwd: root })) {
+      const path = join(root, file);
+      // **读不出来就是缺陷**：glob 已经把它列出来了，读不到只可能是权限/坏盘这类瞬时事实。
+      // 以前这里是 `.catch(() => "{}")`——并发下把瞬时失败吞成「这个包不存在」，表现是随机 undefined。
+      const manifest = JSON.parse(await readFile(path, "utf8")) as { name?: string };
+      if (manifest.name !== undefined) index.set(manifest.name, dirname(path));
     }
-    return index;
-  })();
-  return await workspaceIndex;
+  }
+  return index;
 }
 
 /**
@@ -286,8 +299,9 @@ export async function packageRootOf(from: string, name: string): Promise<Package
     try {
       const found = findPackageJSON(bare, pathToFileURL(from).href);
       if (found !== undefined) return await owningPackageOf(found);
-    } catch {
-      // 该解析基准下没有这个包：落到工作区索引。
+    } catch (error) {
+      // **只吞「这个基准下没有这个包」**（那时落到工作区索引）；其余（权限、坏盘…）不许吞成 undefined。
+      if (!isModuleNotFound(error)) throw error;
     }
   }
   // 兜底：工作区索引（pnpm workspace 的包目录表）。
@@ -352,17 +366,53 @@ export interface PackageManifest {
   module?: string;
 }
 
-/** 读包清单。 */
+/**
+ * 读包清单。
+ *
+ * **只把「这里没有清单」当缺省**（向上找包时会一路撞它）：别的读失败与坏 JSON 一律抛，并带上路径。
+ * 以前这里是「任何错都 `return undefined`」——并发下的瞬时读失败会被吞成「这个包没有清单」，
+ * 上游的 `depsUrl` 于是随机给出 `undefined`（浏览器退回 vite 的文件链），而单跑永远成功。
+ * @param root - 包根目录。
+ * @returns 清单；该目录下没有 `package.json`、或清单里没有 `name` 时 `undefined`。
+ * @throws 清单读不出（非 ENOENT）或不是合法 JSON。
+ */
 export async function manifestOf(root: string): Promise<PackageManifest | undefined> {
+  const path = join(root, "package.json");
+  let text: string;
   try {
-    const manifest = JSON.parse(
-      await readFile(join(root, "package.json"), "utf8"),
-    ) as Partial<PackageManifest>;
-    if (manifest.name === undefined) return undefined;
-    return { ...manifest, name: manifest.name, version: manifest.version ?? "0" };
-  } catch {
-    return undefined;
+    text = await readFile(path, "utf8");
+  } catch (error) {
+    if (isMissingFile(error)) return undefined;
+    throw new Error(`读不了包清单 ${path}：${String(error)}`, { cause: error });
   }
+  let manifest: Partial<PackageManifest>;
+  try {
+    manifest = JSON.parse(text) as Partial<PackageManifest>;
+  } catch (error) {
+    throw new Error(`包清单不是合法 JSON：${path}`, { cause: error });
+  }
+  if (manifest.name === undefined) return undefined;
+  return { ...manifest, name: manifest.name, version: manifest.version ?? "0" };
+}
+
+/**
+ * 这次读失败是不是「文件不在」（而不是读不了）。
+ * @param error - `readFile` 抛出的错。
+ * @returns 文件/目录不存在为 `true`。
+ */
+function isMissingFile(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null | undefined)?.code;
+  return code === "ENOENT" || code === "ENOTDIR";
+}
+
+/**
+ * 这次解析失败是不是「找不到这个模块」（而不是解析器自己炸）。
+ * @param error - 解析抛出的错。
+ * @returns 找不到为 `true`。
+ */
+function isModuleNotFound(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null | undefined)?.code;
+  return code === "ERR_MODULE_NOT_FOUND" || code === "MODULE_NOT_FOUND";
 }
 
 /** 向上找最近的包（软链已由 node 解析解开）：返回清单与包根。 */

@@ -213,7 +213,16 @@ export class FederationDefault extends Federation {
       return undefined;
     }
     const version = (await manifestOf(root))?.version;
-    if (version === undefined) return undefined;
+    // 包根**解析到了**、版本却取不到 —— 那不是「说明符不认识」，是这个包根下没有可用清单（缺 name）。
+    // 静默返回 undefined 会让调用方把它当成「第三方、交给 vite 文件链」，正是这条链最难查的形态。
+    if (version === undefined) {
+      this.logger.warn(
+        "[prebundle-miss] %s：解析到包根 %s，但那里没有可用的 package.json",
+        specifier,
+        root,
+      );
+      return undefined;
+    }
     // 记下包根：随后浏览器按这个地址来取产物时，`serve` 不用再解析一次（pnpm 的传递依赖只有这里有）。
     this.roots.set(`${name.replaceAll("/", "+")}@${version}`, root);
     // 子路径同样是这条链的出口（`react/jsx-runtime` → `.../react@<版本>/jsx-runtime.js`）。
