@@ -29,6 +29,7 @@ import {
   parseToml,
 } from "@morlay/zephyr-app";
 import { provideSetting } from "../server/setting.provide.ts";
+import { settingsNamespaceOf as ns } from "../setting-view.ts";
 
 /** 假的注册行：只往 `SettingSchema` 里登记一个 namespace（证明枚举来源是注册表）。 */
 @Injectable()
@@ -130,32 +131,59 @@ function isDescribeValue(value: unknown): value is DescribeValue {
   return value.namespaces.every(isDescribeView);
 }
 
+/**
+ * 一个命名空间当前的 revision。
+ *
+ * 读写口与上游同签名之后（`update` / `replace` 回 `void`），revision 只能从 `describe` 读 ——
+ * 它也是上游插件读这个字段的唯一来源。
+ * @param setting - 配置面。
+ * @param name - 命名空间名。
+ * @returns revision；命名空间不存在时 `-1`。
+ */
+function revisionOf(setting: Setting, name: string): number {
+  return setting.describe().find((item) => item.ns === name)?.revision ?? -1;
+}
+
 describe("配置面", () => {
   test("`update` 深合并（保留其余键），`replace` 整段覆盖（不留旧键）", async () => {
     const { app } = await boot();
     const setting = app.get(Setting);
-    setting.update("llm-deepseek", { a: { b: 1 } });
-    const merged = setting.update("llm-deepseek", { a: { c: 2 } });
-    expect(merged.value).toEqual({ a: { b: 1, c: 2 } });
-    const replaced = setting.replace("llm-deepseek", { a: { c: 2 } });
-    expect(replaced.value).toEqual({ a: { c: 2 } });
+    await setting.update(ns("llm-deepseek"), { a: { b: 1 } });
+    await setting.update(ns("llm-deepseek"), { a: { c: 2 } });
+    // 写的返回值与上游同签名（`void`）：要视图就读文档（`snapshot` 是用户层，这里没有 schema 可减）。
+    expect(setting.snapshot()["llm-deepseek"]).toEqual({ a: { b: 1, c: 2 } });
+    await setting.replace(ns("llm-deepseek"), { a: { c: 2 } });
     expect(setting.snapshot()["llm-deepseek"]).toEqual({ a: { c: 2 } });
   });
 
   test("`expectedRevision` 不匹配时抛 `settings/conflict`，`undefined` 表示不校验", async () => {
     const { app } = await boot();
     const setting = app.get(Setting);
-    const first = setting.update("llm-deepseek", { a: 1 });
-    expect(() => setting.update("llm-deepseek", { a: 2 }, first.revision - 1)).toThrow(
+    await setting.update(ns("llm-deepseek"), { a: 1 });
+    const first = revisionOf(setting, "llm-deepseek");
+    await expect(setting.update(ns("llm-deepseek"), { a: 2 }, first - 1)).rejects.toThrow(
       /settings\/conflict/,
     );
-    expect(setting.update("llm-deepseek", { a: 3 }, first.revision).value).toEqual({ a: 3 });
-    expect(setting.update("llm-deepseek", { a: 4 }).value).toEqual({ a: 4 });
+    await setting.update(ns("llm-deepseek"), { a: 3 }, first);
+    expect(setting.snapshot()["llm-deepseek"]).toEqual({ a: 3 });
+    await setting.update(ns("llm-deepseek"), { a: 4 });
+    expect(setting.snapshot()["llm-deepseek"]).toEqual({ a: 4 });
+  });
+
+  // `snapshot` 是我们多出来的读口（上游没有）；上游那条读法是 `describe`，两条都能读到写进去的值。
+  test("`describe` 与 `snapshot` 读得到同一份写", async () => {
+    const { app } = await boot();
+    const setting = app.get(Setting);
+    await setting.replace(ns("llm-deepseek"), { model: "deepseek-flash" });
+    const described = setting.describe().find((item) => item.ns === "llm-deepseek");
+    expect(described?.value).toEqual({ model: "deepseek-flash" });
+    expect(setting.snapshot()["llm-deepseek"]).toEqual({ model: "deepseek-flash" });
+    expect(described?.revision).toBe(revisionOf(setting, "llm-deepseek"));
   });
 
   test("`replace` 后 `snapshot` 读得回，落盘是 TOML（人可读、可手改）", async () => {
     const { app, root } = await boot();
-    app.get(Setting).replace("llm-deepseek", { apiKey: "sk-1", model: "deepseek-flash" });
+    await app.get(Setting).replace(ns("llm-deepseek"), { apiKey: "sk-1", model: "deepseek-flash" });
 
     expect(app.get(Setting).snapshot()).toEqual({
       "llm-deepseek": { apiKey: "sk-1", model: "deepseek-flash" },
@@ -220,6 +248,58 @@ describe("配置面", () => {
   });
 });
 
+/**
+ * 假的 `locale` 注册行：上游 timeline 读的就是这个名字与 `value.preference`。
+ *
+ * 注册面给的是**活 schema**（要有 `toJSON()`）：这里的 JSON 是最小可用形状——`object` 根 + 一个带默认值的
+ * `string` 字段，`defaultsOf` 顺着 `refs` 就能读出 `{ preference: "zh-CN" }`。
+ */
+@Injectable()
+class FakeLocaleSetting {
+  private readonly schemas = inject(SettingSchema);
+
+  onInit(): void {
+    this.schemas.register("locale", {
+      toJSON: () => ({
+        uid: 1,
+        refs: {
+          1: { type: "object", dict: { preference: 2 } },
+          2: { type: "string", meta: { default: "zh-CN" } },
+        },
+      }),
+    });
+  }
+}
+
+// 服务面 `describe`（`ctx.get("settings")` 读到的那个实例）与 `settings/describe` 端点是**同一份视图**。
+//
+// 为什么值得单独一条：上游插件按名字读服务面，读法与端点不同（`describe(options)` 回数组，读 `value`）。
+// 少了这个方法的现象不是「少一个能力」，是那条上游行在运行期抛 `describe is not a function`：
+// 上游 timeline 的 `uiLanguage` getter 就是这个读法（`ctx.get("settings")?.describe({ redactSecrets: true })`），
+// 而它在每轮运行算语言时都会走一次——整个 turn 直接失败。
+describe("服务面 `describe`（上游插件按名字读的那一侧）", () => {
+  test(
+    "`ctx.get('settings')?.describe(...)` 读得到 locale 的 `value`",
+    { timeout: 20_000 },
+    async () => {
+      const { app } = await boot(undefined, [FakeLocaleSetting]);
+      // 按**名字**读，不按令牌：上游 timeline 正是 `ctx.get("settings")`。
+      const settings = app.ctx.get("settings", false) as Setting | undefined;
+      if (settings === undefined) throw new Error("装配里没有 `settings` 服务");
+
+      const locale = settings
+        .describe({ redactSecrets: true })
+        .find((item) => item.ns === "locale");
+      expect(locale?.value).toEqual({ preference: "zh-CN" });
+
+      // 不脱敏那一档同样可调：同一份视图，两个选项。
+      expect(settings.describe().map((item) => item.ns)).toEqual(
+        expect.arrayContaining(["fake-provider", "locale"]),
+      );
+    },
+  );
+});
+
 describe("配置文档的落盘与重建", () => {
   test(
     "视图的 `schema` 是序列化后的 schemastery（不是 `null`，UI 要 `new Schema(json)`）",
@@ -240,7 +320,7 @@ describe("配置文档的落盘与重建", () => {
 
   test("`replace` 落盘；重建整套实例后仍读得回（重启不丢）", { timeout: 20_000 }, async () => {
     const first = await boot();
-    first.app.get(Setting).replace("fake-provider", { apiKey: "sk-persist" });
+    await first.app.get(Setting).replace(ns("fake-provider"), { apiKey: "sk-persist" });
     // `SettingLoader.onDispose` 会 await 写盘队列；先卸载，模拟进程结束。
     await first.app.dispose();
 
@@ -258,7 +338,7 @@ describe("命名空间视图的用户层", () => {
     { timeout: 20_000 },
     async () => {
       const { app } = await boot();
-      app.get(Setting).replace("ui-theme", { preference: "dark" });
+      await app.get(Setting).replace(ns("ui-theme"), { preference: "dark" });
 
       const described = unwrap<unknown>(
         await app.get(RemoteHandlers).invoke("settings/describe", {}),
@@ -442,7 +522,7 @@ describe("视图的三层（schema 默认 → 装配层 → 用户层）", () =>
     { timeout: 20_000 },
     async () => {
       const { app } = await boot(undefined, [FakeLayeredSetting]);
-      app.get(Setting).replace("fake-layered", {
+      await app.get(Setting).replace(ns("fake-layered"), {
         providers: { openai: { baseURL: "https://api.openai.com/v1" } },
       });
 

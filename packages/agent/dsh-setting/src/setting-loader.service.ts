@@ -23,7 +23,7 @@ export class SettingLoader implements OnInit, OnDispose {
   private queue: Promise<void> = Promise.resolve();
 
   async onInit(): Promise<void> {
-    const text = await readFile(this.path, "utf8").catch(() => undefined);
+    const text = await readFile(this.documentPath, "utf8").catch(() => undefined);
     this.loaded = text === undefined ? undefined : documentOf(text);
   }
 
@@ -43,12 +43,12 @@ export class SettingLoader implements OnInit, OnDispose {
     const text = stringifyToml(document);
     this.queue = this.queue
       .then(async () => {
-        await mkdir(dirname(this.path), { recursive: true });
-        await writeFile(this.path, text, "utf8");
+        await mkdir(dirname(this.documentPath), { recursive: true });
+        await writeFile(this.documentPath, text, "utf8");
       })
       .catch((error: unknown) => {
         // 事实型观测：写盘失败的原始错误，不吞。
-        console.error(`[settings] 写盘失败（${this.path}）：`, error);
+        console.error(`[settings] 写盘失败（${this.documentPath}）：`, error);
       });
   }
 
@@ -57,8 +57,12 @@ export class SettingLoader implements OnInit, OnDispose {
     await this.queue;
   }
 
-  /** 文档路径：数据根下的 `settings.toml`（与 sessions / credentials 同一层）。 */
-  private get path(): string {
+  /**
+   * 文档路径：数据根下的 `settings.toml`（与 sessions / credentials 同一层）。
+   *
+   * 公开是给服务面 `Setting.documentPath` 用的：路径只有一个 home（这里），别处不再拼第二份。
+   */
+  get documentPath(): string {
     return join(this.env.values.dataDir, "settings.toml");
   }
 }

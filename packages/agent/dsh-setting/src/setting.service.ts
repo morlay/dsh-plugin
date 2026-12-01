@@ -11,6 +11,12 @@
 // （base `models = [a, b]`、用户删掉 `b` ⇒ 落盘是 `models = [a]` 的整表）。装配层之后再改这张表里的
 // 其它元素会被这份副本压住——这是 `mergeTree` 既有语义的直接后果，不是缺陷；「装配层改定义、用户层跟着变」
 // 只对对象字段成立。
+import type {
+  SettingsDescribeOptions,
+  SettingsDescriptor,
+  SettingsNamespace,
+  SettingsPathOp,
+} from "@deepseek-ai/dsh-settings";
 import { inject, Injectable, type Context } from "@morlay/zephyr";
 import {
   Setting,
@@ -18,6 +24,16 @@ import {
   type SettingDocument,
   type SettingNamespaceView,
 } from "@morlay/zephyr-app";
+import {
+  diffTree,
+  effectiveValueOf,
+  mergeTree,
+  namespaceOf,
+  redactSettingValue,
+  settingsNamespaceOf,
+  setPath,
+  unsetPath,
+} from "./setting-view.ts";
 import { SettingLoader } from "./setting-loader.service.ts";
 
 @Injectable()
@@ -38,6 +54,27 @@ export class SettingDefault extends Setting {
   /** 装配时把 `SettingLoader` 读到的文档接过来（读不到就是空文档）。 */
   protected async onInit(_ctx: Context): Promise<void> {
     this.document = this.loader.initial() ?? {};
+  }
+
+  /** 上游成员：本装配的配置文档永远可写（载体是数据根下的 toml，不是只读闭包）。 */
+  get writable(): boolean {
+    return true;
+  }
+
+  /** 上游成员：配置文档的路径（路径的 home 是 `SettingLoader`，这里只转发）。 */
+  get documentPath(): string {
+    return this.loader.documentPath;
+  }
+
+  /**
+   * 上游成员：准备本地编辑并回路径。
+   *
+   * 上游那份是 cordis `configEditor` 的 profile patch（写前要它铺底）；我们的文档在第一次写入时由
+   * `SettingLoader` 建目录并落盘，所以这里只把路径回出去。
+   * @returns 配置文档的路径。
+   */
+  prepareDocument(): Promise<string> {
+    return Promise.resolve(this.documentPath);
   }
 
   /**
@@ -65,22 +102,110 @@ export class SettingDefault extends Setting {
     };
   }
 
-  update(
-    ns: string,
-    patch: Record<string, unknown>,
-    expectedRevision?: number,
-  ): SettingNamespaceView {
+  /**
+   * 深合并一个命名空间（`patch` 逐键递归，其余类型后写覆盖）。
+   *
+   * 返回 `void` 与上游一致：调用方要视图就读 `describe()`，不靠返回值。
+   * @param ns - 命名空间。
+   * @param patch - 要合并进去的键树。
+   * @param expectedRevision - 期望的当前 revision；`undefined` 表示不校验。
+   * @returns 写完即 resolve。
+   */
+  async update(ns: SettingsNamespace, patch: object, expectedRevision?: number): Promise<void> {
     const current = this.sectionOf(ns);
-    const merged = mergeTree(current, patch);
-    return this.writeSection(ns, merged, expectedRevision);
+    const merged = mergeTree(current, patch as Record<string, unknown>);
+    this.writeSection(ns, merged, expectedRevision);
   }
 
-  replace(
-    ns: string,
-    section: Record<string, unknown>,
+  /**
+   * 整段覆盖一个命名空间（不与旧值合并）。
+   * @param ns - 命名空间。
+   * @param section - 该命名空间的新值。
+   * @param expectedRevision - 同 `update`。
+   * @returns 写完即 resolve。
+   */
+  async replace(ns: SettingsNamespace, section: object, expectedRevision?: number): Promise<void> {
+    this.writeSection(ns, structuredClone(section) as Record<string, unknown>, expectedRevision);
+  }
+
+  /**
+   * 按路径改一个命名空间：`set` 写到路径（中途缺对象就建）、`unset` 删掉；空路径指向该段根。
+   *
+   * 改的是**用户层**（文档里那一份），与 `update` / `replace` 同一个写口，所以 revision 也同一份。
+   * @param ns - 命名空间。
+   * @param ops - 路径操作序列。
+   * @param expectedRevision - 同 `update`。
+   * @returns 写完即 resolve。
+   */
+  async mutate(
+    ns: SettingsNamespace,
+    ops: readonly SettingsPathOp[],
     expectedRevision?: number,
-  ): SettingNamespaceView {
-    return this.writeSection(ns, structuredClone(section), expectedRevision);
+  ): Promise<void> {
+    const current = this.sectionOf(ns);
+    for (const op of ops) {
+      if (op.op === "set") setPath(current, [...op.path], op.value);
+      else unsetPath(current, [...op.path]);
+    }
+    this.writeSection(ns, current, expectedRevision);
+  }
+
+  /**
+   * 列出各命名空间的描述（上游 `SettingsForms.describe` 的投影）。
+   *
+   * **为什么必须有**：上游插件按名字读它——上游 timeline 的 `uiLanguage` getter 就是
+   * `ctx.get("settings")?.describe({ redactSecrets: true }).find(item => item.ns === "locale")`。
+   * 少了这个方法不是「少一个能力」，是那条上游行在运行期读到 `undefined`（`describe is not a function`），
+   * 整个 turn 直接失败。
+   *
+   * 枚举源头与 `settings/describe` 端点同一份（注册表 ∪ 文档键）；三层合并与脱敏也同一份
+   * （`./setting-view.ts`）——两处各写一份，迟早出现「页面里看到的与插件读到的不是一份配置」。
+   * @param options - 是否抹掉密钥字段。
+   * @returns 每个命名空间一条（`value` 是生效值：schema 默认 ⊕ 装配层 ⊕ 用户层）。
+   */
+  describe(options?: SettingsDescribeOptions): SettingsDescriptor[] {
+    const document = this.snapshot();
+    // 命名空间既可能以嵌套对象出现，也可能以**点号扁平键**出现（上游 `SettingsForms` 的写法）：两种都归到同一个 ns。
+    const names = new Set<string>([
+      ...this.schemas.names(),
+      ...Object.keys(document).map((key) => key.split(".")[0] ?? key),
+    ]);
+    return [...names].map((ns) => this.descriptorOf(ns, document, options));
+  }
+
+  /**
+   * 一个命名空间的描述（`autoGenerate` / `applies` 与 `settings/describe` 端点取同一口径）。
+   * @param ns - 命名空间。
+   * @param document - 整份配置文档（用户层的来源）。
+   * @param options - 是否抹掉密钥字段。
+   * @returns 描述。
+   */
+  private descriptorOf(
+    ns: string,
+    document: SettingDocument,
+    options?: SettingsDescribeOptions,
+  ): SettingsDescriptor {
+    const user = namespaceOf(document, ns);
+    const base = this.schemas.baseOf(ns);
+    const schema = this.schemas.liveOf(ns);
+    const value = effectiveValueOf(this.schemas.defaultsOf(ns), base ?? {}, user);
+    const redacted = redactSettingValue(schema, value);
+    const redact = options?.redactSecrets === true;
+    const shown = (layer: unknown): unknown =>
+      redact ? redactSettingValue(schema, layer).value : layer;
+    return {
+      autoGenerate: false,
+      // 上游的 `ns` 是名义类型：品牌只在类型面，收口在 `settingsNamespaceOf` 一处。
+      ns: settingsNamespaceOf(ns),
+      schema: this.schemas.get(ns) ?? { type: "object", dict: {} },
+      value: redact ? redacted.value : value,
+      ...(base === undefined ? {} : { base: shown(base) }),
+      ...(user === undefined ? {} : { user: shown(user) }),
+      applies: "live",
+      // 上游字段是可变数组：拷一份，别把内部引用漏出去。
+      secrets: [...redacted.secrets],
+      revision: this.revisions.get(ns) ?? 0,
+    };
   }
 
   /** 一个命名空间当前存的**用户层**（文档里没有就是空对象）。 */
@@ -161,96 +286,4 @@ function storedSection(
   return diffTree(mergeTree(defaults, base ?? {}), value);
 }
 
-/**
- * 深合并：对象逐键递归，其余类型后写覆盖（数组整体替换，不做元素合并）。
- *
- * `SettingDefault` 用它合并写入补丁、算生效值；`settings/describe` 用它把三层叠起来——
- * 几处是同一份语义，所以只有这一个实现。它与 {@link diffTree} 是**对偶的一对**：
- * `mergeTree(lower, diffTree(lower, user))` 与 `mergeTree(lower, user)` 恒等（见 `setting-user-diff.spec.ts`
- * 的对偶性用例），改一个必须改另一个。
- * @param base - 当前值（不会被改）。
- * @param patch - 要合并进去的键树（不会被改）。
- * @returns 新对象（深拷贝）。
- */
-export function mergeTree(
-  base: Record<string, unknown>,
-  patch: Record<string, unknown>,
-): Record<string, unknown> {
-  const out: Record<string, unknown> = { ...base };
-  for (const [key, value] of Object.entries(patch)) {
-    const previous = out[key];
-    out[key] =
-      typeof previous === "object" &&
-      previous !== null &&
-      !Array.isArray(previous) &&
-      typeof value === "object" &&
-      value !== null &&
-      !Array.isArray(value)
-        ? mergeTree(previous as Record<string, unknown>, value as Record<string, unknown>)
-        : structuredClone(value);
-  }
-  return out;
-}
-
-/**
- * 深求差：{@link mergeTree} 的逆运算 —— 只留与 `lower` 不同的键。
- *
- * 口径逐条对偶于 `mergeTree`：
- * - 两边都是普通对象 ⇒ 逐键递归，递归结果为空就不带这个键（**归零**）；
- * - 其余（标量 / 数组 / 对象与标量混搭）⇒ 整体比较，不相等才整段带上（**数组整表**）；
- * - `lower` 有、`user` 没有的键 ⇒ 不出现（`mergeTree` 会从 `lower` 补回来，用户层不表达删除）。
- * @param lower - 下沿（`schema 默认 ⊕ 装配层`，不会被改）。
- * @param user - 要写入的生效值（不会被改）。
- * @returns 只含差异的键树；完全没有差异时是空对象。
- */
-export function diffTree(
-  lower: Readonly<Record<string, unknown>>,
-  user: Readonly<Record<string, unknown>>,
-): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(user)) {
-    if (!Object.hasOwn(lower, key)) {
-      out[key] = structuredClone(value);
-      continue;
-    }
-    const previous = lower[key];
-    if (isPlainTree(previous) && isPlainTree(value)) {
-      const nested = diffTree(previous, value);
-      if (Object.keys(nested).length > 0) out[key] = nested;
-      continue;
-    }
-    if (sameTree(previous, value)) continue;
-    out[key] = structuredClone(value);
-  }
-  return out;
-}
-
-/**
- * 是不是 `mergeTree` / `diffTree` 会逐键递归的那种值（普通对象；数组与 null 都不算）。
- * @param value - 待判断的值。
- * @returns 是否按对象递归。
- */
-function isPlainTree(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-/**
- * 结构化相等（对象逐键、数组逐项、标量 `===`）。键序不影响结果。
- * @param left - 左值。
- * @param right - 右值。
- * @returns 是否深相等。
- */
-function sameTree(left: unknown, right: unknown): boolean {
-  if (left === right) return true;
-  if (!isPlainTree(left) || !isPlainTree(right)) {
-    if (!Array.isArray(left) || !Array.isArray(right)) return false;
-    return (
-      left.length === right.length && left.every((item, index) => sameTree(item, right[index]))
-    );
-  }
-  const leftKeys = Object.keys(left);
-  return (
-    leftKeys.length === Object.keys(right).length &&
-    leftKeys.every((key) => Object.hasOwn(right, key) && sameTree(left[key], right[key]))
-  );
-}
+export { diffTree, mergeTree };

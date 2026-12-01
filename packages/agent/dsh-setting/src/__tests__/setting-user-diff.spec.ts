@@ -34,6 +34,7 @@ import { describe, expect, test } from "@morlay/zephyr/testing";
 import { SettingDeclaration, settingRow } from "../setting.decorator.ts";
 import { diffTree, mergeTree } from "../setting.service.ts";
 import { provideSetting } from "../server/setting.provide.ts";
+import { settingsNamespaceOf as ns } from "../setting-view.ts";
 
 /** 被测命名空间（假的注册行注册它，真实的 `llm-pi-ai` 由 `dsh-agent` 的用例守）。 */
 const NS = "fake-layered";
@@ -190,7 +191,7 @@ describe("用户层只存 diff（相对装配层 base）", () => {
     const setting = app.get(Setting);
 
     // 上游前端的形态：把读到的整段抄回来、只改其中一个字段，再一次 `replace` 提交。
-    setting.replace(NS, {
+    await setting.replace(ns(NS), {
       providers: {
         alpha: { baseURL: "https://alpha.changed" },
         beta: { baseURL: "https://beta.v1" },
@@ -207,7 +208,7 @@ describe("用户层只存 diff（相对装配层 base）", () => {
     const root = await makeRoot();
     registeredBase = BASE;
     const first = await boot(root, [FakeLayered]);
-    first.get(Setting).replace(NS, {
+    await first.get(Setting).replace(ns(NS), {
       providers: {
         alpha: { baseURL: "https://alpha.changed" },
         beta: { baseURL: "https://beta.v1" },
@@ -242,12 +243,12 @@ describe("用户层只存 diff（相对装配层 base）", () => {
     const app = await boot(root, [FakeLayered]);
     const setting = app.get(Setting);
 
-    setting.replace(NS, {
+    await setting.replace(ns(NS), {
       providers: { alpha: { baseURL: "https://alpha.changed" } },
       other: "user",
     });
     // 改回 base 的原值：`alpha` 整条从用户层消失，`other` 仍是用户改过的值。
-    setting.replace(NS, {
+    await setting.replace(ns(NS), {
       providers: { alpha: { baseURL: "https://alpha.example" } },
       other: "user",
     });
@@ -262,7 +263,7 @@ describe("用户层只存 diff（相对装配层 base）", () => {
     const setting = app.get(Setting);
 
     // 每个键都与 base 逐字相同 ⇒ 用户层没有任何差异。
-    setting.replace(NS, {
+    await setting.replace(ns(NS), {
       providers: { alpha: { baseURL: "https://alpha.example" } },
       other: "base",
     });
@@ -288,7 +289,7 @@ describe("用户层只存 diff（相对装配层 base）", () => {
     const setting = app.get(Setting);
 
     // 用户删掉 `b`：数组没有元素级操作，只能整表写。
-    setting.replace(NS, { providers: { alpha: { models: [{ id: "a", name: "A" }] } } });
+    await setting.replace(ns(NS), { providers: { alpha: { models: [{ id: "a", name: "A" }] } } });
 
     // 这条是**钉口径**的守卫（diff 化前后都该这样）：它挡住「以后有人把整表当成 bug 去改」。
     expect(setting.snapshot()[NS]).toEqual({
@@ -304,7 +305,7 @@ describe("用户层只存 diff（相对装配层 base）", () => {
     const setting = app.get(Setting);
 
     // `providers.gamma = {}` 是上游「显式声明一条空 route」的写法（`materializesNativeProfile`）。
-    setting.replace("free-form", { providers: { gamma: {} } });
+    await setting.replace(ns("free-form"), { providers: { gamma: {} } });
 
     // 守卫：`baseOf(ns) === undefined` 必须**不剪**。把 base 兜底成 `{}` 的人会让这条红。
     expect(setting.snapshot()["free-form"]).toEqual({ providers: { gamma: {} } });
@@ -325,7 +326,7 @@ describe("用户层只存 diff（相对装配层 base）", () => {
     const view = described.namespaces.find((entry) => entry.ns === NS);
     if (view === undefined) throw new Error("settings/describe 里没有被测命名空间的视图");
 
-    setting.replace(NS, view.value as Record<string, unknown>);
+    await setting.replace(ns(NS), view.value as Record<string, unknown>);
 
     expect(Object.hasOwn(setting.snapshot(), NS)).toBe(false);
   });
@@ -337,11 +338,11 @@ describe("用户层只存 diff（相对装配层 base）", () => {
     const setting = app.get(Setting);
 
     // 与 schema 默认逐字相同 ⇒ 没有差异 ⇒ 不落盘。
-    setting.replace(DEFAULTS_NS, { preference: "system" });
+    await setting.replace(ns(DEFAULTS_NS), { preference: "system" });
     expect(Object.hasOwn(setting.snapshot(), DEFAULTS_NS)).toBe(false);
 
     // 与默认不同 ⇒ 进用户层；生效值仍是默认 ⊕ 用户层。
-    setting.replace(DEFAULTS_NS, { preference: "dark" });
+    await setting.replace(ns(DEFAULTS_NS), { preference: "dark" });
     expect(setting.snapshot()[DEFAULTS_NS]).toEqual({ preference: "dark" });
     expect(setting.snapshot()[DEFAULTS_NS]).not.toHaveProperty("fontSize");
   });
@@ -351,7 +352,7 @@ describe("用户层只存 diff（相对装配层 base）", () => {
     registeredBase = BASE;
     const first = await boot(root, [FakeLayered]);
     // 用户层里只有 `alpha`（`beta` 与 base 相同，diff 化后不该出现在文档里）。
-    first.get(Setting).replace(NS, {
+    await first.get(Setting).replace(ns(NS), {
       providers: { alpha: { baseURL: "https://alpha.changed" } },
     });
     await first.dispose();

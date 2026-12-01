@@ -25,7 +25,9 @@ function upstreamMethods(): readonly UpstreamMethod[] {
   const contribution = UPSTREAM_TYPERT as {
     readonly invocations?: readonly (UpstreamMethod & { readonly id?: string })[];
   };
-  return (contribution.invocations ?? []).filter((method) => (method.id ?? "").includes("#settings/"));
+  return (contribution.invocations ?? []).filter((method) =>
+    (method.id ?? "").includes("#settings/"),
+  );
 }
 
 /**

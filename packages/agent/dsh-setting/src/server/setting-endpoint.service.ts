@@ -11,9 +11,16 @@ import { inject, Injectable, type OnInit } from "@morlay/zephyr";
 import { registerRemoteGroup } from "@morlay/zephyr-app/remote";
 import { Setting, type SettingDocument } from "@morlay/zephyr-app";
 import { SettingSchema, type ConfigSchema } from "@morlay/zephyr-app";
-import { redactSecrets, type RedactedSecret } from "@deepseek-ai/dsh-settings";
+import type { RedactedSecret } from "@deepseek-ai/dsh-settings";
 import type { SettingsNamespaceView, SettingsPathOpView } from "@deepseek-ai/dsh-settings/types";
-import { mergeTree } from "../setting.service.ts";
+import {
+  effectiveValueOf,
+  namespaceOf,
+  redactSettingValue,
+  settingsNamespaceOf,
+  setPath,
+  unsetPath,
+} from "../setting-view.ts";
 import { SettingsEndpoint } from "../endpoint/index.ts";
 
 // 视图与路径操作**就是上游那两个类型**（`@deepseek-ai/dsh-settings/types`）：手写一份只会多一处会漂的声明，
@@ -89,8 +96,8 @@ export class SettingEndpointDefault extends SettingsEndpoint implements OnInit {
         if (op.op === "set") setPath(value, op.path, op.value);
         else unsetPath(value, op.path);
       }
-      this.setting.replace(ns, value);
-      this.revisions.set(ns, (this.revisions.get(ns) ?? 0) + 1);
+      await this.setting.replace(settingsNamespaceOf(ns), value);
+      this.syncRevision(ns);
       return this.viewOf(ns, value);
     }
   }
@@ -110,9 +117,9 @@ export class SettingEndpointDefault extends SettingsEndpoint implements OnInit {
     patch: Record<string, unknown>,
     expectedRevision?: number,
   ): Promise<NamespaceView> {
-    const written = this.setting.update(ns, patch, expectedRevision);
-    this.revisions.set(ns, written.revision);
-    return this.viewOf(ns, written.user);
+    await this.setting.update(settingsNamespaceOf(ns), patch, expectedRevision);
+    this.syncRevision(ns);
+    return this.viewOf(ns, this.setting.snapshot()[ns]);
   }
 
   /**
@@ -125,9 +132,21 @@ export class SettingEndpointDefault extends SettingsEndpoint implements OnInit {
     section: Record<string, unknown>,
     expectedRevision?: number,
   ): Promise<NamespaceView> {
-    const written = this.setting.replace(ns, section, expectedRevision);
-    this.revisions.set(ns, written.revision);
-    return this.viewOf(ns, written.user);
+    await this.setting.replace(settingsNamespaceOf(ns), section, expectedRevision);
+    this.syncRevision(ns);
+    return this.viewOf(ns, this.setting.snapshot()[ns]);
+  }
+
+  /**
+   * 把服务面的 revision 同步到本端点的表里。
+   *
+   * 写的返回值没有了（服务面与上游同签名，`update` / `replace` 回 `void`），所以写后从 `describe` 读一次：
+   * revision 的 home 只有一个（`SettingDefault` 的写入计数），端点不自己数。
+   * @param ns - 命名空间。
+   */
+  private syncRevision(ns: string): void {
+    const described = this.setting.describe({ redactSecrets: true }).find((item) => item.ns === ns);
+    if (described !== undefined) this.revisions.set(ns, described.revision);
   }
 
   /**
@@ -169,10 +188,10 @@ export class SettingEndpointDefault extends SettingsEndpoint implements OnInit {
 }
 
 /**
- * 按 schema 的 `role('secret')` 抹掉一个值里的密钥字段。
+ * 抹掉密钥，并把值收成 wire 要的可序列化形状。
  *
- * 上游 `redactSecrets` 的入参是**活的 schemastery 节点**；注册表存的正是它，只是这里的类型面只声明了
- * `toJSON()`（设置域不把 schemastery 的类型拉进来）。没有注册活 schema 的命名空间（理论上不会出现）原样返回。
+ * 算法在 `../setting-view.ts`（服务面 `Setting.describe` 用的是同一份）；这里只多一步收口：
+ * 视图字段要求可序列化值（`JsonValue`），而抹密钥不改变可序列化性。
  * @param schema - 该命名空间的活 schema。
  * @param value - 要抹的值。
  * @returns 抹掉密钥的值与密钥位清单。
@@ -181,78 +200,10 @@ function redactOf(
   schema: ConfigSchema | undefined,
   value: unknown,
 ): { value: JsonValue; secrets: readonly RedactedSecret[] } {
-  // 视图字段要求可序列化值（`JsonValue`）；抹密钥不改变可序列化性，所以在边界收口一次。
-  if (schema === undefined) return { value: value as JsonValue, secrets: [] };
-  return redactSecrets(schema as never, value) as {
-    value: JsonValue;
-    secrets: readonly RedactedSecret[];
+  const redacted = redactSettingValue(schema, value);
+  return {
+    value: redacted.value as JsonValue,
+    // 契约给的 `path` 是只读的，上游视图要可变数组；在边界拷一份，别把内部引用漏出去。
+    secrets: redacted.secrets.map((secret) => ({ path: [...secret.path], set: secret.set })),
   };
-}
-
-/**
- * 一个命名空间的**生效值**：schema 默认 → base（装配层）→ user 三层合并。
- *
- * 这里**独立推导**（不是把 `user` 直接当 `value` 传下去），`user` 仍然只表示「用户显式改过的层」——
- * `ui-settings-models` 的 `removable`、`config-form` 的 `draft.user` 都按这个语义判断。
- * @param defaults - schema 声明的默认值树。
- * @param rowConfig - 装配层（行 config）。
- * @param user - 用户层（可能是 `undefined`）。
- * @returns 合并后的生效值。
- */
-function effectiveValueOf(
-  defaults: Readonly<Record<string, unknown>>,
-  rowConfig: Readonly<Record<string, unknown>>,
-  user: SettingDocument | undefined,
-): SettingDocument {
-  const layers = mergeTree(
-    structuredClone(defaults) as SettingDocument,
-    structuredClone(rowConfig) as SettingDocument,
-  );
-  return user === undefined ? layers : mergeTree(layers, user);
-}
-
-/**
- * 取一个命名空间的用户层：嵌套对象 + 点号扁平键合并后的结果。
- * @param document - 整份配置文档。
- * @param ns - 命名空间（`ui-theme` / `llm-deepseek-api-key` …）。
- * @returns 该命名空间的用户层；完全没有时 `undefined`。
- */
-function namespaceOf(document: SettingDocument, ns: string): SettingDocument | undefined {
-  const nested = document[ns];
-  const flat = Object.entries(document).filter(([key]) => key.startsWith(`${ns}.`));
-  if (flat.length === 0) {
-    return typeof nested === "object" && nested !== null && !Array.isArray(nested)
-      ? (nested as SettingDocument)
-      : undefined;
-  }
-  const value: SettingDocument =
-    typeof nested === "object" && nested !== null && !Array.isArray(nested)
-      ? structuredClone(nested as SettingDocument)
-      : {};
-  for (const [key, entry] of flat) setPath(value, key.slice(ns.length + 1).split("."), entry);
-  return value;
-}
-
-/** 按路径写值（`['a','b']` → `doc.a.b`），中途缺对象就建。 */
-function setPath(target: SettingDocument, path: readonly string[], value: unknown): void {
-  if (path.length === 0) return;
-  let cursor: SettingDocument = target;
-  for (const key of path.slice(0, -1)) {
-    const next = cursor[key];
-    if (typeof next !== "object" || next === null || Array.isArray(next)) cursor[key] = {};
-    cursor = cursor[key] as SettingDocument;
-  }
-  cursor[path[path.length - 1] as string] = value;
-}
-
-/** 按路径删值；路径不通就什么都不做。 */
-function unsetPath(target: SettingDocument, path: readonly string[]): void {
-  if (path.length === 0) return;
-  let cursor: SettingDocument = target;
-  for (const key of path.slice(0, -1)) {
-    const next = cursor[key];
-    if (typeof next !== "object" || next === null || Array.isArray(next)) return;
-    cursor = next as SettingDocument;
-  }
-  delete cursor[path[path.length - 1] as string];
 }
