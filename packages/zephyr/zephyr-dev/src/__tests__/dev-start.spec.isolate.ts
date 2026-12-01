@@ -8,15 +8,25 @@
 // 所以这个文件走 `.isolate` → `pool: forks`（独立子进程）。
 //
 // 这里**不替身 vite**：要判的正是「真起得来、真关得掉」，替身会让用例退化成测自己写的桩。
-// 超时放宽到 20s：冷启动 vite 的首个用例会到 3s 上下，顶着全局 3s 上限会让它随机红。
+//
+// **超时只用来防挂死，不是性能判据**，所以每条用例都用 {@link DEV_TIMEOUT}，不写更小的值：
+// 全量跑（几百个文件并发）时同一个首请求在本机空跑是 34ms，满负载下实测被饿到 22s —— 卡在 20s
+// 上限上会让这一条随机红，而红的原因与它要判的东西无关。
+//
+// 每条用例都登记 `onTestFinished` 兜底 close（`close()` 幂等）：断言失败或超时也要把 vite 的
+// watcher 与端口拆掉。漏了这一步，泄漏的句柄让这个 forks 进程迟迟不退 —— 实测一次超时把整个文件
+// 从 0.2s 拖到 50s，而这与「起得来 / 关得掉」的判断无关，只是噪音。
 import { connect } from "node:net";
 import { describe, expect, test } from "@morlay/zephyr/testing";
 import { onTestFinished } from "vitest";
 import { startDev, type DevSession } from "../dev/start.ts";
 import { mountDev, type DevFixture } from "./support/dev-session.ts";
 
+/** 每个用例的上限：只防挂死，不是性能判据（见文件头）。 */
+const DEV_TIMEOUT = 60_000;
+
 describe("startDev", () => {
-  test("起来后首页 200，close() 之后端口释放（再连即失败）", { timeout: 20_000 }, async () => {
+  test("起来后首页 200，close() 之后端口释放（再连即失败）", { timeout: DEV_TIMEOUT }, async () => {
     const fixture = await mountDev();
     const session = await startDev({
       app: fixture.app,
@@ -28,6 +38,8 @@ describe("startDev", () => {
       port: 0,
       host: "127.0.0.1",
     });
+    // 兜底：超时 / 断言失败时也要拆（`close()` 幂等，下面的显式 close 不会重复拆）。
+    onTestFinished(() => session.close());
     // 端口是**真的**那个：`port: 0` 时由系统分配，调用方只能从这里拿。
     expect(session.port).toBeGreaterThan(0);
     expect(session.url).toBe(`http://127.0.0.1:${String(session.port)}/`);
@@ -51,7 +63,7 @@ describe("startDev", () => {
     expect(await probePort(port)).toBe("ECONNREFUSED");
   });
 
-  test("close() 幂等：连调两次不抛", async () => {
+  test("close() 幂等：连调两次不抛", { timeout: DEV_TIMEOUT }, async () => {
     const fixture = await mountDev();
     const session = await startDev({
       app: fixture.app,
@@ -61,54 +73,69 @@ describe("startDev", () => {
       dataDir: fixture.dataDir,
       devFiles: [],
     });
+    onTestFinished(() => session.close());
     await session.close();
     await expect(session.close()).resolves.toBeUndefined();
   });
 
-  test("devFiles 缺省从树里取（与 devProviders 的配置同一份，不另抄）", async () => {
-    const fixture = await mountDev();
-    const session = await startDev({
-      app: fixture.app,
-      repoRoot: fixture.repoRoot,
-      cacheDir: fixture.cacheDir,
-      appRoot: fixture.appRoot,
-      dataDir: fixture.dataDir,
-    });
-    // 树里装的是 `devProviders({ packaged: false })`：名单就是 `["@morlay/*"]`（缺省值不另立一份）。
-    expect(await pageOf(session)).toBe(200);
-  }, 20_000);
-
-  test("客户端 HMR 关掉：页面不注入 /@vite/client（开着时才注入）", async () => {
-    // 两半在同一夹具上对照：注入与否只能由「开关」解释，不能由夹具差异解释。
-    const hmrOn = await mountDev();
-    const onSession = await startOf(hmrOn);
-    const onHtml = await (await fetch(onSession.url)).text();
-    await onSession.close();
-
-    const hmrOff = await mountDev({ hmr: { client: false } });
-    const session = await startOf(hmrOff);
-    onTestFinished(() => session.close());
-    const offHtml = await (await fetch(session.url)).text();
-
-    expect(onHtml, "开着时页面带 HMR 客户端").toContain("/@vite/client");
-    expect(offHtml, "关掉后页面不该再让浏览器去连 ws").not.toContain("/@vite/client");
-    expect(offHtml, "页面仍由 vite 出（只是不再自己热更）").toContain("/@fs/");
-  }, 20_000);
-
-  test("部署事实对不上时当场报错（不把错配的根带到运行时）", async () => {
-    const fixture = await mountDev();
-    await expect(
-      startDev({
+  test(
+    "devFiles 缺省从树里取（与 devProviders 的配置同一份，不另抄）",
+    async () => {
+      const fixture = await mountDev();
+      const session = await startDev({
         app: fixture.app,
-        repoRoot: "/somewhere/else",
+        repoRoot: fixture.repoRoot,
         cacheDir: fixture.cacheDir,
         appRoot: fixture.appRoot,
         dataDir: fixture.dataDir,
-        devFiles: [],
-      }),
-    ).rejects.toThrow(/部署事实对不上/u);
-    await fixture.app.dispose();
-  }, 20_000);
+      });
+      onTestFinished(() => session.close());
+      // 树里装的是 `devProviders({ packaged: false })`：名单就是 `["@morlay/*"]`（缺省值不另立一份）。
+      expect(await pageOf(session)).toBe(200);
+    },
+    DEV_TIMEOUT,
+  );
+
+  test(
+    "客户端 HMR 关掉：页面不注入 /@vite/client（开着时才注入）",
+    async () => {
+      // 两半在同一夹具上对照：注入与否只能由「开关」解释，不能由夹具差异解释。
+      const hmrOn = await mountDev();
+      const onSession = await startOf(hmrOn);
+      onTestFinished(() => onSession.close());
+      const onHtml = await (await fetch(onSession.url)).text();
+      await onSession.close();
+
+      const hmrOff = await mountDev({ hmr: { client: false } });
+      const session = await startOf(hmrOff);
+      onTestFinished(() => session.close());
+      const offHtml = await (await fetch(session.url)).text();
+
+      expect(onHtml, "开着时页面带 HMR 客户端").toContain("/@vite/client");
+      expect(offHtml, "关掉后页面不该再让浏览器去连 ws").not.toContain("/@vite/client");
+      expect(offHtml, "页面仍由 vite 出（只是不再自己热更）").toContain("/@fs/");
+    },
+    DEV_TIMEOUT,
+  );
+
+  test(
+    "部署事实对不上时当场报错（不把错配的根带到运行时）",
+    async () => {
+      const fixture = await mountDev();
+      await expect(
+        startDev({
+          app: fixture.app,
+          repoRoot: "/somewhere/else",
+          cacheDir: fixture.cacheDir,
+          appRoot: fixture.appRoot,
+          dataDir: fixture.dataDir,
+          devFiles: [],
+        }),
+      ).rejects.toThrow(/部署事实对不上/u);
+      await fixture.app.dispose();
+    },
+    DEV_TIMEOUT,
+  );
 });
 
 /**
