@@ -793,6 +793,9 @@ importers:
       '@morlay/zephyr':
         specifier: workspace:^
         version: link:../../zephyr/zephyr
+      '@morlay/zephyr-app':
+        specifier: workspace:^
+        version: link:../../zephyr/zephyr-app
     devDependencies:
       '@deepseek-ai/dsh-fs-local':
         specifier: workspace:^
@@ -925,7 +928,6 @@ importers:
       '@morlay/zephyr':
         specifier: workspace:^
         version: link:../../zephyr/zephyr
-    devDependencies:
       '@morlay/zephyr-app':
         specifier: workspace:^
         version: link:../../zephyr/zephyr-app
