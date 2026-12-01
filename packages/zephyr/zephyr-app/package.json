@@ -81,7 +81,8 @@
     "@deepseek-ai/dsh-scope": "workspace:^",
     "@deepseek-ai/dsh-typert-registry": "workspace:^",
     "@morlay/zephyr": "workspace:^",
-    "@morlay/zephyr-ui": "workspace:^"
+    "@morlay/zephyr-ui": "workspace:^",
+    "smol-toml": "^1.9.0"
   },
   "devDependencies": {
     "@deepseek-ai/dsh-credentials": "workspace:^",

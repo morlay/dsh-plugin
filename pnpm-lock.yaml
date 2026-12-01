@@ -252,10 +252,10 @@ importers:
         version: 1.3.3
       tsdown:
         specifier: 0.23.x
-        version: 0.23.7(tsrs@7.1.0-beta.tsrs5)(tsx@4.23.15)(typescript@7.1.0-beta)
+        version: 0.23.7(tsrs@7.1.0-beta.tsrs6)(tsx@4.23.15)(typescript@7.1.0-beta)
       tsrs:
-        specifier: 7.1.0-beta.tsrs5
-        version: 7.1.0-beta.tsrs5
+        specifier: 7.1.0-beta.tsrs6
+        version: 7.1.0-beta.tsrs6
       vite:
         specifier: 8.x
         version: 8.3.8(@types/node@26.6.10)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)
@@ -589,6 +589,9 @@ importers:
 
   packages/agent/dsh-agent:
     dependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../vendor/deepseek-harness/vendor/cordis
       '@deepseek-ai/cordis-plugin-timer':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/vendor/timer
@@ -1779,6 +1782,9 @@ importers:
       react:
         specifier: 18.x
         version: 18.3.1
+      smol-toml:
+        specifier: ^1.9.0
+        version: 1.9.1
     devDependencies:
       '@deepseek-ai/dsh-credentials':
         specifier: workspace:^
@@ -16853,14 +16859,33 @@ packages:
     cpu: [arm64]
     os: [darwin]
 
+  '@tsrs/darwin-arm64@7.1.0-beta.tsrs6':
+    resolution: {integrity: sha512-d8a0vUFoT07wFTeifsndeBzU7m1QsIoaZHpjfgZ0tdY5RzQ9Y6ZuTXX9VvwNlkosauWiJpeup/CZvVWvo53GIA==}
+    engines: {node: '>=16.20.0'}
+    cpu: [arm64]
+    os: [darwin]
+
   '@tsrs/darwin-x64@7.1.0-beta.tsrs5':
     resolution: {integrity: sha512-jTZgFXcnDbkDZwq121fhcZv8YaoJCzSWshJJYRnfc2QqagI31Fn9Vjbiz/GgfoAvw32vK8OZrNCDzN2Cu9UkDQ==}
     engines: {node: '>=16.20.0'}
     cpu: [x64]
     os: [darwin]
 
+  '@tsrs/darwin-x64@7.1.0-beta.tsrs6':
+    resolution: {integrity: sha512-q9OND5qMvchBa9b5IDfTKup0qxx7uNNHI7U3ers2X7B9KzXSaGhkNfyvWHBLKUDpjxM5B/EikAzwTTBu1nwaRg==}
+    engines: {node: '>=16.20.0'}
+    cpu: [x64]
+    os: [darwin]
+
   '@tsrs/linux-arm64-gnu@7.1.0-beta.tsrs5':
     resolution: {integrity: sha512-o0ofV8Yw5IbaXR7wjIHaqBv9YddJ6Weot+IpYWfUNqG3YpAe4N5G0dU9vsCLX7eNNYx1mMyIZK0eyMV1r6qg2g==}
+    engines: {node: '>=16.20.0'}
+    cpu: [arm64]
+    os: [linux]
+    libc: [glibc]
+
+  '@tsrs/linux-arm64-gnu@7.1.0-beta.tsrs6':
+    resolution: {integrity: sha512-1aYYu1HtPriGHkJOdChCxxL4SZy9uC0UE3iZJeoptk2y54cwXalH4deetcwdpPLzRR/+bXIEIh7c6y6009Hj0Q==}
     engines: {node: '>=16.20.0'}
     cpu: [arm64]
     os: [linux]
@@ -16873,8 +16898,22 @@ packages:
     os: [linux]
     libc: [musl]
 
+  '@tsrs/linux-arm64-musl@7.1.0-beta.tsrs6':
+    resolution: {integrity: sha512-s7AfV5rMIkz3t5fW1izFgY4DAi2zaafAuyOuwNckaIiJApXGzNEWlQod8d1f3HwfZDh0rWYAyvXghCnE34pHaw==}
+    engines: {node: '>=16.20.0'}
+    cpu: [arm64]
+    os: [linux]
+    libc: [musl]
+
   '@tsrs/linux-x64-gnu@7.1.0-beta.tsrs5':
     resolution: {integrity: sha512-hyg70btCCaMT3RvFYU0KEibFyQjFUUfrqk4zTl7rf/7G3HPO3X6sEs8J/AHYUvJB0cA+dXgU/adkiZf1XJI/XA==}
+    engines: {node: '>=16.20.0'}
+    cpu: [x64]
+    os: [linux]
+    libc: [glibc]
+
+  '@tsrs/linux-x64-gnu@7.1.0-beta.tsrs6':
+    resolution: {integrity: sha512-iwhGrdOxdiBSmrgzkndVSkaMj1hNMe4xaOjVPBiWEJe5f34ZwB8fmjqaoNLphCy6oJKYmXgbVGDtiyfoSBKzRQ==}
     engines: {node: '>=16.20.0'}
     cpu: [x64]
     os: [linux]
@@ -16887,14 +16926,33 @@ packages:
     os: [linux]
     libc: [musl]
 
+  '@tsrs/linux-x64-musl@7.1.0-beta.tsrs6':
+    resolution: {integrity: sha512-k+Q/1EaDCP8iLKdqkLDJgrXqEPKTjDY+AOmxzTvTANT38zQGzph+i4KF1yn1WNfP2jz9H5KOnf51y/0eR5ST/A==}
+    engines: {node: '>=16.20.0'}
+    cpu: [x64]
+    os: [linux]
+    libc: [musl]
+
   '@tsrs/win32-arm64@7.1.0-beta.tsrs5':
     resolution: {integrity: sha512-RqvW3yaksYl8h8m+aHGfWT9He6AwgvhJ38+8rcuE+Mz12DxVLeRVvWco5k1DZ3nMT056Erohyuwuv4F3A5Tnww==}
     engines: {node: '>=16.20.0'}
     cpu: [arm64]
     os: [win32]
 
+  '@tsrs/win32-arm64@7.1.0-beta.tsrs6':
+    resolution: {integrity: sha512-W2bIN4OUiOTgftTLa6vttUZhfmyqWwfbDy1HPC37Gi73WVxMzgSrKdJq94K1hQn7vZxq7nc0yYSvzL+yeL/9sQ==}
+    engines: {node: '>=16.20.0'}
+    cpu: [arm64]
+    os: [win32]
+
   '@tsrs/win32-x64@7.1.0-beta.tsrs5':
     resolution: {integrity: sha512-ZTEC3ITNsWH54a/0CtlRhNNfstVFHeg40sUjuQMYIlLiLxRFOXOPjFL/eyjZAS/1fNM+DGtz+6RY6AAMdqyoXw==}
+    engines: {node: '>=16.20.0'}
+    cpu: [x64]
+    os: [win32]
+
+  '@tsrs/win32-x64@7.1.0-beta.tsrs6':
+    resolution: {integrity: sha512-4l13bFxQer0676XTxwVh8aQeamhN1Z4/fwG8voW//j8diSHOtd8E6yeCDgsHTx2XkaEMCTujYTCahZQUw01WrA==}
     engines: {node: '>=16.20.0'}
     cpu: [x64]
     os: [win32]
@@ -20385,6 +20443,11 @@ packages:
     engines: {node: '>=16.20.0'}
     hasBin: true
 
+  tsrs@7.1.0-beta.tsrs6:
+    resolution: {integrity: sha512-In0vDGTLuIoGkW+yN8cwvyxJq04TEgrPJqA5I4l8Y4RBzDuORr1own/9Dj6jfXQRnKYixvZJN0ylUgSbY905bA==}
+    engines: {node: '>=16.20.0'}
+    hasBin: true
+
   tsx@4.23.15:
     resolution: {integrity: sha512-Yiex1Ovn8z2xPpOWckIiysV1SSyRMY9BkLF++q0yKiDxCqRhosKfMg3janKkiLBwZ5c/YryloKwGZcrEmtwxKw==}
     engines: {node: '>=18.0.0'}
@@ -22885,25 +22948,49 @@ snapshots:
   '@tsrs/darwin-arm64@7.1.0-beta.tsrs5':
     optional: true
 
+  '@tsrs/darwin-arm64@7.1.0-beta.tsrs6':
+    optional: true
+
   '@tsrs/darwin-x64@7.1.0-beta.tsrs5':
+    optional: true
+
+  '@tsrs/darwin-x64@7.1.0-beta.tsrs6':
     optional: true
 
   '@tsrs/linux-arm64-gnu@7.1.0-beta.tsrs5':
     optional: true
 
+  '@tsrs/linux-arm64-gnu@7.1.0-beta.tsrs6':
+    optional: true
+
   '@tsrs/linux-arm64-musl@7.1.0-beta.tsrs5':
+    optional: true
+
+  '@tsrs/linux-arm64-musl@7.1.0-beta.tsrs6':
     optional: true
 
   '@tsrs/linux-x64-gnu@7.1.0-beta.tsrs5':
     optional: true
 
+  '@tsrs/linux-x64-gnu@7.1.0-beta.tsrs6':
+    optional: true
+
   '@tsrs/linux-x64-musl@7.1.0-beta.tsrs5':
+    optional: true
+
+  '@tsrs/linux-x64-musl@7.1.0-beta.tsrs6':
     optional: true
 
   '@tsrs/win32-arm64@7.1.0-beta.tsrs5':
     optional: true
 
+  '@tsrs/win32-arm64@7.1.0-beta.tsrs6':
+    optional: true
+
   '@tsrs/win32-x64@7.1.0-beta.tsrs5':
+    optional: true
+
+  '@tsrs/win32-x64@7.1.0-beta.tsrs6':
     optional: true
 
   '@tybys/wasm-util@0.10.5':
@@ -26227,7 +26314,7 @@ snapshots:
     transitivePeerDependencies:
       - oxc-resolver
 
-  rolldown-plugin-dts@0.30.2(rolldown@1.3.3)(tsrs@7.1.0-beta.tsrs5)(typescript@7.1.0-beta):
+  rolldown-plugin-dts@0.30.2(rolldown@1.3.3)(tsrs@7.1.0-beta.tsrs6)(typescript@7.1.0-beta):
     dependencies:
       dts-resolver: 3.0.0
       get-tsconfig: 5.0.0-beta.6
@@ -26235,7 +26322,7 @@ snapshots:
       rolldown: 1.3.3
       yuku: 0.28.1
     optionalDependencies:
-      tsrs: 7.1.0-beta.tsrs5
+      tsrs: 7.1.0-beta.tsrs6
       typescript: 7.1.0-beta
     transitivePeerDependencies:
       - '@yuku-toolchain/wasm'
@@ -26727,7 +26814,7 @@ snapshots:
 
   ts-algebra@2.0.0: {}
 
-  tsdown@0.23.7(tsrs@7.1.0-beta.tsrs5)(tsx@4.23.15)(typescript@7.1.0-beta):
+  tsdown@0.23.7(tsrs@7.1.0-beta.tsrs6)(tsx@4.23.15)(typescript@7.1.0-beta):
     dependencies:
       cac: 7.1.1
       defu: 6.1.7
@@ -26737,7 +26824,7 @@ snapshots:
       obug: 3.0.0
       picomatch: 4.0.7
       rolldown: 1.3.3
-      rolldown-plugin-dts: 0.30.2(rolldown@1.3.3)(tsrs@7.1.0-beta.tsrs5)(typescript@7.1.0-beta)
+      rolldown-plugin-dts: 0.30.2(rolldown@1.3.3)(tsrs@7.1.0-beta.tsrs6)(typescript@7.1.0-beta)
       tinyexec: 1.4.0
       tinyglobby: 0.2.17
       tinyps: 0.5.2
@@ -26766,6 +26853,17 @@ snapshots:
       '@tsrs/linux-x64-musl': 7.1.0-beta.tsrs5
       '@tsrs/win32-arm64': 7.1.0-beta.tsrs5
       '@tsrs/win32-x64': 7.1.0-beta.tsrs5
+
+  tsrs@7.1.0-beta.tsrs6:
+    optionalDependencies:
+      '@tsrs/darwin-arm64': 7.1.0-beta.tsrs6
+      '@tsrs/darwin-x64': 7.1.0-beta.tsrs6
+      '@tsrs/linux-arm64-gnu': 7.1.0-beta.tsrs6
+      '@tsrs/linux-arm64-musl': 7.1.0-beta.tsrs6
+      '@tsrs/linux-x64-gnu': 7.1.0-beta.tsrs6
+      '@tsrs/linux-x64-musl': 7.1.0-beta.tsrs6
+      '@tsrs/win32-arm64': 7.1.0-beta.tsrs6
+      '@tsrs/win32-x64': 7.1.0-beta.tsrs6
 
   tsx@4.23.15:
     dependencies:
