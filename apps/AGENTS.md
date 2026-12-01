@@ -39,8 +39,15 @@ rg -n 'process\.env' apps -g '*.ts'
 # 恰好 1 处：zephyr-custom/src/zephyr.provide.ts 的 DSH_PERMISSION_MODE（权限档位）；第 2 处 = 两个 home
 ```
 
-**④ 清单不撞名**（`provide` 严格：同名再注册直接抛）：`pnpm exec vitest run apps/zephyr-custom`
-（`src/client/__tests__/assembly-duplicates.spec.ts`，只算名字，不 boot、不依赖 DOM）。
+**④ 清单：不撞名 + 两份都真的装得起来**：`pnpm exec vitest run apps/zephyr-custom`
+（`vitest list --filesOnly apps/zephyr-custom` 恰好 3 个；少一个 = 那一半又没人装过）
+
+- `assembly-duplicates.spec.ts`：只算名字（`provide` 严格：同名再注册直接抛），不 boot；
+- `client/__tests__/client-boot.spec.dom.ts` 与 `__tests__/host-boot.spec.ts`：`appClientProviders()` /
+  `customProvidersOf()` 各 boot 两次 —— rows 全 started、能干净卸载（第二次能成 = 第一次真撤销了），
+  宿主半用端口 `0` 与本次 tmpdir（含 `DSH_HOME`），卸载后端口真的关；
+- 只判「装得起来 / onInit 全跑完 / 能干净卸载」，不判渲染与行为；**有牙的反证**：把 `bootstrap.ts` 的
+  `requiredTokensOf` 归一改回占位 token，两条立刻红在「`sidebarRightTabs` 未初始化：装配顺序错误」。
 
 **⑤ 能构建 + 风格**：`just custom build`（静态面 + 运行时闭包 + 入口产物）+ `just lint`。
 
@@ -49,7 +56,5 @@ rg -n 'process\.env' apps -g '*.ts'
 ## 记录
 
 层记录在 [`zephyr-custom/.agents/designs/`](./zephyr-custom/.agents/designs/)：[装配层的边界原文](./zephyr-custom/.agents/designs/20261113-装配层.md)
-（也是「部署值 / 宿主装配面 / 补洞行」的定义处）与
-[整装测试的分层与生命周期](./zephyr-custom/.agents/designs/20261113-整装测试的分层与生命周期.md)（行为判据为什么下沉）。
-门面与用法：[`zephyr-custom/README.md`](./zephyr-custom/README.md) · [`dsh/README.md`](./dsh/README.md)。
-记录格式与 home 规则见[仓库根规则](../AGENTS.md)，这里不重复。
+（也是「部署值 / 宿主装配面 / 补洞行」的定义处）与 [整装测试的分层与生命周期](./zephyr-custom/.agents/designs/20261113-整装测试的分层与生命周期.md)（判据落在哪一层）。
+门面与用法：[`zephyr-custom/README.md`](./zephyr-custom/README.md) · [`dsh/README.md`](./dsh/README.md)。记录格式与 home 见[仓库根规则](../AGENTS.md)。
