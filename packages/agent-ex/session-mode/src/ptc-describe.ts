@@ -55,8 +55,7 @@ function summaryOf(group: string): string {
 
 // 工具的执行体：不带 group 给「分组 + 一句话说明」，带 group 给该组的**用法正文** + d.ts 片段。
 //
-// 正文与签名一起给，是它取代了「把每组注册成 skill、由目录按需加载」那套：模型在程序里
-// `await tools.describe_tool({ group })` 一次就拿到同等的说明与签名，不需要再多一个 skill 目录项。
+// 正文与签名一起给：模型在程序里 `await tools.describe_tool({ group })` 一次，就拿到该组的用法正文与 d.ts。
 export function describeTools(
   entries: readonly DescribeEntry[],
   group?: string,

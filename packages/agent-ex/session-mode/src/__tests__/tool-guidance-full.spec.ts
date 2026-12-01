@@ -25,7 +25,7 @@ import { SHORT_TOOL_DESCRIPTIONS, TOOL_GROUPS } from "@morlay/session-mode";
 // 而且总会新起一个根 ctx，与「复用同一个 ctx」的用法冲突。
 import type { ToolGuidanceConfig } from "../tool-guidance.service.ts";
 
-// `base` 的常驻注入：身份是上游 `skill-invocation`，幂等键就是组 skill 名（它不带 id）。
+// `base` 的常驻注入：身份是上游 `skill-invocation`，`name` 是幂等键 `tool-group-baseline`（信封不带 id）。
 const BASE_SKILL = "tool-group-baseline";
 
 function injectedNameOf(message: { readonly source: unknown }): string | undefined {
@@ -74,7 +74,7 @@ const PRESET_TOOLS = [
   "skill",
 ];
 
-// 上游注册在 preset 作用域的工具说明：由各组回收清单收进 skill 正文。
+// 上游注册在 preset 作用域的工具说明：由各组的 `drops` 清单吸收进组正文（原文不再进提示词）。
 const EXPLANATIONS: readonly (readonly [string, string])[] = [
   ["tool:read", "READ_GUIDE"],
   ["tool:goal", "GOAL_GUIDE"],
@@ -283,7 +283,7 @@ describe("工具目录", () => {
     expect(batch.results[0]?.result.error).toBeUndefined();
   });
 
-  test("参数描述整段丢弃（语义在组 skill 正文里），执行不受影响", async () => {
+  test("参数描述整段丢弃（语义在组正文里），执行不受影响", async () => {
     const { ctx, agent } = await mount();
     const projected = JSON.stringify(
       projectedTools(ctx, agent).find((tool) => tool.name === "read")?.parameters,
@@ -325,11 +325,11 @@ describe("工具目录", () => {
   });
 });
 
-describe("用法说明的分发（注册进官方 skill 注册表）", () => {
-  test("按需的三组各一个组 skill：官方注册表列得出来、拿得到正文", async () => {
+describe("用法说明的分发（技能注册表里没有工具组条目）", () => {
+  test("工具组不进技能注册表：这个装配没有 plan/swarm/mcp 的工具，一个都没有", async () => {
     const { ctx, agent } = await mount();
 
-    // 组 skill 只在**对应工具真的注册**时出现：这个装配没有 plan/swarm/mcp 的工具，所以一个都没有。
+    // 组按工具归集：这个装配没有 plan/swarm/mcp 的工具，所以这几组一个都没有；注册表里也不该有 `tool-group-*`。
     expect(await modelSkills(ctx, agent)).toEqual([]);
   });
 
@@ -391,7 +391,7 @@ describe("base 组正文的常驻注入", () => {
     );
     if (decision.kind !== "enter") throw new Error("expected enter");
 
-    // 多组各注入一条：位置在"本步认领的消息之后、末尾那条之前"。
+    // 所有 `init` 组合并成一条注入：位置在"本步认领的消息之后、末尾那条之前"。
     const kinds = decision.messages.map((message) =>
       injectedNameOf(message) === undefined ? textOf(message) : "injected",
     );
@@ -465,7 +465,7 @@ describe("base 组正文的常驻注入", () => {
     expect(body).toContain("- bash：");
   });
 
-  test("groups: false 时既不注册组 skill 也不注入（工具预处理照旧）", async () => {
+  test("groups: false 时既不注入组正文、注册表里也没有工具组条目（预处理照旧）", async () => {
     const { ctx, agent } = await mount({ config: { groups: false } });
 
     expect(await modelSkills(ctx, agent)).toEqual([]);

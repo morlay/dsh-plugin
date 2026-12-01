@@ -1,11 +1,10 @@
 // 工具组：数据在 `packs/*.ts`，这份文件只做汇总与渲染。
 //
-// 组只决定"用法说明怎么分批送达"：`injection: "init"` 常驻注入，`on-demand` 注册进技能目录。
+// 组只决定"用法说明怎么分批送达"：`injection: "init"` 常驻注入，`on-demand` 由 `describe_tool({ group })` 按需返回。
 import { shortDescriptionsOf, TOOL_GROUPS as GROUPS } from "./packs/index.ts";
 import type { ToolGroup } from "./types.ts";
 
 export type { GroupLine, ToolGroup, ToolGuidance } from "./types.ts";
-export { skillNameOf } from "./types.ts";
 // 组表的重名检查（装配期 fail loud）：数据在 `packs/**`，判据由它自己给。
 export { assertGroupsUnique } from "./packs/index.ts";
 
@@ -41,7 +40,7 @@ export function groupOfTool(name: string): string | undefined {
   return TOOL_GROUPS.find((group) => group.tools.some((entry) => entry.tool === name))?.key;
 }
 
-// 组 key → 完整描述（`describe_tool` 用它，取代了「每组注册一个 skill」那套）。
+// 组 key → 完整描述（`describe_tool` 按组返回的摘要与正文就是它）。
 //
 // 动态组（`mcp:<server>`）回落到 `mcp` 那一份：每个 server 的工具不同，但「怎么读资源」是同一件事。
 export interface GroupDescriptor {

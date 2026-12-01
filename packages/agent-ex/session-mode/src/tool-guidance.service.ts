@@ -119,7 +119,7 @@ export function projectDefinition(definition: ToolDefinition): void {
 /** 这一行的配置：`groups` 是**部署级**开关（本行装在 root，所有会话共用一份）。 */
 export interface ToolGuidanceConfig {
   /**
-   * 是否做**用法分组**（组 skill + `init` 组正文的常驻注入）。
+   * 是否做**用法分组**（`init` 组正文的常驻注入 + 其余组由 `describe_tool({ group })` 按需返回）。
    *
    * 关掉只保留**预处理**（工具描述换一行中文、剥掉参数里的说明性字段）——只想复用汉化、
    * 不要按步注入的部署把这一项关掉。分组正文会改变 system 前缀，逐 token 计费与缓存都受影响，
@@ -190,7 +190,7 @@ export class ToolGuidance implements OnInit {
       return next();
     });
 
-    // `groups: false`：只留**预处理**。不注册组 skill、不丢上游 section、不注入常驻正文——
+    // `groups: false`：只留**预处理**。不注入组正文、不丢上游 section——
     // 那条路会改 system 前缀（逐 token 计费与缓存都受影响），所以由部署显式选。
     if (!this.config.groups) return;
 

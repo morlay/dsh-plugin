@@ -37,7 +37,7 @@ describe("describeTools", () => {
     expect(text).not.toContain("web_search");
   });
 
-  test("带 group 时先给组正文（这正是取代「每组注册一个 skill」的那条路）", () => {
+  test("带 group 时先给该组的用法正文，再给 d.ts", () => {
     const text = describeTools(ENTRIES, "fs", () => ({
       title: "文件",
       guideline: "读、写、改文件时用它。",

@@ -9,7 +9,6 @@ import {
   groupSkillBody,
   renderToolKey,
   renderToolsDeclaration,
-  skillNameOf,
 } from "@morlay/session-mode";
 import { assertGroupsUnique } from "@morlay/session-mode";
 
@@ -50,10 +49,6 @@ describe("工具组表", () => {
       ({ tool }) => (SHORT_TOOL_DESCRIPTIONS[tool] ?? "").length === 0,
     );
     expect(missing).toEqual([]);
-  });
-
-  test("组 skill 的名字带前缀", () => {
-    expect(skillNameOf("fs")).toBe("tool-group-fs");
   });
 });
 

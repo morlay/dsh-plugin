@@ -69,7 +69,7 @@ export function reminderMessage(key: string, text: string): UserMessage {
   });
 }
 
-// 工具说明的常驻正文：身份是上游 `skill-invocation` + 组名，信封不带 id。
+// 工具说明的常驻正文：身份是上游 `skill-invocation` + `name`（幂等键），信封不带 id。
 export function latestConstantText(agent: Agent, name: string): string | undefined {
   for (const message of agent.session.deriveMessages().toReversed()) {
     if (message.role !== "user") continue;

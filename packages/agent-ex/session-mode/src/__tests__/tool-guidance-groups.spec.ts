@@ -2,7 +2,7 @@
 //
 // 判据是两件互不牵连的事：
 // 1. 汉化（工具描述换一行中文 + 剥参数说明）在任何配置下都做；
-// 2. `groups: false` 时不注册组 skill、不注入 `init` 组正文（那条路会改 system 前缀，逐 token 计费与缓存都受影响）。
+// 2. `groups: false` 时不注入组正文（那条路会改 system 前缀，逐 token 计费与缓存都受影响）。
 //
 // 用**真的 skill 注册表**（`SkillDefault` 单行）而不是整份 `provideSkill()`：需要真依赖链
 // （working-directory → fs → 沙箱 → subprocess）的是**来源行**（`SkillFilesystem`），不是注册表本身。
@@ -32,7 +32,8 @@ import { onTestFinished } from "vitest";
  * 一条带英文描述的工具：汉化之后描述变中文。
  *
  * 用 `web_search`（`web-access` 组，`injection: "on-demand"`）而不是 `read`：
- * `init` 组**不进** skill 目录（它的正文已常驻注入），拿它验「注册了组 skill」永远得到 0。
+ * 任何组都不在技能注册表里（`init` 组的正文常驻注入，其余组由 `describe_tool` 现取），
+ * 用 `init` 组验「注册表里有 `tool-group-*`」永远得到 0，看不出注册表到底有没有被写过。
  */
 function webSearchTool() {
   return defineTool({
@@ -47,7 +48,7 @@ function webSearchTool() {
 /**
  * 在**装配期**就把 `web_search` 注册进全局注册表。
  *
- * 组是否注册的判据是「组里有没有工具在场」。晚注册（MCP 连上、skill 重载）那一档由本行跟
+ * 组正文是否注入的判据是「组里有没有工具在场」。晚注册（MCP 连上、skill 重载）那一档由本行跟
  * `tools/change` 补——下面第二条用例钉的正是它。
  */
 @Injectable()
@@ -83,7 +84,7 @@ async function boot(groups?: boolean): Promise<App> {
 }
 
 /**
- * 目录里所有组 skill 的名字（从**真注册表**读）。
+ * 技能注册表里 `tool-group-*` 的名字（从**真注册表**读）。
  * @param app - 装配好的应用。
  * @returns 名字以 `tool-group-` 开头的那些（应为空）。
  */
@@ -93,10 +94,10 @@ async function groupSkillNames(app: App): Promise<string[]> {
 }
 
 describe("ToolGuidance 的 groups 开关", () => {
-  test("组说明不再进 skill 目录（改由 describe_tool 按组返回）", async () => {
+  test("组说明不在技能注册表里（只由 describe_tool 按组返回）", async () => {
     const app = await boot();
     // 先证明**读面是活的**：往真注册表塞一条再读回来。
-    // 否则「目录里没有 tool-group-*」是个白断——注册表哪怕整个坏掉，它也是空的。
+    // 否则「注册表里没有 tool-group-*」是个白断——注册表哪怕整个坏掉，它也是空的。
     const unregister = app.get(Skill).register({
       name: "probe-skill",
       description: "探针",
@@ -111,7 +112,7 @@ describe("ToolGuidance 的 groups 开关", () => {
     expect(await groupSkillNames(app)).toEqual([]);
   });
 
-  test("groups: false：不注册组 skill，但汉化照做", async () => {
+  test("groups: false：注册表里同样没有工具组条目，但汉化照做", async () => {
     const app = await boot(false);
     expect(await groupSkillNames(app)).toEqual([]);
     const definition = app
@@ -121,7 +122,7 @@ describe("ToolGuidance 的 groups 开关", () => {
     expect(definition?.description).toContain("联网搜索");
   });
 
-  test("晚注册的工具也一样：组说明走 describe_tool，不进 skill 目录", async () => {
+  test("晚注册的工具也一样：组说明走 describe_tool，注册表仍是空的", async () => {
     const app = await boot();
     app.get(ToolRegistry).register(
       defineTool({
@@ -133,7 +134,7 @@ describe("ToolGuidance 的 groups 开关", () => {
       }),
     );
 
-    // 晚注册（MCP 重连 / skill 重载）不会再生出 skill 目录项。
+    // 晚注册（MCP 重连 / skill 重载）也不会向技能注册表添加条目。
     expect(await groupSkillNames(app)).toEqual([]);
   });
 });

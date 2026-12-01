@@ -44,7 +44,6 @@ export {
   renderToolKey,
   groupSkillBody,
   renderToolsDeclaration,
-  skillNameOf,
 } from "./guidance/groups.ts";
 export type { GroupLine, ToolGroup } from "./guidance/groups.ts";
 export * from "./guidance/tool-groups.ts";

@@ -9,7 +9,6 @@ import {
   groupTitleOf,
   renderToolKey,
   renderToolsDeclaration,
-  skillNameOf,
 } from "@morlay/session-mode";
 import {
   deniedByList,
@@ -155,9 +154,5 @@ describe("d.ts 渲染", () => {
     expect(text).toContain("  interface ToolsSdk {");
     expect(text).toContain("/** 读文件 */");
     expect(text).toContain("read(args: { path: string }): Promise<{ text: string }>");
-  });
-
-  test("组 skill 的名字带前缀", () => {
-    expect(skillNameOf("fs")).toBe("tool-group-fs");
   });
 });

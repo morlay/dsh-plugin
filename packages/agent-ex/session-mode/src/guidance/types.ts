@@ -7,11 +7,6 @@ export interface ToolGuidance {
   readonly short: string;
 }
 
-// 组 skill 的名字（`tool-group-<key>`）：按需加载的注册名，也是 `base` 常驻注入那一条的幂等键。
-export function skillNameOf(key: string): string {
-  return `tool-group-${key}`;
-}
-
 export interface GroupLine {
   // 这一行依赖的工具名（数组 = 任一存在即可）；不写表示与工具无关。
   readonly when?: string | readonly string[];
@@ -21,9 +16,9 @@ export interface GroupLine {
 export interface ToolGroup {
   readonly key: string;
   readonly title: string;
-  // 组 skill 的目录行摘要：讲清什么时候该加载它（`init` 组不进目录，它的正文常驻注入）。
+  // 工具组的一行摘要：`describe_tool()` 不带 group 时逐行渲染它——讲清什么时候该看这一组。
   readonly guideline: string;
-  // 注入时期：`init` = 装配期随 `<system-reminder>` 常驻注入；`on-demand` = 注册成 skill、由目录按需加载。
+  // 注入时期：`init` = 装配期随 `<system-reminder>` 常驻注入一次；`on-demand` = 不进 system，由 `describe_tool({ group })` 按需返回正文与 d.ts。
   readonly injection: "init" | "on-demand";
   // 正文：一行一条，直接讲怎么用。
   readonly lines: readonly GroupLine[];
