@@ -264,7 +264,7 @@ export function isUtilUpstreamPackage(name: string): boolean {
  * 装载机制本身就是**多值**的（`RemoteDescriptor` 是 `@Injectable({ multi: true })`，`mountRemotes` 逐条装），
  * 所以「同一 `pkg#remote` 有几个本地引用方」不是 owner 冲突：引用的是上游同一份产物，没有第二份 truth。
  *
- * 真正的重复由**别的判据**守，不靠这条：`zephyr-app` 的 `mounted-namespaces-cover-readers`（读者 ↔ 挂载闭合）
+ * 真正的重复由**别的判据**守，不靠这条：`zephyr-app` 的 `mounted-namespaces`（读者 ↔ 挂载闭合）
  * 与端点认领差集（每个浏览器会调的组在宿主侧有认领者）。
  */
 export const UPSTREAM_SHARED_FACES: ReadonlyMap<string, string> = new Map([
