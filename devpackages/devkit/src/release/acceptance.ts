@@ -17,7 +17,13 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { workspacePackages } from "../workspace/packages.ts";
-import { coverageProblems, targetFiles, type ExportsMap } from "./manifest-coverage.ts";
+import {
+  coverageProblems,
+  exportPatternRegExp,
+  isExportPattern,
+  targetFiles,
+  type ExportsMap,
+} from "./manifest-coverage.ts";
 import { DEFAULT_REGISTRY } from "./publish.ts";
 
 type Verdict = "pass" | "fail" | "blocked";
@@ -238,6 +244,15 @@ const checkTarball = async (packed: Packed, report: Report): Promise<void> => {
   const patch = manifest.dsh?.bundle?.patch;
   if (patch !== undefined) needed.add(patch.slice(2));
   for (const file of needed) {
+    // 资源模式（`./locale/*.json`）列的是一个模式：判「tarball 里有文件匹配」。
+    if (isExportPattern(file)) {
+      const matched = exportPatternRegExp(file);
+      if (!files.some((each) => matched.test(each))) {
+        report.status = "fail";
+        report.lines.push(packed.name + ": tarball 里没有匹配 " + file + " 的文件");
+      }
+      continue;
+    }
     if (!files.includes(file)) {
       report.status = "fail";
       report.lines.push(packed.name + ": tarball 缺 " + file);

@@ -83,3 +83,31 @@ describe("coverageProblems", () => {
     ]);
   });
 });
+
+// 插件的资源出口（`./locale/*.json`）列的是一个模式，不是一个文件：判「至少一个实际文件匹配」。
+describe("带 * 的资源出口", () => {
+  const manifest = {
+    name: "@local/fixture",
+    exports: {},
+    publishConfig: { exports: { "./locale/*.json": "./locale/*.json" } },
+  } as const;
+
+  test("有文件匹配就通过（多个语言文件都在同一个模式里）", async () => {
+    const directory = await makePackage(manifest, ["locale/en.json", "locale/zh.json"]);
+    expect(await coverageProblems({ dir: directory, manifest })).toEqual([]);
+  });
+
+  test("目录在但没有匹配的文件就报没有文件匹配（空 locale 目录不算导出了东西）", async () => {
+    const directory = await makePackage(manifest, ["locale/README.md"]);
+    expect(await coverageProblems({ dir: directory, manifest })).toEqual([
+      "@local/fixture: ./locale/*.json → ./locale/*.json 没有文件匹配",
+    ]);
+  });
+
+  test("目录整个不在也报没有文件匹配", async () => {
+    const directory = await makePackage(manifest);
+    expect(await coverageProblems({ dir: directory, manifest })).toEqual([
+      "@local/fixture: ./locale/*.json → ./locale/*.json 没有文件匹配",
+    ]);
+  });
+});
