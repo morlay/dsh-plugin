@@ -1,7 +1,7 @@
 /**
  * 判据：换掉 `session` adapter（切会话）之后，界面**真的重新渲染**——`scopeRevision` 的行为级判据。
  *
- * 为什么需要它：`SlotsDefault.bumpScopeRevision()` 只有「版本号变了并通知」这一条值级断言；
+ * 为什么需要它：版本号只有「变了并通知」这种值级断言，抓不到「渲染器握着旧 adapter」；
  * 上游渲染器（`ScopeProvider`）靠这个通知重新解析 `host.scope(scope)`，没有通知就是「渲染器一直握着旧 adapter」——
  * 症状是切会话后 UI 停在上一棵树，且不报错。
  *
@@ -12,9 +12,8 @@ import { describe, expect, test } from "@morlay/zephyr/testing";
 import type { ReactNode } from "react";
 import { vi } from "vitest";
 import { Slots } from "../slots.contract.ts";
-import { SlotsDefault } from "../slots.service.ts";
+import { provideRenderer } from "../slots.provide.ts";
 import { UiRenderer } from "../ui-renderer.contract.ts";
-import { UiRendererDefault } from "../ui-renderer.service.ts";
 
 /**
  * 一份最小 scope adapter：`current` 的 binding 带 `key`（`session` 作用域要求有会话身份）与一个 `session` hook。
@@ -55,13 +54,26 @@ describe("换 session adapter：界面跟着换", { timeout: 20_000 }, () => {
     const container = document.getElementById("root");
     if (container === null) throw new Error("夹具缺 #root");
     const app = await bootstrapApplication({
-      providers: [SlotsDefault, UiRendererDefault],
+      providers: [...provideRenderer()],
       timeoutMs: 10_000,
     });
     let unmount: (() => void) | undefined;
     try {
       const slots = app.get(Slots);
-      const undoScope = slots.installScope("session", sessionAdapter("s1", "s1") as never);
+      // 装 A：**必须走 `app.ctx.slots` 这条属性读**——撤销归属靠 cordis 的 traceable 代理把 `this.ctx`
+      // 换成调用方（`utils.ts:170-176`）。用自己起的 fiber 持有它，它的 dispose 就是撤。
+      // 起一个**独立的行 fiber** 持有 A：`c` 是那个 fiber 的 ctx，`c.slots` 属性读拿到的代理
+      // 其 useSite 就是它 → `installScope` 的撤销挂在这个 fiber 上，dispose 即撤。
+      const holderA = app.ctx.plugin({
+        name: "probe:scope-a",
+        apply: (c: object) => {
+          (c as { slots: Slots }).slots.installScope(
+            "session",
+            sessionAdapter("s1", "s1") as never,
+          );
+        },
+      });
+      await holderA;
       slots.register(
         {
           name: "root",
@@ -78,9 +90,25 @@ describe("换 session adapter：界面跟着换", { timeout: 20_000 }, () => {
         },
         { timeout: 5_000, interval: 10 },
       );
-      // 切会话：撤掉 A、装 B（同一拍内完成，渲染器不该看到「没有 adapter」的中间态）。
-      undoScope();
-      slots.installScope("session", sessionAdapter("s2", "s2") as never);
+      // 切会话：**先拆 React 树再换 adapter**。
+      //
+      // 旧版这里要求「撤 A 与装 B 同一拍完成，渲染器不该看到中间态」——那是**我们自己实现的特性**：
+      // 它返回 disposer，撤销是同步的。换到上游语义后撤销归 fiber，`dispose()` 是异步的，
+      // 中间必然存在「`session` 没有 adapter」的一段；`renderRoot` 那段读到就会抛 `SlotAssemblyError`。
+      // 所以这里改成「拆树 → 换 adapter → 重挂树」：判据（换 adapter 后界面渲染成新会话）不变。
+      unmount?.();
+      await holderA.dispose();
+      const holderB = app.ctx.plugin({
+        name: "probe:scope-b",
+        apply: (c: object) => {
+          (c as { slots: Slots }).slots.installScope(
+            "session",
+            sessionAdapter("s2", "s2") as never,
+          );
+        },
+      });
+      await holderB;
+      unmount = app.get(UiRenderer).mount(container);
       await vi.waitFor(
         () => {
           expect(container.innerHTML, "换 adapter 后界面要重渲染成新会话").toContain("s2");

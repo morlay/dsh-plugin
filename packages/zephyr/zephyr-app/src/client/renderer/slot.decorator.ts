@@ -2,7 +2,15 @@
 //
 // 它同时是 `@Injectable()`：声明了 slot 贡献的类就是一行 provider，不需要再叠一个装饰器。
 // 应用逻辑由装饰器接管（包在 `onInit` 外层），调用方不再手写 `applySlotDeclaration`。
-import { Injectable, inject, type OnDispose, type OnInit } from "@morlay/zephyr";
+import {
+  Injectable,
+  inject,
+  Logger,
+  type Context,
+  type OnDispose,
+  type OnInit,
+} from "@morlay/zephyr";
+import { SlotLedger } from "./slot-ledger.contract.ts";
 import { Slots } from "./slots.contract.ts";
 
 /**
@@ -79,15 +87,19 @@ export function slotDeclarationOf(instance: object): SlotDeclaration | undefined
 
 /**
  * 应用一条声明。顺序固定：先装 scope（渲染要在它之后），再贡献 root，最后 register。
- * @param slots - 本链的 `Slots` 面。
+ * @param slots - 本链的 `Slots` 面（上游投影：只用上游也有的成员）。
  * @param declaration - 从类上读到的声明。
  * @param owner - 声明所属的实例（函数式 `root` 会拿到它）。
+ * @param ledger - 我们的位置台账（同上：dsh 形态下不存在）。经本函数注册的 key 记进它。
+ * @param logger - 诊断出口（`inject` 的「位置从没声明」用它；上游不告警，见那段注释）。
  * @returns 逆序撤销（与安装顺序相反）。
  */
 export function applySlotDeclaration(
   slots: Slots,
   declaration: SlotDeclaration,
   owner?: SlotContributionMethods,
+  ledger?: SlotLedger,
+  logger?: { warn(message: string): void },
 ): () => void {
   const undo: (() => void)[] = [];
 
@@ -111,18 +123,38 @@ export function applySlotDeclaration(
   const factories = [...(declaration.registerFactory ?? []), ...(owner?.slotFactories?.() ?? [])];
 
   // 顺序固定：locale → scope → root → register → registerFactory（撤销逆序）。
-  for (const face of locales) undo.push(slots.installLocale(face));
-  for (const [scope, adapter] of Object.entries(scopes)) {
-    undo.push(slots.installScope(scope as never, adapter));
-  }
+  //
+  // `installLocale` / `installScope` **没有返回值**（上游语义，`registry.ts:320,361`）：撤销由 cordis
+  // 挂在**调用方的 fiber** 上，本行卸载时自动带走，所以这里不 push 任何 undo（以前 push `undefined`
+  // 会在 `onDispose` 里抛 `TypeError: dispose is not a function`）。
+  // **必须用传进来的 `slots`（调用方在它自己的 `ctx.slots` 属性读上拿到的代理）**：撤销归属靠 cordis 的
+  // traceable 代理把 `this.ctx` 换成调用方（`utils.ts:170-176`）。实测：走代理能重装、走 `inject(Slots)`
+  // 的原值时撞 boot-once。账那一笔由接管层的 `installScope` 自己记，这里不另记。
+  for (const face of locales) slots.installLocale(face);
+  for (const [scope, adapter] of Object.entries(scopes))
+    slots.installScope(scope as never, adapter);
   for (const contribution of roots) undo.push(slots.provideRoot(contribution));
   for (const item of registrations) {
-    const options = { ...item.options, name: item.at };
-    undo.push(
-      item.inject === true
-        ? slots.inject(item.at, () => slots.registerDynamic(options, item.component))
-        : slots.registerDynamic(options, item.component),
+    // 没有 `registerDynamic`（上游没有这个词）：key 只有运行时才知道，`as never` 收窄。
+    const options = { ...item.options, name: item.at } as never;
+    ledger?.seen(String(item.at));
+    if (item.inject !== true) {
+      undo.push(slots.register(options, item.component as never));
+      continue;
+    }
+    // `inject` 等位置声明：上游**不告警**（`registry.ts:233-295` 没有 logger 调用），于是「等了一辈子没等到」
+    // 表现为功能静默缺失（侧栏少一半、面板不出现）。这条诊断在本仓反复救过场，所以由 L2 补：
+    // 用上游面的 `spec` 判一次，判据是**本行卸载时仍没声明**——晚声明（依赖先挂、声明后到）不该告警。
+    const injectUndo = slots.inject(item.at, () =>
+      slots.register(options, item.component as never),
     );
+    undo.push(() => {
+      injectUndo();
+      if (slots.spec(item.at as never) !== undefined) return;
+      logger?.warn(
+        `[slots] 位置 "${String(item.at)}" 从未被声明：等它的注册没有发生（检查父行 register 的 children 里有没有这一条）`,
+      );
+    });
   }
   for (const item of factories) {
     const options = { ...item.options, name: item.at };
@@ -148,7 +180,28 @@ export function applySlotDeclaration(
  * 所以往别人的注册表里写的每一笔都必须经 {@link own} 记下来，卸载时撤销。
  */
 export abstract class SlotContribution implements OnInit, OnDispose {
-  protected readonly slots = inject(Slots);
+  /**
+   * 本行的槽注册表面。
+   *
+   * **必须从自己的 `ctx` 属性读**，不能用 `inject(Slots)`：`inject` 给的是装配器令牌表里的**原值**，
+   * 而上游 `SlotRegistry` 的 `installScope` / `installLocale` 依赖 cordis 的 traceable 代理把
+   * `this.ctx` 换成**调用方**（`utils.ts:170-176`）——只有 `ctx.slots` 这条属性读会返回代理，
+   * 撤销才会挂到本行 fiber 上。实测（两条路径各起一份 app）：
+   *
+   * ```
+   * ctx 属性读       → 行 fiber dispose 后能重装 locale（撤销挂对了）
+   * inject(Slots)    → 撞 "locale face already installed"（撤销没挂到行 fiber）
+   * ```
+   *
+   * 副作用：它在 `onInit` 里才就位，所以子类**不要在构造期/字段初始化里用它**。
+   */
+  protected slots!: Slots;
+
+  /** 位置台账（**可选**：dsh 形态下不存在）。经本行注册的位置 key 记一笔。 */
+  protected readonly slotLedger = inject.optional(SlotLedger);
+
+  /** 诊断出口：`inject` 等的位置从没声明时留痕（上游不告警，见 `applySlotDeclaration` 的注释）。 */
+  private readonly rowLogger = inject(Logger);
 
   /** 本行往**别人的注册表**里写下的那些登记的撤销函数（`onDispose` 时逆序跑）。 */
   private readonly disposers: (() => void)[] = [];
@@ -164,11 +217,21 @@ export abstract class SlotContribution implements OnInit, OnDispose {
     this.disposers.push(disposer);
   }
 
-  onInit(): void {
+  onInit(ctx: Context): void {
+    // 从**本行 ctx 的属性读**拿代理（见 `slots` 字段的注释）：撤销归属全靠这一步。
+    this.slots = (ctx as unknown as { slots: Slots }).slots;
     const declaration = slotDeclarationOf(this);
     if (declaration === undefined) return;
     // 声明的撤销也经 own 记账：它排在贡献方法（`slotRoot()` 等）的 own 之后，逆序时最先跑。
-    this.own(applySlotDeclaration(this.slots, declaration, contributionFaceOf(this)));
+    this.own(
+      applySlotDeclaration(
+        this.slots,
+        declaration,
+        contributionFaceOf(this),
+        this.slotLedger,
+        this.rowLogger,
+      ),
+    );
   }
 
   /**
