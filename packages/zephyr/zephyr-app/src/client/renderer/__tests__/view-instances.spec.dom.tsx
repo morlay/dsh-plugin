@@ -12,10 +12,10 @@ import { describe, expect, test } from "@morlay/zephyr/testing";
 import type { ReactNode } from "react";
 import { vi } from "vitest";
 import { Slots } from "../slots.contract.ts";
-import { SlotsDefault } from "../slots.service.ts";
+import { provideAbsentScope } from "../../../testing/absent-scope.ts";
+import { provideRenderer } from "../slots.provide.ts";
 import { View } from "../view.tsx";
 import { UiRenderer } from "../ui-renderer.contract.ts";
-import { UiRendererDefault } from "../ui-renderer.service.ts";
 import { viewInstancesOf } from "../view-instances.ts";
 
 /** 每次装配给一个不同的值：视图把它渲染出来，用例据此判断「读到的是谁」。 */
@@ -55,8 +55,9 @@ async function boot(tag: string) {
   const app = await bootstrapApplication({
     providers: [
       { provide: ProbeTag, useValue: { tag } },
-      SlotsDefault,
-      UiRendererDefault,
+      ...provideRenderer(),
+      // `session-maybe` 由 `renderRoot` 无条件包：没有 adapter 会抛（L1 不再静默兜底）。
+      ...provideAbsentScope(),
       ProbeArea,
     ],
     timeoutMs: 10_000,

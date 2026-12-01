@@ -8,8 +8,9 @@
  */
 import { bootstrapApplication, inject, Injectable } from "@morlay/zephyr";
 import { describe, expect, test as base } from "@morlay/zephyr-app/testing";
+import { provideRenderer } from "../slots.provide.ts";
+import { SlotScopes } from "../slot-scopes.contract.ts";
 import { Slots } from "../slots.contract.ts";
-import { SlotsDefault } from "../slots.service.ts";
 import { Slot, SlotContribution } from "../slot.decorator.ts";
 
 @Injectable()
@@ -57,7 +58,11 @@ class Merged extends SlotContribution {
 
 /** 一份装配：契约面 + 探针容器（谁请求谁得到一份，用例结束随装配关）。 */
 interface SlotFixtures {
-  readonly slotApp: { readonly slots: Slots; readonly probeLog: ProbeLog };
+  readonly slotApp: {
+    readonly slots: Slots;
+    readonly scopes: SlotScopes;
+    readonly probeLog: ProbeLog;
+  };
 }
 
 const test = base.extend<SlotFixtures>({
@@ -65,7 +70,7 @@ const test = base.extend<SlotFixtures>({
     const probeLog = new ProbeLog();
     const app = await bootstrapApplication({
       providers: [
-        SlotsDefault,
+        ...provideRenderer(),
         ProbeDefault,
         Contributor,
         Merged,
@@ -73,7 +78,7 @@ const test = base.extend<SlotFixtures>({
       ],
       timeoutMs: 8_000,
     });
-    await use({ slots: app.get(Slots), probeLog });
+    await use({ slots: app.get(Slots), scopes: app.get(SlotScopes), probeLog });
     await app.dispose();
   },
 });
@@ -85,7 +90,7 @@ describe("@Slot 的贡献来源", { timeout: 10_000 }, () => {
 
   test("options 的静态贡献与类方法贡献合并：同 key 由类方法覆盖，只装一次", ({ slotApp }) => {
     // 装两次会抛 "slot scope 'session' already has an adapter"——装配成功即「只装一次」。
-    expect(slotApp.slots.scope("session")).toBe(methodScope);
+    expect(slotApp.scopes.scopeOf("session")).toBe(methodScope);
   });
 });
 
@@ -117,7 +122,7 @@ describe("装配期依赖断言", { timeout: 10_000 }, () => {
     try {
       // @ts-expect-error 缺 RemoteFace 的提供者：这是用例的前提。
       await bootstrapApplication({
-        providers: [SlotsDefault, NeedsRemoteDefault],
+        providers: [...provideRenderer(), NeedsRemoteDefault],
         timeoutMs: 5_000,
       });
     } catch (error) {

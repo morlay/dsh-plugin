@@ -12,7 +12,7 @@ import { AppEnv } from "@morlay/zephyr-app";
 import { describe, expect, test, type TestingAppEnv } from "@morlay/zephyr-app/testing";
 import { onTestFinished } from "vitest";
 import { Slots } from "../slots.contract.ts";
-import { SlotsDefault } from "../slots.service.ts";
+import { provideRenderer } from "../slots.provide.ts";
 import { Slot, SlotContribution } from "../slot.decorator.ts";
 
 /** 一条空的占位组件（本 spec 只看账本，不渲染）。 */
@@ -25,7 +25,7 @@ const Blank = (): null => null;
  */
 async function slotsOf(appEnv: TestingAppEnv): Promise<{ app: App; slots: Slots; ctx: Context }> {
   const app = await bootstrapApplication({
-    providers: [{ provide: AppEnv, useValue: appEnv }, SlotsDefault],
+    providers: [{ provide: AppEnv, useValue: appEnv }, ...provideRenderer()],
     timeoutMs: 8_000,
   });
   onTestFinished(() => app.dispose());

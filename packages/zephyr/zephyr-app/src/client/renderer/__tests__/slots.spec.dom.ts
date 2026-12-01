@@ -9,7 +9,7 @@ import { bootstrapApplication } from "@morlay/zephyr";
 import { AppEnv } from "@morlay/zephyr-app";
 import { describe, expect, test, type TestingAppEnv } from "@morlay/zephyr-app/testing";
 import { onTestFinished } from "vitest";
-import { SlotsDefault } from "../slots.service.ts";
+import { provideRenderer } from "../slots.provide.ts";
 import { Slot, applySlotDeclaration, slotDeclarationOf } from "../slot.decorator.ts";
 import { Slots } from "../slots.contract.ts";
 
@@ -20,11 +20,13 @@ import { Slots } from "../slots.contract.ts";
  */
 async function slotsOf(appEnv: TestingAppEnv): Promise<Slots> {
   const app = await bootstrapApplication({
-    providers: [{ provide: AppEnv, useValue: appEnv }, SlotsDefault],
+    providers: [{ provide: AppEnv, useValue: appEnv }, ...provideRenderer()],
     timeoutMs: 8_000,
   });
   onTestFinished(() => app.dispose());
-  return app.get(Slots);
+  // **装配根的 `ctx.slots` 属性读**（traceable 代理），不是 `app.get(Slots)`（令牌表原值）：
+  // 撤销归属靠代理把 `this.ctx` 换成调用方（`utils.ts:170-176`），生产路径走的也是这条。
+  return (app.ctx as unknown as { slots: Slots }).slots;
 }
 
 describe("Slots 契约面", { timeout: 10_000 }, () => {
@@ -81,9 +83,42 @@ describe("@Slot 声明", { timeout: 10_000 }, () => {
       root: { hooks: { probe: { getSnapshot: () => 1, subscribe: () => () => {} } } },
     });
     expect(typeof slots.entries).toBe("function");
-    undo();
-    // 撤销后可以重新装（说明 disposer 真的生效了）
-    expect(() => slots.installScope("session", adapter as never)).not.toThrow();
+    // ① `undo()` 负责**返回 disposer 的那几笔**（`provideRoot` / `register` / `registerFactory` /
+    //    `inject`）：它们记在本行的 `own()` 里，撤销是同步的。
+    // ② `installScope` / `installLocale` **不在 undo 的管辖范围**：上游语义下它们的撤销挂在
+    //    **调用方的 fiber** 上（`registry.ts:320,361`），由行卸载带走，不由返回值带。
+    //    那一条由下面独立的用例钉住（`在行 fiber 上装 → 行卸载后能重装`）。
+    expect(() => undo()).not.toThrow();
+  });
+
+  test("installScope 的撤销归行 fiber：行卸载后同一 scope 能重装", async ({ appEnv }) => {
+    const app = await bootstrapApplication({
+      providers: [{ provide: AppEnv, useValue: appEnv }, ...provideRenderer()],
+      timeoutMs: 8_000,
+    });
+    onTestFinished(() => app.dispose());
+    const adapter = {
+      current: {
+        getSnapshot: () => ({ key: undefined, hooks: {}, keyedHooks: {}, props: {} }),
+        subscribe: () => () => {},
+      },
+      bindingSource: () => ({}),
+    };
+    // 在一个**独立的行 fiber** 上装：`c.slots` 是那个 fiber 的 ctx 上的属性读（useSite = 它），
+    // 于是撤销挂在这个 fiber 上——这正是 caller-fiber 语义的判据。
+    const holder = app.ctx.plugin({
+      name: "probe:scope-holder",
+      apply: (c: object) => {
+        // 行 ctx 的 `slots` 属性读（见 SlotContribution 的说明）：`Context` 类型上没有它，单断言收窄一次。
+        (c as { slots: Slots }).slots.installScope("probe" as never, adapter as never);
+      },
+    });
+    await holder;
+    await holder.dispose();
+    // 卸载后能重装 = 撤销真的跟着走了（旧实现返回 disposer、挂在 SlotsDefault 自己 fiber 上时会撞）。
+    expect(() =>
+      (app.ctx as unknown as { slots: Slots }).slots.installScope("probe" as never, adapter as never),
+    ).not.toThrow();
   });
 
   test("`slotDeclarationOf` 读得到类上的声明", () => {

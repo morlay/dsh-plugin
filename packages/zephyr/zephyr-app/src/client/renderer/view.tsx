@@ -16,7 +16,7 @@ import type { ComponentType, ReactElement, ReactNode } from "react";
 import { createContext, createElement, useContext } from "react";
 import { inject, Injectable, type OnInit } from "@morlay/zephyr";
 import { Slots } from "./slots.contract.ts";
-import { ViewInstanceScope, viewInstanceIn, viewInstancesOf } from "./view-instances.ts";
+import { viewInstanceFace, viewInstanceFromProps, viewInstancesOf } from "./view-instances.ts";
 
 /** `@View` 的选项。 */
 export interface ViewOptions {
@@ -197,12 +197,16 @@ function withRegistration(ctor: new () => object): new () => object {
       const registration = viewRegistrationOf(this.constructor);
       if (registration === undefined) return;
       const children = childrenOfView(this);
+      // **inject face 带实例**：上游把它的返回值原样撒成组件 props（`scoped-slots.tsx:172-185`），
+      // 组件从 props 取自己——这条路与渲染器无关（dsh 形态用上游渲染器时同样成立）。
+      const face = viewInstanceFace(this);
       slots.inject(registration.name as never, () =>
         slots.register(
           {
             ...registration.options,
             name: registration.name,
             ...(children === undefined ? {} : { children }),
+            inject: () => face,
           } as never,
           registration.component as never,
         ),
@@ -218,9 +222,9 @@ function withRegistration(ctor: new () => object): new () => object {
 function viewComponentOf(ctor: new () => object): ComponentType<object> {
   const key = instanceKeyOf(ctor);
   return (props) => {
-    // `@View` 已经把这两样接上了（`withRegistration` 给 `viewProps`，类自己实现 `render`）：
+    // **从 props 取实例**（注册项的 inject face 被上游原样撒成 props）：与渲染器无关。
     // 从 `object` 收窄到「视图实例」是这一次单断言，渲染路径上不再各断一次。
-    const instance = viewInstanceIn(useContext(ViewInstanceScope), key) as ViewInstance;
+    const instance = viewInstanceFromProps(props, key) as ViewInstance;
     instance.viewProps = props;
     return instance.render();
   };

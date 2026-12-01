@@ -5,11 +5,10 @@
 // - **位置由类型决定**（`extends XSlot`），没有手写 slot 字符串；视图只实现 `render()`，不碰 `slots` 服务。
 import type { SlotMap, SlotScope } from "@deepseek-ai/dsh-client-ui-slots";
 import type { ComponentType, ReactNode } from "react";
-import { useContext } from "react";
 import { inject, Injectable, type Context, type OnInit } from "@morlay/zephyr";
 import { Slots } from "./slots.contract.ts";
 import { applySlotDeclaration, Slot } from "./slot.decorator.ts";
-import { ViewInstanceScope, viewInstanceIn, viewInstancesOf } from "./view-instances.ts";
+import { viewInstanceFace, viewInstanceFromProps, viewInstancesOf } from "./view-instances.ts";
 
 /** 一个位置类（`@SlotProvider` 装饰过的抽象类）：视图用它做**类型**关联。 */
 export type SlotProviderClass = abstract new (...args: never[]) => unknown;
@@ -109,6 +108,7 @@ export abstract class SlotViewBase implements OnInit {
       `[slot-view] ${(this.constructor as { name: string }).name} → ${resolved.name}; entries=${this.slots.entries(resolved.name as never).length}`,
     );
     // 包装组件渲染时要用这个实例：记在**这次装配**的表里（不是类的静态槽，跨装配会互相覆盖）。
+    // 表只给装配期读（诊断 / 装配式登记）；渲染期由注册项的 inject face 把实例撒进 props。
     viewInstancesOf(this.slots).set(slotViewKeyOf(this.constructor), this);
     // keyed 位置用 `key`、list 位置用 `id`：都来自 `@SlotProvider` 声明（视图类里不写 slot 细节）。
     // 上游对 list 位置强制要求 `id`（缺了直接抛），所以没声明 `id` 时退回类名——同一位置的两个视图
@@ -122,11 +122,16 @@ export abstract class SlotViewBase implements OnInit {
     };
     // `seats` 只在实例上：注册时把它变成位置声明（`register({ children })`）。
     const children = childrenOf(this);
+    const face = viewInstanceFace(this);
     const undo = this.slots.inject(resolved.name as never, () => {
       // 注册真正落地的观测（`inject` 等位置声明就绪后才执行）。
       console.debug(`[slot-view] registered ${String(resolved.name)}`);
+      // **inject face 无条件带**：它是包装组件拿到自己实例的唯一通道（与渲染器无关）。
+      // 之前只在 `children` 存在时才带，于是没有子位置的视图永远拿不到实例——真机就是这么炸的。
       return this.slots.register(
-        (children === undefined ? options : { ...options, children }) as never,
+        (children === undefined
+          ? { ...options, inject: () => face }
+          : { ...options, children, inject: () => face }) as never,
         resolved.component as never,
       );
     });
@@ -222,10 +227,9 @@ export function SlotView(): ClassDecorator {
     // 包装成上游认的 React 组件：视图类本身就是一个 Provider（`inject()` 在它构造期就位），
     // 渲染时从 `app` 取那**一个**已装配的实例，调它的 `render()`。
     const Component: ComponentType = (props: unknown) => {
-      const instance = viewInstanceIn(
-        useContext(ViewInstanceScope),
-        slotViewKeyOf(target),
-      ) as SlotViewImpl;
+      // **从 props 取**（注册项的 inject face 被上游原样撒成 props）：这条路与渲染器无关，
+      // 上游 `ui-renderer` 直接渲染（dsh 形态）时同样成立。context 不再是唯一来源。
+      const instance = viewInstanceFromProps(props, slotViewKeyOf(target)) as SlotViewImpl;
       // owner props 透传给视图（`render()` 里用 `this.viewProps` 读）：上游 `AppFrame` 的
       // 位置渲染会带位置专属的 props，丢掉它们会让视图渲染成空内容。
       instance.viewProps = props;
@@ -289,9 +293,16 @@ export class SlotViews implements SlotViewImpl {
         name: resolved.name,
         ...(resolved.key === undefined ? {} : { key: resolved.key }),
       };
+      // 视图类本身就是 Provider：拿它那**一个**已装配的实例，经 inject face 交给包装组件
+      // （与 `SlotViewBase.onInit` 同一条通道）。
+      const instance = inject(view as never) as SlotViewImpl;
+      const face = viewInstanceFace(instance);
       undo.push(
         this.slots.inject(resolved.name as never, () =>
-          this.slots.register(options as never, resolved.component as never),
+          this.slots.register(
+            { ...options, inject: () => face } as never,
+            resolved.component as never,
+          ),
         ),
       );
     }
@@ -303,3 +314,4 @@ export class SlotViews implements SlotViewImpl {
 
 export type { Context };
 export { applySlotDeclaration, Slot };
+

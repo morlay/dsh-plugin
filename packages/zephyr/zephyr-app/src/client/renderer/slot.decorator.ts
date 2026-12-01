@@ -267,11 +267,8 @@ export function contributionFaceOf(instance: object): SlotContributionMethods {
 export function Slot(declaration: SlotDeclaration): ClassDecorator {
   return (target) => {
     Object.defineProperty(target, kSlotDeclaration, { value: declaration, configurable: true });
-    // 已经有令牌（`extends` 契约类时原型链上有 meta）就不重复打：`@Injectable()` 会按新类的名字重推令牌。
-    const hasMeta =
-      (Object.getPrototypeOf(target) as { [key: symbol]: unknown })[
-        Symbol.for("morlay.zephyr.injectable")
-      ] !== undefined;
-    if (!hasMeta) Injectable()(target);
+    // 无条件打：`Injectable()` 在原型链已有元数据时沿用继承来的令牌（`token.ts` 的 `inherited` 分支），
+    // 不会按本类名重推——这条由 `dependency-token-normalize.spec.ts` 钉住。
+    Injectable()(target);
   };
 }

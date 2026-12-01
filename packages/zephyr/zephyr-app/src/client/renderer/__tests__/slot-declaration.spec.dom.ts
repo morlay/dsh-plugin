@@ -4,8 +4,8 @@
 // 侧栏没有会话树（`sidebar.workspaces` 空）时就是这条链断了：`inject` 的 reconcile 读
 // `core.specDynamic(key)`，位置没声明就直接返回，而**它不报错**——表现只有"渲染空"。
 // 所以这里直接断言：声明之后 `inject` 必须真的把贡献装进去。
-import { Logger, bootstrapApplication, type App } from "@morlay/zephyr";
-import { Slots, provideRenderer } from "@morlay/zephyr-app/client";
+import { Logger, bootstrapApplication, mountRow, type App } from "@morlay/zephyr";
+import { Slot, SlotContribution, Slots, provideRenderer } from "@morlay/zephyr-app/client";
 import { Injectable } from "@morlay/zephyr";
 import { describe, expect, test } from "@morlay/zephyr/testing";
 import { onTestFinished } from "vitest";
@@ -63,17 +63,21 @@ describe("位置声明与 inject 注册", () => {
     undo();
   });
 
-  test("位置没声明时 `inject` 不触发，但卸载时**必须**留下一条 warn（不静默）", async () => {
-    const { app, slots } = await boot();
+  /**
+   * 判据的 home 在 **L2**（`applySlotDeclaration`），不在 `Slots` 本身。
+   *
+   * 上游 `inject` 不告警（`registry.ts:233-295` 没有 logger 调用）——「等了一辈子没等到声明」于是表现为
+   * 功能静默缺失。这条诊断由 L2 补（它是绕过上游的那一层，也是唯一知道「这行声明了什么」的地方）。
+   */
+  test("L2 补的诊断：位置从没声明时，行卸载必须留下一条 warn（不静默）", async () => {
+    @Slot({ register: [{ at: "sidebar.workspaces", inject: true, component: Blank as never }] })
+    class Waiting extends SlotContribution {}
+
+    const { app } = await boot();
     const logged = app.get(Logger);
     expect(logged).toBeInstanceOf(RecordingLogger);
-    let registered = 0;
-    const undo = slots.inject("sidebar.workspaces" as never, () => {
-      registered += 1;
-      return () => {};
-    });
-    expect(registered).toBe(0);
-    undo();
+    const mounted = await mountRow(app.ctx as never, Waiting);
+    await mounted.dispose();
     expect((logged as RecordingLogger).warns).toEqual([
       expect.stringContaining('位置 "sidebar.workspaces" 从未被声明'),
     ]);
