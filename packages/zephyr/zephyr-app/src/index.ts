@@ -64,7 +64,7 @@ export * from "./typert/gateway.contract.ts";
 export { WebServer, type HttpHost, type RegisteredRoute } from "./web/web-server.contract.ts";
 export * from "./web/web-startup.contract.ts";
 // 设置项的**注册机制**：schema 注册表 + `@Setting` 装饰器。各域用它注册自己的设置项，
-// setting 包只留数据面（`settings.json` 的读写）。
+// setting 包只留数据面（`settings.toml` 的读写）。
 export * from "./setting.contract.ts";
 // 两个**具体设置项**：`ui-theme` 的 schema 与「开发者工具」偏好（`ui-settings` 命名空间）。
 export * from "./ui-theme-schema.service.ts";

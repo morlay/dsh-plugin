@@ -1,8 +1,11 @@
-// 配置面的契约：**一份格式化的 JSON 文档**的读写。
+// 配置面的契约：**用户层**一份文档的读写。
 //
 // 不套上游那套（`SettingsForms` 依赖 cordis loader 的 profile 机制，`SettingsNamespaceView` 里还要
 // schema 信封、base/user 分层、密钥脱敏）。本装配只需要「用户改了的配置存在这儿、下次启动读回来」——
-// 那就是 `<dataDir>/settings.json` 一个文件，人可读、可手改、diff 得出来。
+// 载体是 `<dataDir>/settings.toml`（TOML 文本，人可读、可手改、diff 得出来）。
+//
+// **文档里只放差异**：每个命名空间只有相对 `schema 默认 ⊕ 装配层 base` 的差，不是整份生效值；
+// 生效值由设置页那侧按「schema 默认 → base → 用户层」三层算（见 `setting-schema.service.ts`）。
 import { Injectable } from "@morlay/zephyr";
 
 /**
@@ -16,7 +19,7 @@ export type SettingDocument = Record<string, unknown>;
 export interface SettingNamespaceView {
   readonly ns: string;
   readonly value: unknown;
-  /** 用户自己写的那一份（`settings.json` 里的原值）；没有就是缺省。 */
+  /** 用户层里那一份（只含相对默认层 ⊕ 装配层 base 的差异）；没有就是缺省。 */
   readonly user?: unknown;
   readonly revision: number;
 }
@@ -24,7 +27,11 @@ export interface SettingNamespaceView {
 /** 配置面：读文档、按命名空间写。 */
 @Injectable({ name: "settings" })
 export abstract class Setting {
-  /** 当前的配置文档（返回**副本**，调用方改它不影响落盘）。 */
+  /**
+   * 当前的**用户层**（返回副本，调用方改它不影响落盘）。
+   *
+   * 每份命名空间里只有相对 `schema 默认 ⊕ 装配层 base` 的差异；生效值 = 那两层再合上它。
+   */
   abstract snapshot(): SettingDocument;
 
   /**

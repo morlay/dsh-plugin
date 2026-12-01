@@ -14,7 +14,7 @@ agent 的运行时骨架：会话与 agent 的注册表、LLM 调用、系统提
 
 两家 provider 各一行，设置项由 `@Setting` 声明（`llm-deepseek-api-key` / `llm-pi-ai`）：
 
-- 配置来自三层：schema 默认 → 装配层（`configure(实现类, patch)`）→ `settings.json`（用户在设置页改的）。
+- 配置来自三层：schema 默认 → 装配层（`configure(实现类, patch)`）→ 用户层（`<dataDir>/settings.toml`，只存用户在设置页改过的差异）。
 - 密钥**不进行 config**：profile 里只放引用（`apiKeyEnv`），值在请求期由凭证服务或启动环境解析。
 - profile 的 `headers` 支持**环境引用**：`Authorization: "Bearer ${OLLAMA_API_KEY}"`。
   `LlmPiAi` 在挂载前按启动环境快照（进程环境 → 项目 `.env` → `$DSH_HOME/.env`）解析，结果只进运行期 config；

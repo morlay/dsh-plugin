@@ -30,7 +30,7 @@ test(
   async ({ appEnv }) => {
     const app = await bootstrapApplication({
       providers: [
-        // 配置文档落在 `<dataDir>/settings.json`：数据根就是本用例的临时目录。
+        // 配置文档落在 `<dataDir>/settings.toml`：数据根就是本用例的临时目录。
         { provide: AppEnv, useValue: appEnv },
         // 启动环境快照：provider 头里的 `${OLLAMA_API_KEY}` 引用按它解析。
         {

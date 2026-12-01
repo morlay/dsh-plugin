@@ -33,7 +33,7 @@ import { SettingsHost } from "../settings-host.ts";
 import { TYPERT_REMOTE as SETTINGS_REMOTE } from "@deepseek-ai/dsh-api-settings-controller/remote";
 import { apply as themeApply } from "@deepseek-ai/dsh-client-ui-theme/client";
 
-/** 只给数据根的运行环境（配置文档落在 `<dataDir>/settings.json`）。 */
+/** 只给数据根的运行环境（配置文档落在 `<dataDir>/settings.toml`）。 */
 /**
  * 传输接缝的最小连接面：本 spec 的 wire 走 `mockTransport`，连接只用来满足 `RemoteDefault` 的注入
  * （真实现要浏览器 WebSocket）。

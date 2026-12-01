@@ -1,5 +1,5 @@
 // 两条**展示默认值**的落点判据：`ui-chat.transcriptView` 与 `ui-settings-general.welcomeNoticeVersion`
-// 必须由**宿主侧**的装配层（`SettingSchema` 的 base）给，不能靠用户在 `settings.json` 里手写一条。
+// 必须由**宿主侧**的装配层（`SettingSchema` 的 base）给，不能靠用户在 `settings.toml` 里手写一条。
 //
 // 为什么判据在这里而不是浏览器侧：上游两条 client 行的 `apply` 只吃 `ctx`
 // （`ui-chat/src/client/apply.ts:90`、`ui-settings-general/src/client/index.ts:85`），
@@ -38,7 +38,7 @@ interface DescribeValue {
 }
 
 /**
- * 起一棵「设置机制 + 被测行」的树。数据根是空 tmpdir：用户层没有、`settings.json` 不存在。
+ * 起一棵「设置机制 + 被测行」的树。数据根是空 tmpdir：用户层没有、`settings.toml` 不存在。
  * @param withDefaults - 装不装被测行（`false` 就是反向验证：把实现摘回去）。
  * @returns 起好的应用。
  */
