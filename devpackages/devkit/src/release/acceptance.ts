@@ -408,20 +408,18 @@ interface LoaderEntry {
   readonly factory: (requireOf: (id: string) => unknown) => unknown;
 }
 // `./ui` 是浏览器面，产物里引 `.css`：Node 里把 CSS 当空模块，判据只判「能不能加载」。
-// 两条路都要堵：ESM `import` 走下面的 resolve/load 钩子，`require`（本仓 oxc 的 CJS 钩子会把 .css 当 .js 编）走 extensions。
-const requireExtensions = createRequire(import.meta.url).extensions as unknown as Record<
-  string,
-  (module: unknown, filename: string) => void
->;
-requireExtensions[".css"] ??= () => {};
+// 两条路各归一个钩子堵（`require.extensions` 已弃用，不再用）：ESM `import` 由 resolve 短路成 data: URL，
+// CJS `require`（本仓 oxc 的 CJS 钩子会把 .css 当 .js 编）由 load 给一份 `commonjs` 空对象。
+// 两个钩子都按 `conditions` 里有没有 `require` 分路：不分的话，resolve 会把 require 的 specifier 也换成
+// data: URL，而 CJS 装载器不认 data: URL（`ENOENT: open 'data:text/javascript,…'`）。
 registerHooks({
   resolve: (specifier, context, nextResolve) =>
-    specifier.endsWith(".css")
+    !context.conditions.includes("require") && specifier.endsWith(".css")
       ? { url: 'data:text/javascript,export default "";', shortCircuit: true }
       : nextResolve(specifier, context),
   load: (url, context, nextLoad) =>
-    url.endsWith(".css")
-      ? { format: "module", source: 'export default "";', shortCircuit: true }
+    url.endsWith(".css") && context.conditions.includes("require")
+      ? { format: "commonjs", source: "module.exports = {};", shortCircuit: true }
       : nextLoad(url, context),
 });
 const loaderEntries: LoaderEntry[] = [];
