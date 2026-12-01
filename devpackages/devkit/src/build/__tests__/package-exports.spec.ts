@@ -6,6 +6,14 @@ import { join } from "node:path";
 import { describe, expect, test } from "@morlay/zephyr/testing";
 import { onTestFinished } from "vitest";
 import { writeBuildManifest, writePackageManifest } from "../package-exports.ts";
+import { jsExpr } from "../patch-expr.ts";
+
+// 表达式只取源文本、不在这里求值：这两个替身只为让源文本长得像真配置（真 `dshHomePath` 归上游包，
+// 表达式的作用域是 loader ctx —— 上游用 `with (ctx)` 求值）。
+function dshHomePath(): string {
+  throw new Error("dshHomePath 不该在构建期被调用");
+}
+const ctx = { disabled: true };
 
 const ENTRIES = {
   index: "./src/index.ts",
@@ -144,6 +152,113 @@ describe("bundle patch", () => {
     expect(manifest["exports"]).toEqual({});
     const published = (manifest["publishConfig"] as { exports?: Record<string, unknown> }).exports;
     expect(published?.["./cordis.patch.yml"]).toBe("./dist/cordis.patch.yml");
+  });
+});
+
+// patch 里的表达式节点：rows 里写 jsExpr(() => dshHomePath())，产物里必须是 !!js dshHomePath() ——
+// 值若在构建期求值，发布物就带着构建机的路径。判据只认 !!js：!js 在上游是未知标签（解析期报错），
+// 所以这里同时断言产物里没有单 ! 的那个写法。
+describe("bundle patch 的 !!js 表达式", () => {
+  test("jsExpr 取函数体的源文本，不求值", () => {
+    expect(jsExpr(() => dshHomePath())).toEqual({ __jsExpr: "dshHomePath()" });
+    expect(
+      jsExpr(() => {
+        return "x" + process.env.DSH_HOME;
+      }),
+    ).toEqual({
+      __jsExpr: '"x" + process.env.DSH_HOME',
+    });
+  });
+
+  test("带参数或不止一条语句的函数拒绝（取不出一条表达式）", () => {
+    // 声明了一个可选参数：源文本里带参数，取不出一条「无参函数体」的表达式。
+    expect(() => jsExpr((home?: string) => home)).toThrow(/无参函数/u);
+    expect(() =>
+      jsExpr(() => {
+        const home = 1;
+        return home;
+      }),
+    ).toThrow(/一条表达式/u);
+  });
+
+  test("表达式节点在 dist/cordis.patch.yml 里写成 !!js（嵌在对象 / 数组里也照写）", async () => {
+    const directory = await makePackage();
+    await writeBuildManifest(directory, {
+      entries: ENTRIES,
+      artifacts: ARTIFACTS,
+      bundle: {
+        rows: [
+          {
+            insert: [
+              {
+                id: "better-session",
+                name: "@morlay/better-session",
+                config: {
+                  type: "sqlite",
+                  path: jsExpr(() => dshHomePath()),
+                  limits: { journalMode: jsExpr(() => process.env.JOURNAL_MODE) },
+                  extra: ["a", jsExpr(() => process.cwd())],
+                },
+              },
+            ],
+          },
+          { id: "session-query-sqlite", disabled: true },
+          { id: "tool-pwsh", disabled: jsExpr(() => process.platform === "win32") },
+        ],
+      },
+    });
+    const patch = await readFile(join(directory, "dist", "cordis.patch.yml"), "utf8");
+    // 静态值仍是一行 JSON：机器无关的值不该被转成另一种写法。
+    expect(patch).toContain('name: "@morlay/better-session"');
+    expect(patch).toContain("- id: session-query-sqlite\n  disabled: true");
+    // 表达式节点：块状 YAML 里写 !!js <表达式>，嵌在对象与数组里也照写。
+    expect(patch).toContain("!!js dshHomePath()");
+    expect(patch).toContain("journalMode: !!js process.env.JOURNAL_MODE");
+    expect(patch).toContain("- !!js process.cwd()");
+    expect(patch).toContain('disabled: !!js process.platform === "win32"');
+    // 上游只认 !!js：单 ! 的写法在解析期就是未知标签。
+    expect(patch).not.toMatch(/(?<!!)!js /u);
+  });
+
+  test("以 ! 开头的表达式写成双引号标量（否则产物里会出现上游不认的 !js）", async () => {
+    const directory = await makePackage();
+    await writeBuildManifest(directory, {
+      entries: ENTRIES,
+      artifacts: ARTIFACTS,
+      bundle: {
+        rows: [
+          { insert: [{ id: "row", name: "plugin", config: { off: jsExpr(() => !ctx.disabled) } }] },
+        ],
+      },
+    });
+    const patch = await readFile(join(directory, "dist", "cordis.patch.yml"), "utf8");
+    expect(patch).toContain('off: !!js "!ctx.disabled"');
+    expect(patch).not.toMatch(/(?<!!)!js /u);
+  });
+
+  test("静态 config 的输出与改动前逐字相同（一行 JSON）", async () => {
+    const directory = await makePackage();
+    await writeBuildManifest(directory, {
+      entries: ENTRIES,
+      artifacts: ARTIFACTS,
+      bundle: {
+        rows: [{ insert: [{ id: "session-store", name: "plugin", config: { type: "sqlite" } }] }],
+      },
+    });
+    const patch = await readFile(join(directory, "dist", "cordis.patch.yml"), "utf8");
+    expect(patch).toContain('      config: {"type":"sqlite"}');
+    expect(patch).not.toContain("!!js");
+  });
+
+  test("写着函数而不是 jsExpr 的值在构建期失败（别让发布物里静默丢字段）", async () => {
+    const directory = await makePackage();
+    await expect(
+      writeBuildManifest(directory, {
+        entries: ENTRIES,
+        artifacts: ARTIFACTS,
+        bundle: { rows: [{ id: "session-store", config: { path: () => "/tmp/x" } }] },
+      }),
+    ).rejects.toThrow(/jsExpr/u);
   });
 });
 

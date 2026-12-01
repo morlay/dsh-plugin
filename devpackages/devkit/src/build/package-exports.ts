@@ -10,12 +10,15 @@
 // 出口约定与理由见 `.agents/standards/how-to-write.md` 的「包出口」一节。
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+// 运行时才算得出的值以**表达式节点**声明（`!!js` 不是 `!js`），造与渲染都在 `patch-expr.ts`。
+import { renderPatchField, type JsExpr } from "./patch-expr.ts";
 
 /** 一条 bundle 行声明：改现有行（id / disabled / config），或插入新行（insert）。 */
 export type BundleRow =
   | {
       readonly id: string;
-      readonly disabled?: boolean;
+      // 运行时才成立的条件写成表达式节点：上游同样只在这两处（`config` / `disabled`）认 `!!js`。
+      readonly disabled?: boolean | JsExpr;
       readonly config?: Readonly<Record<string, unknown>>;
     }
   | {
@@ -129,19 +132,22 @@ export async function writePackageManifest(
 }
 
 // bundle 行清单 → `cordis.patch.yml`：首行固定「由 … 生成」，行内只写声明的键。
+// 字段值交给 `renderPatchField`：静态值是一行 JSON，带表达式节点的值转块状 YAML 写 `!!js <表达式>`。
 function renderPatch(name: string, rows: readonly BundleRow[]): string {
   const body = rows.map((row) => {
     if ("insert" in row) {
       const lines = ["- insert:"];
       for (const item of row.insert) {
         lines.push(`    - id: ${item.id}`, `      name: ${JSON.stringify(item.name)}`);
-        if (item.config !== undefined) lines.push(`      config: ${JSON.stringify(item.config)}`);
+        if (item.config !== undefined) {
+          lines.push(...renderPatchField("config", item.config, "      "));
+        }
       }
       return lines.join("\n");
     }
     const lines = [`- id: ${row.id}`];
-    if (row.disabled !== undefined) lines.push(`  disabled: ${String(row.disabled)}`);
-    if (row.config !== undefined) lines.push(`  config: ${JSON.stringify(row.config)}`);
+    if (row.disabled !== undefined) lines.push(...renderPatchField("disabled", row.disabled, "  "));
+    if (row.config !== undefined) lines.push(...renderPatchField("config", row.config, "  "));
     return lines.join("\n");
   });
   return `# 本文件由 ${name} 的 devkit build 生成，请勿手工编辑\n${body.join("\n")}\n`;

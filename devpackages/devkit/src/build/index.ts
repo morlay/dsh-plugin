@@ -7,6 +7,8 @@ export {
   type BundleRow,
   type PackageExportsOptions,
 } from "./package-exports.ts";
+// bundle 的 patch 里「运行时才算得出的值」：`jsExpr(() => …)` 造表达式节点，渲染成 `!!js <表达式>`。
+export { jsExpr, isJsExpr, type JsExpr } from "./patch-expr.ts";
 export { prebundleDependency, type PrebundledDependency } from "./prebundle.ts";
 export { compileCssModule, compileGlobalCss, compileStyleModule, cssInlinePlugins } from "./css.ts";
 export {

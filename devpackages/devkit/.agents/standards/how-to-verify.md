@@ -22,6 +22,12 @@ devkit 是构建期与审计工具的合体：没有运行期产物，判据都�
   的表（`entries` / `artifacts` / `clientEntry` / `bin` / `bundle.rows`），用例在临时目录里造一份最小
   `package.json` 喂给它，不跑真构建；判据落在 `src/build/__tests__/package-exports.spec.ts`——
   **产物齐没齐**与 `private` 分档是它的分支，`DEEPSEEK_HARNESS_VERSION` 由用例临时给。
+- **patch 的表达式节点**（`src/build/patch-expr.ts`）：`jsExpr` 只剥函数源码外壳、不求值；`renderPatch` 认
+  `{ __jsExpr }` 并写 `!!js <表达式>`（嵌在对象 / 数组里也照写），静态值仍是一行 JSON。判据到「产物里出现
+  `!!js`、且不出现 `!js`」为止——**求值**是上游 Loader 的事，本层不 import 上游（见 `devpackages/AGENTS.md`
+  红线①）。要复核求值就按路径读上游：`vendor/deepseek-harness/vendor/include/src/index.ts` 的
+  `parseEntryYaml` + `vendor/deepseek-harness/vendor/loader/src/config/utils.ts` 的 `interpolate`，
+  ctx 给 `{ dshHomePath }`（上游 app-boot 就是这么提供的），换一个 `DSH_HOME` 再看结果。
 - **入口推导**（`src/build/compile.ts` 的 `planOf`）：用例在临时目录里造包（写 `exports`、
   `src/dsh-bundle.ts` 与 `bin`），断言推导出的 `entries` / `client` / `bundleSource`，不跑 rolldown
   （`src/build/__tests__/plan.spec.ts`）。

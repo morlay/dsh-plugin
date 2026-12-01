@@ -45,6 +45,41 @@ json KV 后端、sqlite 查询与 KV 版投影缓存全部关掉，由 `@morlay/
 - **形状不在这里定义**：配置类型是 `@morlay/session-rdb` 的 `RdbConfig`（sqlite / postgres 两个方言），
   本包的 `Config` 是它的转出；patch 里的默认值与行的默认值由 `row-config.spec.ts` 钉成同一条。
 
+## 哪些值必须写成 `!!js` 表达式
+
+patch 里的 `!!js` 是上游 Loader 的**表达式标量**：值在**运行时**才求值，作用域是这一行的 loader ctx
+（`dshHomePath` / `dshPath` 由上游 app-boot 在挂 Loader 前提供，`process` 是全局）。所以先分清两类值：
+
+- **直接写**（与机器无关）：`type`、`connectionString`、`schema`、`journalMode`、`busyTimeout`、
+  `preparedSessionCacheSize` —— 这些是**你**定的部署参数，跑在哪台机器上都该是同一个值；
+- **必须写 `!!js`**（与机器有关）：`path`，以及任何落在 `<DSH_HOME>` 下的位置 —— 字面路径是**你写这段
+  配置那台机器**的路径，换台机器（容器）就没有它。
+
+最容易踩的一条：
+
+```yaml
+# 反例：把本机路径写死。发布物/别人机器上这个目录不存在，落盘时才发现打不开。
+- id: better-session
+  config:
+    type: sqlite
+    path: /Users/you/.dsh/sessions/dsh.sqlite
+
+# 正例：运行时按这台机器的 DSH_HOME 拼（$DSH_HOME 缺省 ~/.dsh）。
+- id: better-session
+  config:
+    type: sqlite
+    path: !!js dshHomePath('sessions', 'dsh.sqlite')
+```
+
+三条边界：
+
+- **只有 `!!js`，没有 `!js`**：单 `!` 是未知标签，上游解析期就报错（`Unresolved tag: !js`）；
+- **只在 `config` 与 `disabled` 里合法**：`name` / `id` / `inject` 这些元数据保持字面值，表达式在那里是普通真值；
+- **数组值要写成带引号的标量**：`!!js "[...ctx.x.y]"`。
+
+本包的默认值**不需要表达式**：`rows` 里写的是 `config: { type: "sqlite" }`，`path` 省略时落点由运行时的
+`AppEnv.dataDir`（本 bundle 自己用 `dshHomePath()` 给的）决定 —— 构建期不碰任何路径。
+
 ## 配置为什么是 `apply` 的第二参
 
 上游 Loader 把 profile 里这一行的 `config` 作为 **`apply(ctx, config)` 的第二参**交给插件

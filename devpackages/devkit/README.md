@@ -29,6 +29,9 @@ pnpm exec devkit audit [--write]         # 逐包判据 + 根上汇总；--write
   其余等锁），随后按入口聚合成 `dist/<入口>.d.mts`；`just dts` 只是手动重建入口。
 - **清单写回**：顶层 `exports` 以现有清单为底、按入口更新（保留手写面）；`publishConfig.exports` 与 `engines.dsh` 只对 `private: false` 的包写。
 - **bundle**：含 `./dsh-bundle`（源 `src/dsh-bundle.ts`）的包生成 **`dist/cordis.patch.yml`**，清单写 `dsh.bundle.patch = "./dist/cordis.patch.yml"`，并在 `publishConfig.exports` 里加 `./cordis.patch.yml` → `./dist/cordis.patch.yml`（顶层 `exports` 不加这条）；行清单声明在 `dsh-bundle.ts` 的 `rows`。
+- **运行时才算得出的值**：`rows` 里写 `jsExpr(() => dshHomePath())`（本包 `./build` 出口的 `jsExpr`），
+  产物里是上游 Loader 的表达式标量 `!!js dshHomePath()`（**只认 `!!js`，不认 `!js`**），由运行时的 loader ctx 求值；
+  静态值仍是一行 JSON。写值本身（`path: dshHomePath()`）会在构建机上求值并写死进发布物。
 
 ## 审计面
 
