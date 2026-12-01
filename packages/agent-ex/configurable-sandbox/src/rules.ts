@@ -2,6 +2,9 @@
 //
 // 三类前缀：`rw <路径>` 追加可写根、`r- <路径>` 只读、`-- <路径>` 拒绝。路径支持 `{{ env.NAME }}`
 // 与 glob；`rw` 必须是具体路径（可写根没有通配语义）。相对路径相对**会话工作区**解析。
+//
+// 模板里的变量未设置或为空时**按前缀分档**：`rw` / `r-` 是用户想要的能力，跳过该条并点名（可选变量
+// 不该让整份配置失效）；`--` 是用户写下的边界，跳过它就是静默放宽沙箱，所以照旧整份失败。
 import { isAbsolute, resolve, sep } from "node:path";
 import { canonicalPath, writableRoots } from "@morlay/dsh-sandbox/contract";
 import type { SandboxExecutionPolicy } from "@morlay/dsh-sandbox/contract";
@@ -14,16 +17,27 @@ const GLOB_META = /[*?[]/;
 
 const REGEX_META = /[\\^$+.(){}|]/;
 
+/**
+ * 条目里引用了、但变量未设置或为空的变量名（按出现顺序、去重）。
+ *
+ * 「未设置」与「空串」是同一件事（XDG 惯例：空串等于未设），判据只有这一处。
+ * @param value - 条目原文（或任意含模板的文本）。
+ * @param env - 进程环境。
+ * @returns 缺失的变量名；全部有值时是空数组。
+ */
+function unsetEnvNames(value: string, env: NodeJS.ProcessEnv): string[] {
+  const names = [...value.matchAll(ENV_TEMPLATE)].map((match) => match[1] as string);
+  return [...new Set(names)].filter((name) => (env[name] ?? "").length === 0);
+}
+
 export function expandEnvTemplates(value: string, env: NodeJS.ProcessEnv): string {
-  return value.replace(ENV_TEMPLATE, (_match, name: string) => {
-    const resolved = env[name];
-    if (resolved === undefined || resolved.length === 0) {
-      throw new Error(
-        `sandbox rules: "${value}" references the unset environment variable "${name}"`,
-      );
-    }
-    return resolved;
-  });
+  const [missing] = unsetEnvNames(value, env);
+  if (missing !== undefined) {
+    throw new Error(
+      `sandbox rules: "${value}" references the unset environment variable "${missing}"`,
+    );
+  }
+  return value.replace(ENV_TEMPLATE, (_match, name: string) => env[name] as string);
 }
 
 export function globToRegexSource(pattern: string): string {
@@ -67,6 +81,15 @@ export function globToRegexSource(pattern: string): string {
     source += REGEX_META.test(char) ? `\\${char}` : char;
   }
   return source;
+}
+
+/** 被跳过的条目：`rw` / `r-` 引用的变量未设置或为空（`--` 不跳过，走整份失败）。 */
+export interface SkippedAccessEntry {
+  /** 条目原文（前缀 + 路径，空白已归一）。 */
+  readonly entry: string;
+
+  /** 该条目引用到的、未设置或为空的变量名。 */
+  readonly variables: readonly string[];
 }
 
 export interface RuleSource {
@@ -135,17 +158,36 @@ export function parseAccess(input: string | readonly string[] | undefined): Rule
   return { allowWrite, readOnly, deny };
 }
 
+/**
+ * 把 `access` 条目展开成规则源。
+ *
+ * `rw` / `r-` 条目引用的变量未设置或为空 → **跳过该条**并交给 `onSkip`（不静默：调用方据此 warn
+ * 点名变量与条目）；`--` 条目同样情况 → **抛错**（拒绝规则静默消失 = 沙箱静默放宽）。
+ * @param access - 条目（数组或多行文本）。
+ * @param env - 展开模板用的环境（生产传 `process.env`）。
+ * @param onSkip - 每条被跳过的条目的去向；不传等于接受静默跳过，只该出现在测试里。
+ * @returns 展开后的规则源。
+ */
 export function ruleSourceOf(
   access: string | readonly string[] | undefined,
   env: NodeJS.ProcessEnv,
+  onSkip?: (skipped: SkippedAccessEntry) => void,
 ): RuleSource {
   const parsed = parseAccess(access);
-  const expand = (values: readonly string[]): string[] =>
-    values.map((value) => expandEnvTemplates(value, env));
+  const optional = (prefix: "rw" | "r-", values: readonly string[]): string[] =>
+    values.flatMap((value) => {
+      const variables = unsetEnvNames(value, env);
+      if (variables.length === 0) return [expandEnvTemplates(value, env)];
+      onSkip?.({ entry: `${prefix} ${value}`, variables });
+      return [];
+    });
+  // `--` 先展开：一份文件里既有可跳过的条目、又有不能跳过的条目时，只有「整份失效」这一条 warn
+  // 该留下——先报跳过再报退化，读日志的人会以为剩下的规则还在。
+  const deny = parsed.deny.map((value) => expandEnvTemplates(value, env));
   return {
-    allowWrite: expand(parsed.allowWrite),
-    readOnly: expand(parsed.readOnly),
-    deny: expand(parsed.deny),
+    allowWrite: optional("rw", parsed.allowWrite),
+    readOnly: optional("r-", parsed.readOnly),
+    deny,
   };
 }
 

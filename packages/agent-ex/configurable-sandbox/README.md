@@ -22,7 +22,9 @@ runnerCommand = []
 
 文件不存在时本包写一份默认规则：条目已按本机的 `HOME` / `XDG_*` 落成**具体路径**（`XDG_*` 未设时按
 `~/.cache` / `~/.local/state` / `~/.local/share` / `~/.config` 回退，`HOME` 也没有就跳过那几行并 warn 一条），
-所以默认文件里没有模板；你自己写的文件里照旧可以用 `{{ env.NAME }}`——缺变量时整份退化并 warn（不悄悄少一条）。
+所以默认文件里没有模板；你自己写的文件里照旧可以用 `{{ env.NAME }}`——变量未设置或为空时**按前缀分档**：
+`rw` / `r-` 条目**跳过该条并 `warn` 点名**（可选变量不该让整份配置失效，但也不静默少一条），
+`--` 条目**整份退化并 `warn`**（拒绝规则被静默丢掉就是沙箱静默放宽——宁可不生效，也不放宽）。
 
 六个字段都能写，缺的按默认值：`access`（`[]`）、`runnerCommand`（`[]`）、`runnerFailureSignatures`（`[]`）、
 `probeTimeoutMs`（`5000`）、`cwd`（`AppEnv.defaultWorkingDirectory`，即新会话的起始目录）、

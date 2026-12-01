@@ -11,6 +11,7 @@ import {
   isReadOnly,
   parseAccess,
   ruleSourceOf,
+  type SkippedAccessEntry,
   withoutAllowRoots,
   writableRootsWith,
 } from "@morlay/configurable-sandbox";
@@ -87,6 +88,77 @@ describe("expandEnvTemplates", () => {
       /unset environment variable "MISSING"/,
     );
     expect(() => expandEnvTemplates("{{ env.EMPTY }}", { EMPTY: "" })).toThrow(/unset/);
+  });
+});
+
+describe("ruleSourceOf", () => {
+  /** 收集被跳过的条目（生产里这条通道是 SandboxRulesDefault.skip 的 warn）。 */
+  function skippedOf(): { skipped: SkippedAccessEntry[]; onSkip: (s: SkippedAccessEntry) => void } {
+    const skipped: SkippedAccessEntry[] = [];
+    return { skipped, onSkip: (entry) => skipped.push(entry) };
+  }
+
+  test("rw / r- 引用的变量未设置或为空：跳过该条，并点名变量与条目原文", () => {
+    const { skipped, onSkip } = skippedOf();
+    const source = ruleSourceOf(
+      [
+        "rw /cache",
+        "rw {{ env.MISSING }}",
+        "rw {{ env.EMPTY }}",
+        "r- {{ env.CONFIG }}",
+        "r- {{ env.MISSING }}",
+        "-- **/*.pem",
+      ],
+      { EMPTY: "", CONFIG: "/config" },
+      onSkip,
+    );
+    expect(source).toEqual({
+      allowWrite: ["/cache"],
+      readOnly: ["/config"],
+      deny: ["**/*.pem"],
+    });
+    expect(skipped).toEqual([
+      { entry: "rw {{ env.MISSING }}", variables: ["MISSING"] },
+      { entry: "rw {{ env.EMPTY }}", variables: ["EMPTY"] },
+      { entry: "r- {{ env.MISSING }}", variables: ["MISSING"] },
+    ]);
+  });
+
+  test("一条条目引用多个变量时全点名（同一个变量出现多次只报一次）", () => {
+    const { skipped, onSkip } = skippedOf();
+    const source = ruleSourceOf(["rw {{ env.A }}/{{ env.B }}/{{ env.A }}"], {}, onSkip);
+    expect(source.allowWrite).toEqual([]);
+    expect(skipped).toEqual([
+      { entry: "rw {{ env.A }}/{{ env.B }}/{{ env.A }}", variables: ["A", "B"] },
+    ]);
+  });
+
+  test("-- 引用的变量未设置或为空仍然抛错（拒绝规则不许静默消失）", () => {
+    const { skipped, onSkip } = skippedOf();
+    expect(() => ruleSourceOf(["-- {{ env.MISSING }}"], {}, onSkip)).toThrow(
+      /unset environment variable "MISSING"/,
+    );
+    expect(() => ruleSourceOf(["-- {{ env.EMPTY }}"], { EMPTY: "" }, onSkip)).toThrow(/unset/);
+    // 同一份文件里混着 rw 与 -- 时也整份失败：抛错前先报「跳过」会让人以为剩下的规则还在。
+    expect(() => ruleSourceOf(["rw {{ env.MISSING }}", "-- {{ env.GONE }}"], {}, onSkip)).toThrow(
+      /GONE/,
+    );
+    expect(skipped).toEqual([]);
+  });
+
+  test("变量设了照常展开（跳过只发生在未设置或为空时）", () => {
+    const { skipped, onSkip } = skippedOf();
+    const source = ruleSourceOf(
+      ["rw {{ env.CACHE }}", "r- {{ env.CONFIG }}", "-- {{ env.SECRETS }}"],
+      { CACHE: "/cache", CONFIG: "/config", SECRETS: "**/*.pem" },
+      onSkip,
+    );
+    expect(source).toEqual({
+      allowWrite: ["/cache"],
+      readOnly: ["/config"],
+      deny: ["**/*.pem"],
+    });
+    expect(skipped).toEqual([]);
   });
 });
 
