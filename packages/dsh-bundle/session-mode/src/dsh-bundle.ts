@@ -1,23 +1,27 @@
 import { dshHomePath } from "@deepseek-ai/dsh-home-paths";
+import { ToolRegistrationsDefault } from "@morlay/dsh-agent";
 import { bootstrapApplication, configure, type Context, type ProviderEntry } from "@morlay/zephyr";
-import {
-  provideContextAssembler,
-  provideSessionMode,
-  provideSessionModeEndpoints,
-  provideSubagentGuidance,
-} from "@morlay/session-mode";
+import { provideSessionMode, provideSessionModeEndpoints } from "@morlay/session-mode";
 import { AppEnvDefault, provideAppEnv, RemoteHandlersDefault } from "@morlay/zephyr-app";
 
-const providers = (): readonly ProviderEntry[] => [
+/**
+ * 本 bundle 装的行清单。
+ *
+ * 导出只给包内用例看（装配形状是判据）：dsh 运行时从这里只取 `apply` / `name` / `inject` / `rows`。
+ */
+export const providers = (): readonly ProviderEntry[] => [
   // dsh 专属：部署参数与 Remote 路由表在 dsh 的 profile 里没有装配面，由这一层自带。
   // 排最前：后面的行注入它们，按序 mount 才能取到。
   // 部署参数是 dsh 的 home（DSH_HOME）：值由装配层给，AppEnv 自己不去读环境变量。
   ...provideAppEnv(configure(AppEnvDefault, { dataDir: dshHomePath(), profileDir: dshHomePath() })),
   RemoteHandlersDefault,
+  // 注册项读口同样是我们的适配行（能力层的 ToolRegistrationsDefault，读上游 tools 契约背后那一面）：
+  // 本 bundle 的 SessionScope / ToolGuidance / per-agent 行都注入它，dsh 的 profile 里没人装它。
+  ToolRegistrationsDefault,
+  // 上下文装配（通道 + 收口）与子代理说明**已经在 provideSessionMode() 里**，这里不再单独装：
+  // 同名服务注册两次会当场抛 `service "zephyr-…" has been registered`。
   ...provideSessionMode(),
   ...provideSessionModeEndpoints(),
-  ...provideSubagentGuidance(),
-  ...provideContextAssembler(),
 ];
 
 // dsh 行入口：宿主侧（server / host）的行合成一个 cordis 插件；client 是独立出口，不进这里。

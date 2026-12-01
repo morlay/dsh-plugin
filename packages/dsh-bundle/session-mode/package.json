@@ -26,6 +26,7 @@
     "prepublishOnly": "pnpm exec devkit build --filter @morlay/dsh-session-mode-profile"
   },
   "dependencies": {
+    "@morlay/dsh-agent": "workspace:^",
     "@morlay/session-mode": "workspace:^",
     "@morlay/zephyr": "workspace:^",
     "@morlay/zephyr-app": "workspace:^"

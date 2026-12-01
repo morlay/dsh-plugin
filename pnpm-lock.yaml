@@ -1729,6 +1729,9 @@ importers:
       '@deepseek-ai/dsh-home-paths':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/util/home-paths
+      '@morlay/dsh-agent':
+        specifier: workspace:^
+        version: link:../../agent/dsh-agent
       '@morlay/session-mode':
         specifier: workspace:^
         version: link:../../agent-ex/session-mode

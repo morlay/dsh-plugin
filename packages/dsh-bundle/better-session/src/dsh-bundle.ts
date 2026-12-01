@@ -1,15 +1,26 @@
 import { dshHomePath } from "@deepseek-ai/dsh-home-paths";
+import { SessionPersistenceRdb, type RdbConfig } from "@morlay/session-rdb";
 import { bootstrapApplication, configure, type Context, type ProviderEntry } from "@morlay/zephyr";
 import { provideBetterSession, provideSessionBalance } from "@morlay/session-rdb/server";
 import { AppEnvDefault, provideAppEnv, RemoteHandlersDefault } from "@morlay/zephyr-app";
 
-const providers = (): readonly ProviderEntry[] => [
+/**
+ * 本行的配置：会话落盘后端的方言与连接参数。
+ *
+ * 转出 `@morlay/session-rdb` 的 `RdbConfig`，这里**不另定义形状**——行与它的配置同属那个扩展。
+ */
+export type Config = RdbConfig;
+
+const providers = (config?: Config): readonly ProviderEntry[] => [
   // dsh 专属：部署参数与 Remote 路由表在 dsh 的 profile 里没有装配面，由这一层自带。
   // 排最前：后面的行注入它们，按序 mount 才能取到。
   // 部署参数是 dsh 的 home（DSH_HOME）：值由装配层给，AppEnv 自己不去读环境变量。
   ...provideAppEnv(configure(AppEnvDefault, { dataDir: dshHomePath(), profileDir: dshHomePath() })),
   RemoteHandlersDefault,
-  ...provideBetterSession(),
+  // 行配置是调用方的 feature（`configure(实现类, patch)`），不是清单的事：不给 config 时按域默认值（sqlite）装配。
+  ...provideBetterSession(
+    ...(config === undefined ? [] : [configure(SessionPersistenceRdb, config)]),
+  ),
   ...provideSessionBalance(),
 ];
 
@@ -27,10 +38,17 @@ export const inject: readonly string[] = [
   "agents",
 ];
 
-export async function apply(ctx: Context): Promise<() => Promise<void>> {
+/**
+ * 本行的入口：装起整份清单，返回只拆本次装配的 dispose。
+ *
+ * @param ctx - 宿主 ctx。
+ * @param config - profile 里本行的 `config`（上游 Loader 作为第二参传入）；省略时用域默认值（sqlite）。
+ * @returns 拆装配的函数。
+ */
+export async function apply(ctx: Context, config?: Config): Promise<() => Promise<void>> {
   // 多行装配：行与行之间的服务互相可见（令牌表 + 依赖序），并且挂在宿主传入的 ctx 上——
   // dispose 只拆本次装配，不销毁宿主的 ctx。
-  const app = await bootstrapApplication({ providers: providers(), ctx: ctx as never });
+  const app = await bootstrapApplication({ providers: providers(config), ctx: ctx as never });
   return async () => {
     await app.dispose();
   };
