@@ -65,14 +65,6 @@
       }
     },
     {
-      // 测试支撑的**生命周期**（不是 spec 级钩子）：整个文件共用一份环境，不可能写成 per-test fixture。
-      // - dsh-home.ts：在 spec 模块作用域调一次，给整个文件挂 DSH_HOME；
-      "files": ["packages/agent-ex/session-mode/src/__tests__/support/dsh-home.ts"],
-      "rules": {
-        "vitest/no-hooks": "off"
-      }
-    },
-    {
       // fixture 的第一个参数是**依赖对象**：用不到依赖时就是 `async ({}, use) => …`（vitest 的标准写法）。
       // 这里的空对象解构不是笔误，是接口形状，所以不按 no-empty-pattern 报。
       "files": ["**/src/testing/**", "**/testing/index.ts", "**/fixtures.ts", "**/__tests__/**"],

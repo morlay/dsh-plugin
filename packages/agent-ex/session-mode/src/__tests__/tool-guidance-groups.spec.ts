@@ -20,14 +20,13 @@ import {
   type App,
   type OnInit,
 } from "@morlay/zephyr";
-import { RemoteHandlersDefault } from "@morlay/zephyr-app";
+import { AppEnv, RemoteHandlersDefault } from "@morlay/zephyr-app";
+import { createTestingAppEnv } from "@morlay/zephyr-app/testing";
+import { tempDataRoot } from "./support/session-mode-providers.ts";
 import { ToolGuidance } from "@morlay/session-mode";
 import { provideSessionMode } from "@morlay/session-mode";
 import { describe, expect, test } from "@morlay/session-mode/testing";
 import { onTestFinished } from "vitest";
-import { pinDshHome } from "./support/dsh-home.ts";
-
-pinDshHome();
 
 /**
  * 一条带英文描述的工具：汉化之后描述变中文。
@@ -71,6 +70,8 @@ async function boot(groups?: boolean): Promise<App> {
       SkillDefault,
       SeedTools,
       RemoteHandlersDefault,
+      // 数据根是部署值：模式行**必需**注入 `AppEnv`，headless 装配也一样要装一条。
+      { provide: AppEnv, useValue: createTestingAppEnv({ root: tempDataRoot() }) },
       ...(groups === undefined
         ? provideSessionMode()
         : provideSessionMode(configure(ToolGuidance, { groups }))),

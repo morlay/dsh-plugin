@@ -1,6 +1,6 @@
 // 配置文件的读面：把"从哪读、怎么读"变成可注入的依赖。
 //
-// 默认实现读 `{DSH_HOME}/sandbox.toml`；测试注入假件，不碰真实 `$DSH_HOME`。
+// 默认实现读 `<AppEnv.dataDir>/sandbox.toml`；测试注入假件，不碰真实数据根。
 import { Injectable } from "@morlay/zephyr";
 
 @Injectable()

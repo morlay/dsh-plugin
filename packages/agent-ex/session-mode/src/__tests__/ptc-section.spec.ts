@@ -7,11 +7,7 @@ import { apply as applyPtcExecutor } from "@morlay/dsh-ptc";
 import type { TestContext } from "./support/context.ts";
 import { describe, expect, test } from "@morlay/session-mode/testing";
 import { onTestFinished } from "vitest";
-import { pinDshHome } from "./support/dsh-home.ts";
 import { mountSessionModeApp } from "./support/mount-app.ts";
-
-// 用例里的模式定义就是被测输入：把 `{dshHome}/modes/*.toml` 指到空目录，别让开发机上真用户的覆盖参与装配。
-pinDshHome();
 
 describe("PTC 装配：tools:sdk 换成稳定骨架", () => {
   test("section 里是 describe_tool 骨架，没有全量 ToolArgsMap", async () => {

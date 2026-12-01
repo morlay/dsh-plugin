@@ -102,7 +102,9 @@ const UNGATED_SECTIONS: readonly string[] = [
   // 这两条行的工具本部署不装，提示段归部署级、不归模式通道管。
   "plan:status",
   "timeline:planning",
-  // alpha.3 起 PTC 根的 SDK 正文由上游 `ptc-tool-registry` 自己注册（`tools:sdk`），不归本包的通道管。
+  // PTC 的 SDK 段（`tools:sdk`）由上游 `ptc-tool-registry` 注册、本包再**改写它的正文**（`ptc-sdk.ts` 的
+  // `replaceToolsSdk`：换成字节稳定的骨架 + 按需 `describe_tool`）；这条 section 由 `DEFAULT_KEEP` 留住再改写，
+  // 所以不归「组回收 / 通道丢弃」两支管。
   "tools:sdk",
   // IM 实验行（`experimental/im`）的工具说明：本部署不装那条行。
   "tool:im",

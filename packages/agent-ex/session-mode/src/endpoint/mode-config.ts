@@ -1,4 +1,4 @@
-// 模式配置的唯一模型：与 `{dshHome}/modes/<id>.toml` 同构，也是面板与 wire 上走的那一份。
+// 模式配置的唯一模型：与 `<AppEnv.dataDir>/modes/<id>.toml` 同构，也是面板与 wire 上走的那一份。
 // 字段全部必填（`defaultModel` 除外）：读进来的部分配置先归一到这个形状，下游才不会读到 `undefined`。
 
 export type SessionModeRole = "main" | "subagent";

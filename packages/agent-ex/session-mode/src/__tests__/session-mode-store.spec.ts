@@ -1,4 +1,4 @@
-// `session_mode` 域的读写：真 json 后端 + 临时 `DSH_HOME`，关掉再开读回来一致，坏记录不阻断。
+// `session_mode` 域的读写：真 json 后端 + 临时数据根，关掉再开读回来一致，坏记录不阻断。
 //
 // 装法照 `dsh-storage/src/__tests__/storage.spec.ts`：真 hub + 真域行 + 真 json 后端（只在临时目录落盘）。
 // 被测的是本包的域声明与三个动作（`read` / `write` / `remove`），中间没有替身。

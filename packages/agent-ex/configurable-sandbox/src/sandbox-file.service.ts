@@ -1,4 +1,4 @@
-// 默认读面：`{DSH_HOME}/sandbox.toml`。
+// 默认读面：`<AppEnv.dataDir>/sandbox.toml`。
 //
 // **文件不存在就写一份默认的**：沙箱的规则不是「空着也能用」——一条 `rw` 都没有时只有工作区可写，
 // 症状是 agent-browser 起不来、`XDG_CACHE_HOME` 写不进去。第一次启动就把可用集合落到文件里，
@@ -7,14 +7,26 @@
 // 写失败（只读盘、权限）**不影响启动**：内置那份规则仍然生效（读面返回它），只记一条警告——
 // 规则面缺失是产品问题，文件写不进去是环境问题，不该把启动挡住。
 import { readFile, writeFile } from "node:fs/promises";
-import { dshHomePath } from "@morlay/zephyr-app";
+import { join } from "node:path";
+import { AppEnv } from "@morlay/zephyr-app";
 import { inject, Injectable, Logger } from "@morlay/zephyr";
 import { SandboxFile } from "./contract/sandbox-file.contract.ts";
 import { DEFAULT_SANDBOX_TOML } from "./defaults.ts";
 
 @Injectable()
 export class SandboxFileDefault extends SandboxFile {
-  readonly path = dshHomePath("sandbox.toml");
+  /**
+   * 数据根：`AppEnv` 是**唯一**来源（部署值由装配面给，包内不读进程环境）。
+   *
+   * 路径必须是 getter：字段初始化那一刻 `inject(AppEnv)` 还是注入占位，把路径在那里算死就永远
+   * 拿到占位值（同包 `SandboxRulesDefault` 的惰性状态同一条理由）。
+   */
+  private readonly appEnv = inject(AppEnv);
+
+  /** 配置文件路径：`<dataDir>/sandbox.toml`。 */
+  get path(): string {
+    return join(this.appEnv.values.dataDir, "sandbox.toml");
+  }
 
   private readonly logger = inject.optional(Logger);
 

@@ -1,14 +1,14 @@
 # @morlay/configurable-sandbox
 
 可配置沙箱：替换官方进程沙箱（`ctx.sandbox`）与文件围栏（`ctx.fs`），在官方语义之上叠加额外可写根、
-只读根与拒绝项；规则来自 `{DSH_HOME}/sandbox.toml`，启动时读一次。
+只读根与拒绝项；规则来自 `<AppEnv.dataDir>/sandbox.toml`（数据根源只有 `AppEnv` 一个），启动时读一次。
 
 ## 用法
 
 装配函数是 `provideConfigurableSandbox()`（`./`）；它替换官方 `SandboxDefault`（`ctx.sandbox`）与
 `FsSandbox`（`ctx.fs`）两个实现。装配清单不在本包。
 
-规则写在 `{DSH_HOME}/sandbox.toml`（**一行一条**，注释用 `#`）：
+规则写在 `<AppEnv.dataDir>/sandbox.toml`（**一行一条**，注释用 `#`）：
 
 ```toml
 access = [

@@ -1,23 +1,21 @@
 // 会话级三态是**真实写面**：`setItemState` 之后，这个会话的工具面必须立刻变（不需要等下一次装配）。
 // 这条用例盯的正是"写面只更新了状态、没有重装收口"那类 bug（`installFor` 的幂等判断）。
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseToml } from "@morlay/zephyr-app";
 import { SessionId } from "@morlay/dsh-session/contract";
 import { assembleContextFor, defineTool, type Agent } from "@morlay/dsh-agent/contract";
 import type { TestContext } from "./support/context.ts";
 import { describe, expect, test } from "@morlay/session-mode/testing";
-import { onTestFinished, vi } from "vitest";
+import { onTestFinished } from "vitest";
 import { asModeConfig, type ModeConfig } from "@morlay/session-mode";
 // 装配入口是 `bootstrapApplication` + `app.get(Token)`：一次 bootstrap 拿到真 cordis 根 ctx（`App.ctx`），
 // 卸载走 `app.dispose()`。为什么不再有「逐行挂」的第二套内核：它与 `bootstrapApplication` 里的装配重复，
 // 而且总会新起一个根 ctx，与「复用同一个 ctx」的用法冲突。
-import { pinDshHome } from "./support/dsh-home.ts";
 import { mountSessionModeApp } from "./support/mount-app.ts";
-
-// 用例里的模式定义就是被测输入：把 `{dshHome}/modes/*.toml` 指到空目录，别让开发机上真用户的覆盖参与装配。
-pinDshHome();
+// 用户模式的落盘根是部署值（`AppEnv.dataDir`）：要读写的用例自己给一份 `tempDataRoot()`，
+// 装配出来的那行落在同一个根下——不再靠进程环境里的 `DSH_HOME` 兜。
+import { tempDataRoot } from "./support/session-mode-providers.ts";
 
 function modeOf(name: string, overrides: Partial<ModeConfig> = {}): ModeConfig {
   return {
@@ -83,9 +81,6 @@ function visibleTools(ctx: TestContext, agent: Agent): string[] {
 
 describe("会话级三态改的是真实工具面", () => {
   test("禁止一个工具后它立刻不可见，回到默认后恢复", async () => {
-    const home = await mkdtemp(join(tmpdir(), "dsh-modes-"));
-    onTestFinished(() => rm(home, { recursive: true, force: true }));
-    vi.stubEnv("DSH_HOME", home);
     const { ctx, agent } = await mount();
     expect(visibleTools(ctx, agent)).toEqual(["bash", "read"]);
 
@@ -106,9 +101,6 @@ describe("会话级三态改的是真实工具面", () => {
   });
 
   test("模式默认禁掉一组后，三态可以单独把它放回来", async () => {
-    const home = await mkdtemp(join(tmpdir(), "dsh-modes-"));
-    onTestFinished(() => rm(home, { recursive: true, force: true }));
-    vi.stubEnv("DSH_HOME", home);
     const { app, ctx } = await mountSessionModeApp({
       systemPrompt: { includeHarnessIdentity: false, personaPrefix: "部署级提示词。" },
       modes: {
@@ -140,11 +132,11 @@ describe("会话级三态改的是真实工具面", () => {
 
 describe("另存为写回的是完整定义（含系统提示词）", () => {
   test("persona / 名单 / 开关都进 modes[code]", async () => {
-    const home = await mkdtemp(join(tmpdir(), "dsh-modes-"));
-    onTestFinished(() => rm(home, { recursive: true, force: true }));
-    vi.stubEnv("DSH_HOME", home);
+    // 写面落在 `AppEnv.dataDir`：读面必须看同一个根，否则这条用例只会读到「没写出来」。
+    const dataRoot = tempDataRoot();
     const { app, ctx } = await mountSessionModeApp({
       systemPrompt: { includeHarnessIdentity: false, personaPrefix: "部署级提示词。" },
+      dataRoot,
       modes: {
         default: "coding",
         modes: {
@@ -169,7 +161,9 @@ describe("另存为写回的是完整定义（含系统提示词）", () => {
 
     await ctx.sessionModes.saveAsNewMode(agent.session.id, "custom", "自定义");
 
-    const written = parseToml(await readFile(join(home, "modes", "custom.toml"), "utf8")) as Record<
+    const written = parseToml(
+      await readFile(join(dataRoot, "modes", "custom.toml"), "utf8"),
+    ) as Record<
       string,
       unknown
     >;
@@ -181,9 +175,6 @@ describe("另存为写回的是完整定义（含系统提示词）", () => {
 
 describe("自定义模式的系统提示词", () => {
   test("切到另存为出来的模式后，persona 进入系统提示词", async () => {
-    const home = await mkdtemp(join(tmpdir(), "dsh-modes-"));
-    onTestFinished(() => rm(home, { recursive: true, force: true }));
-    vi.stubEnv("DSH_HOME", home);
     const { app, ctx } = await mountSessionModeApp({
       systemPrompt: { includeHarnessIdentity: false, personaPrefix: "部署级提示词。" },
       modes: {
@@ -208,12 +199,14 @@ describe("自定义模式的系统提示词", () => {
   });
 });
 
-describe("保存为默认 / 删除（写 {dshHome}/modes/*.toml）", () => {
+describe("保存为默认 / 删除（写 <AppEnv.dataDir>/modes/*.toml）", () => {
   async function mountWith(
+    dataRoot: string,
     modes: Record<string, ModeConfig>,
   ): Promise<{ ctx: TestContext; agent: Agent }> {
     const { app, ctx } = await mountSessionModeApp({
       systemPrompt: { includeHarnessIdentity: false, personaPrefix: "部署级提示词。" },
+      dataRoot,
       modes: { default: "coding", modes },
     });
     onTestFinished(() => app.dispose());
@@ -225,16 +218,16 @@ describe("保存为默认 / 删除（写 {dshHome}/modes/*.toml）", () => {
   }
 
   test("保存为默认写回当前生效配置，且当前会话的覆盖保留", async () => {
-    const home = await mkdtemp(join(tmpdir(), "dsh-modes-"));
-    onTestFinished(() => rm(home, { recursive: true, force: true }));
-    vi.stubEnv("DSH_HOME", home);
-    const { ctx, agent } = await mountWith({
+    const dataRoot = tempDataRoot();
+    const { ctx, agent } = await mountWith(dataRoot, {
       coding: modeOf("编码模式", { persona: { prefix: "原提示词。", suffix: "" } }),
     });
     await ctx.sessionModes.setModePatch(agent.session.id, { instructions: false });
     await ctx.sessionModes.saveAsDefault(agent.session.id);
 
-    const written = parseToml(await readFile(join(home, "modes", "coding.toml"), "utf8")) as Record<
+    const written = parseToml(
+      await readFile(join(dataRoot, "modes", "coding.toml"), "utf8"),
+    ) as Record<
       string,
       unknown
     >;
@@ -246,15 +239,13 @@ describe("保存为默认 / 删除（写 {dshHome}/modes/*.toml）", () => {
   });
 
   test("删除一个模式后它会从 modes 目录移除，会话回到部署默认", async () => {
-    const home = await mkdtemp(join(tmpdir(), "dsh-modes-"));
-    onTestFinished(() => rm(home, { recursive: true, force: true }));
-    vi.stubEnv("DSH_HOME", home);
-    const { ctx, agent } = await mountWith({
+    const dataRoot = tempDataRoot();
+    const { ctx, agent } = await mountWith(dataRoot, {
       coding: modeOf("编码模式"),
       custom: modeOf("自定义"),
     });
     await ctx.sessionModes.saveAsNewMode(agent.session.id, "extra", "额外");
-    expect(await readFile(join(home, "modes", "extra.toml"), "utf8")).toContain("name");
+    expect(await readFile(join(dataRoot, "modes", "extra.toml"), "utf8")).toContain("name");
 
     // 本行的会话事件不在上游 `SessionEventMap` 里：写入的边界在这里断言一次。
     (agent.session.append as (type: string, data: unknown) => unknown)("session-mode/selected", {
@@ -264,7 +255,7 @@ describe("保存为默认 / 删除（写 {dshHome}/modes/*.toml）", () => {
     const fallback = await ctx.sessionModes.deleteMode(agent.session.id);
 
     expect(fallback).toBe("coding");
-    await expect(readFile(join(home, "modes", "extra.toml"), "utf8")).rejects.toThrow();
+    await expect(readFile(join(dataRoot, "modes", "extra.toml"), "utf8")).rejects.toThrow();
     const state = await ctx.sessionModes.activeState(agent.session.id);
     expect(state?.mode.id).toBe("coding");
   });
@@ -272,9 +263,6 @@ describe("保存为默认 / 删除（写 {dshHome}/modes/*.toml）", () => {
 
 describe("会话覆盖的恢复（文件持久化）", () => {
   test("写进 modes/sessions 的覆盖会在进入会话时读回来", async () => {
-    const home = await mkdtemp(join(tmpdir(), "dsh-modes-"));
-    onTestFinished(() => rm(home, { recursive: true, force: true }));
-    vi.stubEnv("DSH_HOME", home);
     const { ctx, agent } = await mount();
     await ctx.sessionModes.applyConfig(agent.session.id, {
       ...asModeConfig(ctx.sessionModes.modeOfSession(agent.session), true),
@@ -289,9 +277,6 @@ describe("会话覆盖的恢复（文件持久化）", () => {
 
 describe("组引用的会话覆盖与配置写入", () => {
   test("applyConfig 传组引用 null 只清会话覆盖，配置里的组引用仍在", async () => {
-    const home = await mkdtemp(join(tmpdir(), "dsh-modes-"));
-    onTestFinished(() => rm(home, { recursive: true, force: true }));
-    vi.stubEnv("DSH_HOME", home);
     const { app, ctx } = await mountSessionModeApp({
       systemPrompt: { includeHarnessIdentity: false, personaPrefix: "部署级提示词。" },
     });
@@ -347,9 +332,6 @@ async function mountPtc(): Promise<{ ctx: TestContext; agent: Agent }> {
 
 describe("tools_describe：PTC 程序里现取某组 d.ts", () => {
   test("group=fs 时返回 tools 上的 fs 组成员声明", async () => {
-    const home = await mkdtemp(join(tmpdir(), "dsh-modes-"));
-    onTestFinished(() => rm(home, { recursive: true, force: true }));
-    vi.stubEnv("DSH_HOME", home);
     const { ctx, agent } = await mountPtc();
     const batch = await ctx.tools.execute({
       calls: [
@@ -368,9 +350,6 @@ describe("tools_describe：PTC 程序里现取某组 d.ts", () => {
   });
 
   test("MCP 那种带 `-` 的工具名写成引号键，并提示用索引访问", async () => {
-    const home = await mkdtemp(join(tmpdir(), "dsh-modes-"));
-    onTestFinished(() => rm(home, { recursive: true, force: true }));
-    vi.stubEnv("DSH_HOME", home);
     const { ctx, agent } = await mountPtc();
     const batch = await ctx.tools.execute({
       calls: [
@@ -393,9 +372,6 @@ describe("tools_describe：PTC 程序里现取某组 d.ts", () => {
   });
 
   test("不带 group 时返回分组清单", async () => {
-    const home = await mkdtemp(join(tmpdir(), "dsh-modes-"));
-    onTestFinished(() => rm(home, { recursive: true, force: true }));
-    vi.stubEnv("DSH_HOME", home);
     const { ctx, agent } = await mountPtc();
     const batch = await ctx.tools.execute({
       calls: [

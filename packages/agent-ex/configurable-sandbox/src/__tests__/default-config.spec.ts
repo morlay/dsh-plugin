@@ -1,4 +1,4 @@
-// 默认读面：`{DSH_HOME}/sandbox.toml` 不存在时**创建**一份可用的默认规则。
+// 默认读面：`<AppEnv.dataDir>/sandbox.toml` 不存在时**创建**一份可用的默认规则。
 //
 // 判据不是「文件被写了」而是「写出来的东西真能用」：那份内容交给规则层要能解析出源部署那八条
 // （`rw /tmp`、agent-browser、三个 XDG 可写、XDG 配置只读、mise 配方与私钥拒绝）。
@@ -15,11 +15,10 @@ import { describe, expect, test } from "@morlay/zephyr/testing";
 import { onTestFinished } from "vitest";
 import { SandboxFileDefault } from "../sandbox-file.service.ts";
 
-/** 把 `DSH_HOME` 指到一个空目录（用例不依赖开发机上的配置）。 */
+/** 一个空的数据根（用例不依赖开发机上的配置）：`AppEnv.dataDir` 指到它。 */
 async function emptyHome(): Promise<string> {
   const home = await mkdtemp(join(tmpdir(), "sandbox-home-"));
   onTestFinished(() => rm(home, { recursive: true, force: true }));
-  process.env["DSH_HOME"] = home;
   return home;
 }
 

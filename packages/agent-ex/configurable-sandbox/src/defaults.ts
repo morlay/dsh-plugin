@@ -1,4 +1,4 @@
-// 默认的 `{DSH_HOME}/sandbox.toml`：文件不存在时写这一份，用户照着改。
+// 默认的 `<AppEnv.dataDir>/sandbox.toml`：文件不存在时写这一份，用户照着改。
 //
 // 内容与源部署（`@morlay/sandbox-profile` 的 patch）**逐条一致**——那些条目是「本机真跑得起来」的
 // 最小集合：临时目录可写、agent-browser 与 XDG 的缓存/状态/数据可写、XDG 配置只读、

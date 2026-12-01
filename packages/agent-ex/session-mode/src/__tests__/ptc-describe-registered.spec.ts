@@ -10,9 +10,6 @@ import { sessionModeTestProviders } from "./support/session-mode-providers.ts";
 import { describe, expect, test } from "@morlay/session-mode/testing";
 import { installPtcRoot, type PtcScope } from "./support/fake-ptc-root.ts";
 import { onTestFinished } from "vitest";
-import { pinDshHome } from "./support/dsh-home.ts";
-
-pinDshHome();
 
 /** 一条只为占位的工具：`describe_tool` 的 entries 从注册表现取。 */
 function toolOf(name: string) {

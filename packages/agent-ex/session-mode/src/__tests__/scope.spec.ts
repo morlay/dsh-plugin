@@ -15,11 +15,7 @@ import { ContextAssembler, type AssemblerEntries } from "../contract/context-ass
 // 装配入口是 `bootstrapApplication` + `app.get(Token)`：一次 bootstrap 拿到真 cordis 根 ctx（`App.ctx`），
 // 卸载走 `app.dispose()`。为什么不再有「逐行挂」的第二套内核：它与 `bootstrapApplication` 里的装配重复，
 // 而且总会新起一个根 ctx，与「复用同一个 ctx」的用法冲突。
-import { pinDshHome } from "./support/dsh-home.ts";
 import { mountSessionModeApp } from "./support/mount-app.ts";
-
-// 用例里的模式定义就是被测输入：把 `{dshHome}/modes/*.toml` 指到空目录，别让开发机上真用户的覆盖参与装配。
-pinDshHome();
 
 // 一个模式定义：只有收口要的那几项（两份名单、`instructions` / `runtimeContext`）在用例里写出来。
 // 源形状允许省略字段，本仓的 `ModeConfig` 是归一化之后的形状：这里按实现的默认补齐（spec 只提供输入）。

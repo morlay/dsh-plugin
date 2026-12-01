@@ -8,9 +8,12 @@ import { loopTestProviders } from "@morlay/dsh-agent-loop/testing";
 import { SystemPromptDefault } from "@morlay/dsh-agent";
 import { describe, expect, test } from "@morlay/session-mode/testing";
 import { onTestFinished } from "vitest";
+import { AppEnv } from "@morlay/zephyr-app";
+import { createTestingAppEnv } from "@morlay/zephyr-app/testing";
 import { RULES_TEXT } from "@morlay/session-mode";
 import { provideSessionMode } from "@morlay/session-mode";
 import { ContextChannel } from "../context-assembler.provide.ts";
+import { tempDataRoot } from "./support/session-mode-providers.ts";
 
 async function mount(config: { readonly suppress?: readonly string[] } = {}) {
   const app = await bootstrapApplication({
@@ -19,6 +22,8 @@ async function mount(config: { readonly suppress?: readonly string[] } = {}) {
       ...loopTestProviders({
         systemPrompt: { includeHarnessIdentity: false, personaPrefix: "你是一个编码专家。" },
       }),
+      // 数据根是部署值：模式行**必需**注入 `AppEnv`（用户模式定义落在它下面），headless 也一样。
+      { provide: AppEnv, useValue: createTestingAppEnv({ root: tempDataRoot() }) },
       // 装配行那一行：通道的 config 就是 `keep` / `suppress` / `replace`。
       ...provideSessionMode(configure(ContextChannel, config)),
     ],

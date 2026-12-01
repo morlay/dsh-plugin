@@ -4,7 +4,7 @@
 // - 官方两行在位时（对照组）两个令牌是官方实现，装配也起得来——证明 `without` 确实换掉了东西；
 // - 只剔掉一个实现时，另一个仍由官方兑现（`without` 按实现类定位，不误伤）；
 // - 本包清单里每一行都能被 `without` 定位（装配面要能按需剔）。
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FileSystem, LocalFileSystem } from "@morlay/dsh-fs";
@@ -14,6 +14,7 @@ import {
   ConfigurableFsSandbox,
   ConfigurableSandbox,
   ConfigurableSandboxProvider,
+  SandboxFile,
   SandboxFileDefault,
   SandboxRulesDefault,
   SandboxRuntimeContexts,
@@ -77,25 +78,33 @@ describe("装配面", () => {
     expect(app.get(FileSystem)).toBeInstanceOf(LocalFileSystem);
   });
 
-  test("不带 feature 的 provideConfigurableSandbox() 也起得来（默认读面写 DSH_HOME）", async () => {
+  test("不带 feature 的 provideConfigurableSandbox() 也起得来（默认读面写 AppEnv.dataDir）", async () => {
     const dir = await workspaceRoot();
-    // `SandboxFileDefault` 读 `{DSH_HOME}/sandbox.toml`：把这台机器的 home 指到临时目录，用例不依赖开发机配置。
-    const previous = process.env["DSH_HOME"];
-    process.env["DSH_HOME"] = dir;
-    try {
-      const app = await boot([
-        ...policyOf(dir),
-        { provide: AppEnv, useValue: createTestingAppEnv({ root: dir }) },
-        ...provide([SandboxDefault, FsSandbox])(without(SandboxDefault), without(FsSandbox)),
-        ...provideConfigurableSandbox(),
-      ]);
+    // 数据根由 `AppEnv` 给：`SandboxFileDefault` 读 `<dataDir>/sandbox.toml`，不碰进程环境。
+    const app = await boot([
+      ...policyOf(dir),
+      { provide: AppEnv, useValue: createTestingAppEnv({ root: dir }) },
+      ...provide([SandboxDefault, FsSandbox])(without(SandboxDefault), without(FsSandbox)),
+      ...provideConfigurableSandbox(),
+    ]);
 
-      expect(app.get(Sandbox)).toBeInstanceOf(ConfigurableSandboxProvider);
-      expect(app.get(FileSystem)).toBeInstanceOf(ConfigurableFileSystem);
-    } finally {
-      if (previous === undefined) Reflect.deleteProperty(process.env, "DSH_HOME");
-      else process.env["DSH_HOME"] = previous;
-    }
+    expect(app.get(Sandbox)).toBeInstanceOf(ConfigurableSandboxProvider);
+    expect(app.get(FileSystem)).toBeInstanceOf(ConfigurableFileSystem);
+  });
+
+  test("默认读面把 sandbox.toml 落在 AppEnv.dataDir 下，不是 ~/.dsh", async () => {
+    const dir = await workspaceRoot();
+    const app = await boot([
+      ...policyOf(dir),
+      { provide: AppEnv, useValue: createTestingAppEnv({ root: dir }) },
+      ...provide([SandboxDefault, FsSandbox])(without(SandboxDefault), without(FsSandbox)),
+      ...provideConfigurableSandbox(),
+    ]);
+
+    // 判据是**路径本身**，不是「文件被写了」：写对了地方才算数据根换过来了。
+    expect(app.get(SandboxFile).path).toBe(join(dir, "sandbox.toml"));
+    await app.get(SandboxFile).read();
+    await expect(readFile(join(dir, "sandbox.toml"), "utf8")).resolves.toContain("rw /tmp");
   });
 
   test("本包清单里每一行都能被 without 定位（装配面按需剔）", () => {

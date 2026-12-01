@@ -1,4 +1,4 @@
-// 模式定义的真源：内置三个模式（`{dshHome}/modes/*.toml` 覆盖同 id 的那份）。
+// 模式定义的真源：内置三个模式（`<AppEnv.dataDir>/modes/*.toml` 覆盖同 id 的那份）。
 // 行清单不由本包持有：会话挂着的 agent preset 提供工具，`allowTools` 只在这之上收窄——留空就是不收窄。
 import type { PolicyName } from "./endpoint/session-mode-shapes.ts";
 

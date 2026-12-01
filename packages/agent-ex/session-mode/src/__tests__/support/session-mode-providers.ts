@@ -10,6 +10,12 @@ import {
   type ProviderList,
 } from "@morlay/zephyr";
 import { loopTestProviders } from "@morlay/dsh-agent-loop/testing";
+import { AppEnv } from "@morlay/zephyr-app";
+import { createTestingAppEnv } from "@morlay/zephyr-app/testing";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { onTestFinished } from "vitest";
 import { StorageJsonDefault, provideStorage, provideStorageJson } from "@morlay/dsh-storage";
 import { StorageDomain } from "@morlay/dsh-storage/contract";
 import { provideSessionMode } from "../../session-mode.provide.ts";
@@ -35,6 +41,13 @@ export interface SessionModeTestOptions {
    * `{ domain }` 把域换成一个替身（写失败这类用例用它）。不写就是**没有存储域**（headless 形态）。
    */
   readonly storage?: { readonly root: string } | { readonly domain: object };
+  /**
+   * 数据根（`AppEnv.dataDir`）：用户模式定义落在 `<dataRoot>/modes`。
+   *
+   * 省略时开一份临时目录（见 {@link tempDataRoot}）：`SessionModeDefault` 是**必需**注入
+   * `AppEnv`（用户数据静默丢比装配期报错难查得多），所以无论要不要读用户模式，装配都得有一条。
+   */
+  readonly dataRoot?: string;
 }
 
 /**
@@ -56,8 +69,24 @@ function storageProviders(option: SessionModeTestOptions["storage"]): ProviderEn
 }
 
 /**
+ * 一份临时数据根（`AppEnv.dataDir` 的替身）。
+ *
+ * 同步建目录：`sessionModeTestProviders` 的调用点大多在 `providers:` 字面量里，拿不到 await；
+ * 清理挂在本用例的 `onTestFinished` 上（因此只能在 test 体内调）。
+ * @returns 空的数据根目录。
+ */
+export function tempDataRoot(): string {
+  // 装配清单（`ProviderList`）是**同步值**：`sessionModeTestProviders()` 与它的 `providers:` 调用点都拿不到 await。
+  // oxlint-disable-next-line node/no-sync -- 同上：一处 mkdtemp，不进热路径，异步化会把整条装配链改成 Promise。
+  const root = mkdtempSync(join(tmpdir(), "session-mode-data-"));
+  // oxlint-disable-next-line node/no-sync -- `onTestFinished` 的回调在卸载阶段同步执行；`rmSync` 才保证目录在 worker 退出前删掉。
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+  return root;
+}
+
+/**
  * headless 层的测试装配清单。
- * @param options - 通道 / 工具说明 / 提示词的覆盖。
+ * @param options - 通道 / 工具说明 / 提示词 / 数据根的覆盖。
  * @returns 条目清单。
  */
 export function sessionModeTestProviders(options: SessionModeTestOptions = {}): ProviderList {
@@ -89,6 +118,8 @@ export function sessionModeTestProviders(options: SessionModeTestOptions = {}): 
   // 存储域排在模式行之前装：`SessionModeDefault` 的 `inject.optional(StorageDomain)` 因此解析到真实现。
   return [
     ...base,
+    // 数据根是部署值：测试直接给值（`modes/*.toml` 与 storages 都落在它下面）。
+    { provide: AppEnv, useValue: createTestingAppEnv({ root: options.dataRoot ?? tempDataRoot() }) },
     ...replacement,
     ...storageProviders(options.storage),
     ...provideSessionMode(...features),

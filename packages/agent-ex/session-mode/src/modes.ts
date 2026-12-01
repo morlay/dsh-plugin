@@ -26,7 +26,7 @@ export interface ModeInput {
   readonly preset?: string;
 }
 
-// 一份模式输入 → 归一化后的形状（每个字段都有值）：内置默认与 `{dshHome}/modes/*.toml` 覆盖都走这条。
+// 一份模式输入 → 归一化后的形状（每个字段都有值）：内置默认与 `<AppEnv.dataDir>/modes/*.toml` 覆盖都走这条。
 export function normalizeMode(input: ModeInput): ModeConfig {
   const allowTools = [...(input.allowTools ?? [])];
   const denyTools = [...(input.denyTools ?? [])];

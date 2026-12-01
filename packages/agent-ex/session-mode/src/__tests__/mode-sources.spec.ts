@@ -1,4 +1,4 @@
-// 内置默认模式（`{dshHome}/modes/*.toml` 缺省时的那三份）的会话级扩展：名单、开关与 policy 拦截。
+// 内置默认模式（`<AppEnv.dataDir>/modes/*.toml` 缺省时的那三份）的会话级扩展：名单、开关与 policy 拦截。
 // 这些事实原本由 bundle 的 `patch.spec.ts` 断言行 config——模式定义收敛到 TOML 之后，行 config 只带 `default`，
 // 判据搬到这里（能力的 home 在能力包）。
 import { describe, expect, test } from "@morlay/session-mode/testing";

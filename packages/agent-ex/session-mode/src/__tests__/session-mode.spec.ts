@@ -32,10 +32,6 @@ import {
   type SessionModeProviderConfig,
   type SessionModeRole,
 } from "@morlay/session-mode";
-import { pinDshHome } from "./support/dsh-home.ts";
-
-// 用例里的模式定义就是被测输入：把 `{dshHome}/modes/*.toml` 指到空目录，别让开发机上真用户的覆盖参与装配。
-pinDshHome();
 
 // 归一化之后的形状（schema 填好了每个字段）——`apply` 收到的就是它。
 const CONFIG = {
@@ -127,7 +123,7 @@ async function mount(
   return { ctx, agent: handle.agent };
 }
 
-// 模式定义收敛到 `{dshHome}/modes/*.toml` 之后，行 config 只带 `default`：内置默认必须在**构造期校验之前**就位，
+// 模式定义收敛到 `<AppEnv.dataDir>/modes/*.toml` 之后，行 config 只带 `default`：内置默认必须在**构造期校验之前**就位，
 // 否则装配会在 `modes must declare at least one mode` 上直接失败（整行不激活，GUI 起不来）。
 // 切模式 = 同一实例上的第二次 `apply`：旧的必须**同步**收干净，否则第二次注册会撞
 // `tool "describe_tool" is already registered in this scope`（线上 409 就是这条）。

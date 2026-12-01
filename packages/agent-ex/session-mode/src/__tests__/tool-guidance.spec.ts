@@ -13,14 +13,11 @@ import { sessionModeTestProviders } from "./support/session-mode-providers.ts";
 import { describe, expect, test } from "@morlay/session-mode/testing";
 import { onTestFinished } from "vitest";
 import type { UserMessage } from "@morlay/dsh-agent/contract";
-import { pinDshHome } from "./support/dsh-home.ts";
 
 /** cordis 的瀑布面（`TestContext` 的类型面不含它，那是模块增强）。 */
 interface CordisBus {
   waterfall<R>(name: string, ...args: unknown[]): R;
 }
-
-pinDshHome();
 
 /** 一条带英文描述与参数说明的工具：汉化之后这两处都不该留原样。 */
 function readTool() {

@@ -1,4 +1,4 @@
-// 会话模式的默认实现：模式清单（config 的纯数据 + `{dshHome}/modes/*.toml` 覆盖）、按会话的选择、
+// 会话模式的默认实现：模式清单（config 的纯数据 + `<AppEnv.dataDir>/modes/*.toml` 覆盖）、按会话的选择、
 // 把一份模式定义落到该会话上（persona + 收口 + 默认模型兜底）。
 import type { Agent, LlmCallConfig } from "@morlay/dsh-agent/contract";
 import { modelSelectionProjectionDefinition } from "@morlay/dsh-agent/contract";
@@ -8,6 +8,7 @@ import type { ProjectionHandle } from "@morlay/dsh-session/contract";
 import { AgentDirectory } from "@morlay/dsh-agent";
 import { SessionProjectionStore, SessionStore } from "@morlay/dsh-session";
 import { SessionId } from "@morlay/dsh-session/endpoint";
+import { AppEnv } from "@morlay/zephyr-app";
 import { inject, Injectable, Logger, type Context, type OnInit } from "@morlay/zephyr";
 import { SessionMode } from "./contract/session-mode.contract.ts";
 import { SessionScope } from "./contract/session-scope.contract.ts";
@@ -89,6 +90,11 @@ export class SessionModeDefault extends SessionMode implements OnInit {
 
   private readonly scope = inject(SessionScope);
 
+  //
+  // 用户模式的落盘根：`AppEnv` 是**唯一**来源（部署值由装配面给，包内不读进程环境）。
+  // **必需注入**而不是 optional：`modes/*.toml` 是用户数据，headless 下静默丢比装配期报错难查得多。
+  private readonly appEnv = inject(AppEnv);
+
   // 装配时的配置快照：改这两项靠重挂，已运行会话不自动换定义。
   private readonly config: Required<SessionModeProviderConfig>;
 
@@ -151,6 +157,18 @@ export class SessionModeDefault extends SessionMode implements OnInit {
     return this.config.default;
   }
 
+  /**
+   * 数据根（`AppEnv.dataDir`）：用户模式落在它下面的 `modes/`。
+   *
+   * `modes/` 那一段由 `mode-store` 拼（`modesDir(root)`）：这一层只给根，**不再自己拼一次**——
+   * 两处都拼 `modes` 就落成 `<dataDir>/modes/modes`，写面读面各看一棵树。
+   * 方法而不是字段：这一行读的是**注入之后**的 `AppEnv`，字段初始化期它还是占位。
+   * @returns 数据根目录。
+   */
+  private dataRoot(): string {
+    return this.appEnv.values.dataDir;
+  }
+
   async onInit(ctx: Context): Promise<void> {
     const domain = this.storageDomain;
     if (domain !== undefined) {
@@ -160,7 +178,7 @@ export class SessionModeDefault extends SessionMode implements OnInit {
       ctx.effect(() => () => store.close());
     }
     // 用户自己的模式定义覆盖同 id 的模板（`noop` 是保留关键字，不能被覆盖）。
-    for (const [id, value] of Object.entries(await loadModeOverrides())) {
+    for (const [id, value] of Object.entries(await loadModeOverrides(this.dataRoot()))) {
       if (id === "noop") continue;
       const base = this.config.modes[id] ?? {};
       this.definitions.set(id, normalizeMode({ ...base, ...value } as ModeInput));
@@ -367,7 +385,7 @@ export class SessionModeDefault extends SessionMode implements OnInit {
     const modeId = this.modeOf(agent.session);
     const next = normalizeMode(config as unknown as ModeInput);
     this.definitions.set(modeId, next);
-    await writeMode(modeId, plainMode(next));
+    await writeMode(this.dataRoot(), modeId, plainMode(next));
     // 覆盖已经等于新的默认了：整条记录与内存那份一起删。
     await this.persist(sessionId, undefined);
     this.installFor(agent, modeId);
@@ -383,7 +401,7 @@ export class SessionModeDefault extends SessionMode implements OnInit {
     // 写回的是**当前生效配置**（模式定义 + 会话覆盖），不是覆盖那几项：写盘的定义要是完整的一份。
     const effective = this.effectiveOf(agent, modeId);
     this.definitions.set(modeId, structuredClone(effective));
-    await writeMode(modeId, plainMode(effective));
+    await writeMode(this.dataRoot(), modeId, plainMode(effective));
     // 覆盖保留：写回默认不该把当前会话立刻退回旧默认（它刚被写进定义，生效态本来就不变）。
     this.installFor(agent, modeId);
     return this.activeState(sessionId);
@@ -400,7 +418,7 @@ export class SessionModeDefault extends SessionMode implements OnInit {
     const merged = this.effectiveOf(agent, this.modeOf(agent.session));
     const next = normalizeMode({ ...merged, name: name?.trim() || id } as ModeInput);
     this.definitions.set(id, next);
-    await writeMode(id, plainMode(next));
+    await writeMode(this.dataRoot(), id, plainMode(next));
     return id;
   }
 
@@ -412,7 +430,7 @@ export class SessionModeDefault extends SessionMode implements OnInit {
     const remaining = [...this.definitions.keys()].filter((id) => id !== modeId);
     if (remaining.length === 0) throw new Error("至少要留一个模式。");
     this.definitions.delete(modeId);
-    await removeMode(modeId);
+    await removeMode(this.dataRoot(), modeId);
     await this.persist(sessionId, undefined);
     if (this.selectedOf(agent.session) === modeId) appendSelected(agent.session, this.defaultId);
     this.installFor(agent, this.defaultId);
