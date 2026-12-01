@@ -17,6 +17,18 @@ just dsh up                                    # 构建 + 起（构建由 compos
 - **registry**：`NPM_REGISTRY`（默认 `http://host.docker.internal:7677/`）。compose 已带
   `extra_hosts: host.docker.internal:host-gateway`；手动 `docker run` 时 Linux 也要
   `--add-host host.docker.internal:host-gateway`。
+- **想加实验包就自己装**：例如上游的 timeline（任务树 / 进度条 / 定时报告，
+  `@deepseek-ai/dsh-timeline`）—— 它自己在 `packages/experimental/`，**experimental、无稳定性承诺**，
+  所以本部署**默认不带**（`entrypoint.sh` 的安装清单只装 `@morlay/*` 那四个 bundle）：
+
+  ```sh
+  docker exec dsh-dsh-web-1 node /app/node_modules/@deepseek-ai/dsh/lib/bin.js \
+    plugin --profile web add @deepseek-ai/dsh-timeline
+  ```
+
+  上游 patch 自己 insert 行，不需要改装配面。注意它会改写 profile 清单，下次 `entrypoint` 的版本判据
+  仍按 `@morlay/*` 四个包判——timeline 的版本跟 `DEEPSEEK_HARNESS_VERSION` 走，两者互不影响。
+
 - **TS 加载**：不装 TS 加载器——发布包里对上游 `./src/*` 子路径的引用已在构建期内联
   （[设计：npm 发布线](../../.agents/designs/20261118-npm发布线.md)）。
 - **`target/` 是运行时产物**（gitignore）：compose 把 `DSH_HOME` 挂在 **`target/.dsh`**——会话库、profile、

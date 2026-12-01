@@ -1,0 +1,43 @@
+{
+  "name": "@morlay/dsh-timeline",
+  "version": "0.2.0-alpha.0",
+  "private": false,
+  "description": "上游实验包 timeline 的装配行：任务树 / 进度条 / 定时报告（宿主半 + 浏览器半）。",
+  "files": [
+    "dist",
+    "src",
+    "!**/__tests__"
+  ],
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./ui": "./src/ui/index.ts",
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.mts",
+        "default": "./dist/index.mjs"
+      },
+      "./ui": {
+        "types": "./dist/ui.d.mts",
+        "default": "./dist/ui.mjs"
+      },
+      "./package.json": "./package.json"
+    }
+  },
+  "scripts": {
+    "prepublishOnly": "pnpm exec devkit build --filter @morlay/dsh-timeline"
+  },
+  "dependencies": {
+    "@deepseek-ai/dsh-timeline": "workspace:^",
+    "@morlay/dsh-agent": "workspace:^",
+    "@morlay/dsh-session": "workspace:^",
+    "@morlay/zephyr": "workspace:^",
+    "@morlay/zephyr-app": "workspace:^"
+  },
+  "engines": {
+    "dsh": ">= 0.2.3-alpha.3 < 0.2.4"
+  }
+}

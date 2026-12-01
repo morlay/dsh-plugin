@@ -33,6 +33,7 @@
     "@morlay/dsh-shell": "workspace:^",
     "@morlay/dsh-skill": "workspace:^",
     "@morlay/dsh-storage": "workspace:^",
+    "@morlay/dsh-timeline": "workspace:*",
     "@morlay/dsh-upload": "workspace:^",
     "@morlay/dsh-web-access": "workspace:^",
     "@morlay/dsh-workspace": "workspace:^",

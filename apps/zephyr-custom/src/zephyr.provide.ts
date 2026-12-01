@@ -69,6 +69,7 @@ import { provideShell, provideTerminal } from "@morlay/dsh-shell/server";
 import { provideSkill, SkillCatalogRow } from "@morlay/dsh-skill/server";
 import { StorageDomainDefault, provideStorage } from "@morlay/dsh-storage";
 import { provideAgentUse } from "@morlay/agent-use";
+import { provideTimeline } from "@morlay/dsh-timeline";
 import { provideAgentTeam } from "@morlay/dsh-agent-team/server";
 import { provideDeliverables } from "@morlay/dsh-conversation/server";
 import { provideUpload } from "@morlay/dsh-upload/server";
@@ -375,6 +376,10 @@ function toolProviders(): ProviderEntry[] {
     ...provideToolWeb(),
     // `llm/*` 的 wire 面：由 agent 域的 `provideLlmRemote()` 出（顺便登记它的 remote 面）。
     ...provideLlmRemote(),
+    // 上游实验包 timeline 的宿主半：`timeline_*` 五个工具 + `timeline` 命令 + 投影 / 定时报告 / 提示。
+    // 它读 agent 核心（`agents` / `tools` / `llm` / `systemPrompt`）与会话核心（`sessions` /
+    // `sessionProjections`）的面，所以归在这一组（工具面）；顺序由它自己的 deps 边决定，不靠这里的位置。
+    ...provideTimeline(),
   ];
 }
 
