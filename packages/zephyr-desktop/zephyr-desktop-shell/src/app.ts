@@ -22,6 +22,7 @@ import { devModeOf } from "./dev-mode.ts";
 import type { ElectronLike, ElectronWindow } from "./electron-like.ts";
 import { reportEvent, reportFailure } from "./failure.ts";
 import { nodeInspectorOf } from "./inspector.ts";
+import { applyJsFlags } from "./js-flags.ts";
 import {
   browserPaneRoutesOf,
   type BrowserPaneRoutes,
@@ -78,6 +79,8 @@ const desktopIdentity = await readDesktop();
 // 兜底——两处各算一次，早晚对不上）。
 const userData = await requireUserData();
 electron.app.setPath("userData", userData);
+// V8 上限要在 ready 之前挂：读历史时的高堆水位会直接变成活动监视器里的 footprint（理由见 `js-flags.ts`）。
+applyJsFlags(electron.app.commandLine);
 
 // 开发者模式：环境变量 / `--zephyr-debug` / userData 下的 `debug` 标记文件（任一条成立就开）。
 // 三源合并与持久化都在 `dev-mode.ts`——菜单是它唯一的运行期写口；打包形态从 Finder 启动既没有环境
