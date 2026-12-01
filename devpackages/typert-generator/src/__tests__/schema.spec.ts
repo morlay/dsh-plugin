@@ -22,14 +22,14 @@ function emptyIndex(): SchemaIndex {
   return new Map();
 }
 
-async function indexOf(declarations: string): Promise<SchemaIndex> {
+async function indexOf(declarations: string, fileName = "x.d.ts"): Promise<SchemaIndex> {
   const { mkdtemp, rm, writeFile } = await import("node:fs/promises");
   const { join } = await import("node:path");
   const { tmpdir } = await import("node:os");
   const dir = await mkdtemp(join(tmpdir(), "typert-schema-"));
   // 紧跟着就登记清理：用例中途失败也不留。
   onTestFinished(() => rm(dir, { recursive: true, force: true }));
-  await writeFile(join(dir, "x.d.ts"), declarations);
+  await writeFile(join(dir, fileName), declarations);
   return buildSchemaIndex(dir);
 }
 
@@ -105,6 +105,28 @@ describe("ts 2 schema", () => {
     );
     expect(zod("Id", index)).toBe("z.union([z.string(), z.number()])");
     expect(zod("Kind", index)).toBe('z.union([z.literal("a"), z.literal("b")])');
+  });
+
+  // 混合枚举（无初始化器 + 字符串初始化器）在**两条来源**上必须给出同一个值面：
+  // `.d.ts` 把隐式值写实成 `Unknown = 0`，`.ts` 只写成员名 —— 而 TS 给无初始化器成员的隐式值是可推断的
+  // 数字（0,1,2…），不是成员名。把成员名当值发出去，对端拿到的是字符串，运行期对不上（上游 wire 上是 0）。
+  test("无初始化器的枚举成员按 TS 隐式值展开（.ts 与 .d.ts 一致）", async () => {
+    const expected = 'z.union([z.literal(0), z.literal("idle"), z.literal("running")])';
+    const fromSource = await indexOf(
+      ["export enum AgentPhase {", "  Unknown,", "  Idle = 'idle',", "  Running = 'running',", "}"].join("\n"),
+      "models.ts",
+    );
+    const fromDeclaration = await indexOf(
+      [
+        "export declare enum AgentPhase {",
+        "    Unknown = 0,",
+        '    Idle = "idle",',
+        '    Running = "running"',
+        "}",
+      ].join("\n"),
+    );
+    expect(zod("AgentPhase", fromSource)).toBe(expected);
+    expect(zod("AgentPhase", fromDeclaration)).toBe(expected);
   });
 
   test("递归类型走 z.lazy 自引用", async () => {

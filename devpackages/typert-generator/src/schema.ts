@@ -369,12 +369,35 @@ function isBrandMarker(node: Node): boolean {
 
 function enumOf(node: Node): string {
   const values: string[] = [];
+  // TS 的隐式枚举值是**可推断的数字**（无初始化器 → 前一个常量值 + 1，首个为 0），不是成员名。
+  // 两条来源必须一致：`.d.ts` 把隐式值写实成 `Unknown = 0`，`.ts` 只写成员名 —— 拿成员名当值发出
+  // 去，对端 wire 上拿到的是字符串，运行期对不上。
+  let nextImplicit = 0;
+  let inferable = true;
   // oxc：`TSEnumDeclaration.body.members`。
   for (const member of (node["body"]?.["members"] ?? node["members"] ?? []) as Node[]) {
     const value = member["initializer"] as Node | null;
-    values.push(
-      `z.literal(${value === null ? JSON.stringify(nameOf(member["id"] as Node)) : literalText(value["value"])})`,
-    );
+    const memberName = nameOf(member["id"] as Node) ?? "?";
+    if (value === null) {
+      // 前一个成员是字符串或非常量表达式时，TS 自己就不许这里省略初始化器（隐式值推不出来）。
+      // 报错而不是拿成员名顶替：那会把「解析不了」伪装成一个看得过去的值。
+      if (!inferable) {
+        throw new Error(
+          `枚举成员 ${memberName} 没有初始化器，而前一个成员的值推不出隐式值（TS 要求这里写显式值）`,
+        );
+      }
+      values.push(`z.literal(${String(nextImplicit)})`);
+      nextImplicit += 1;
+      continue;
+    }
+    const literal = value["value"];
+    values.push(`z.literal(${literalText(literal)})`);
+    if (typeof literal === "number") {
+      nextImplicit = literal + 1;
+      inferable = true;
+    } else {
+      inferable = false;
+    }
   }
   return values.length === 1 ? (values[0] as string) : `z.union([${values.join(", ")}])`;
 }

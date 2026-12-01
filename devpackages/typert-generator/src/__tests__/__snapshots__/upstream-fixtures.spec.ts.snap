@@ -9,7 +9,7 @@ exports[`上游 fixtures > type-model：逐类型生成 zod 的形状（快照�
   "Agent": "z.object({
 
 })",
-  "AgentPhase": "z.union([z.literal("Unknown"), z.literal("idle"), z.literal("running")])",
+  "AgentPhase": "z.union([z.literal(0), z.literal("idle"), z.literal("running")])",
   "AliasedService": "z.object({
 
 })",
@@ -40,7 +40,7 @@ exports[`上游 fixtures > type-model：逐类型生成 zod 的形状（快照�
   'name': z.string(),
   'count': z.number().optional(),
 }).readonly(),
-  'phase': z.union([z.literal("Unknown"), z.literal("idle"), z.literal("running")]).readonly(),
+  'phase': z.union([z.literal(0), z.literal("idle"), z.literal("running")]).readonly(),
 })",
   "DefaultOnlyService": "z.object({
 
