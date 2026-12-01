@@ -53,7 +53,7 @@ export const patch: Step[] = [
   // import 到的条目先并进 `dependencies`，再整段删。`peerDependencies` / `optionalDependencies` / `scripts`
   // 一个字不动（前两个是运行期契约）。
   //
-  // glob 覆盖**全部** `package.json`（当前 409 份）：上游根与 `native/system` 这两份不在 `packages/*/*`
+  // glob 覆盖**全部** `package.json`（alpha.3 实测 415 份，alpha.2 是 409）：上游根与 `native/system` 这两份不在 `packages/*/*`
   // 之下，漏掉它们就漏掉两个会参与 install 的成员清单。幂等：字段不存在即跳过，不写盘、不重排缩进。
   { type: "json", glob: "**/package.json", drop: ["devDependencies"] },
   // 写端双协议：让 typert 的 `Remote`/`RemoteScope` 与 cordis 的 `Inject` 同时接受 TC39 与 legacy
@@ -117,6 +117,18 @@ export const patch: Step[] = [
   // `api/remotes` 的 client 面 `export type { …, RpcId, … } from '@deepseek-ai/dsh-client-connection/client'`
   // 会求值成运行导入，浏览器报 `does not provide an export named 'RpcId'`。补一行再导出，两侧同形。
   { type: "git", patch: "connection-client-rpc-reexport.patch" },
+  // **注册项读口**：上游 alpha.3 把「工具执行器」改成「根注册表」后删掉了 `definitions()` / `schemas()`，
+  // 而 `ctx.tools.getAll(scope)` 读的是**根注册表**的条目——PTC 根只有 `run_code` 一条，上游原话「`ctx.tools`
+  // 上没有任何 API 能列出 PTC 根注册表的绑定」。本部署默认就是 PTC（`apps/zephyr-custom` 装 `providePtc()`），
+  // 模式白名单/黑名单要靠注册项收窄程序绑定，读不到就是**静默失效**。
+  // 本补丁**只改可见性**：`ToolsService.registrations` 去掉一个 `private`（`readonly`、初始化器、唯一使用点
+  // 一字未动），形状本来就是 `Pick<ToolRegistry,'get'|'getAll'>`。不恢复任何已删 API
+  // （`definitions()` / `schemas()` / `resolve()` / `executable()` 一律不加回），不改任何行为。
+  // 我们这侧不往 `ToolRegistry` 投影契约上加成员，另立独立 `@Injectable` 契约桥接（见 `packages/agent/dsh-agent`
+  // 的 `tool-registrations.contract.ts`）。
+  // 销账条件：上游自己开公开读口（`registrations` 不再是 `private`）时删本补丁与那条契约；
+  // 判据是 `vendor/deepseek-harness/packages/core/tools/src/index.ts` 里 `registrations` 的可见性。
+  { type: "git", patch: "tools-registrations-read.patch" },
   {
     type: "exports",
     // 生成物出口：目标是 `prebuild` 阶段写出的 `.ts`（不是 `lib/*.js`），所以按出口名显式改指。
@@ -128,6 +140,15 @@ export const patch: Step[] = [
     // 出口名 ≠ 源文件名：这些出口的目标按包显式指定（`lib→src` 同构规则推不出来）。typert 分析
     // 要求每个 export 解析到**存在的**源文件，未映射的出口会让生成失败。
     explicit: {
+      // **alpha.3 起包根不再是 client 面**：`ui-slots` / `ui-primitives` / `ui-dockkit` 的包根搬到
+      // `src/index.js`（一个只导出空 `apply` 的宿主桩，供 source-launched Host 的 Loader 按包根加载
+      // 那个 `immediately` 的 client row），React 面全部移到 `./client` → `src/client/index.ts`。
+      // 上游这两个出口的 `types` 仍指 client 的声明（`lib/types/client/index.d.ts`），但**运行期**包根
+      // 就是那个桩——上游自己的 1198 处 import 全走 `/client`，0 处走包根。
+      // 源文件是 `.js`（上游故意不写 `.ts`，见那三个文件头），同构规则只探 `.ts`/`.tsx`，所以按包显式指。
+      "@deepseek-ai/dsh-client-ui-slots": { ".": "./src/index.js" },
+      "@deepseek-ai/dsh-client-ui-primitives": { ".": "./src/index.js" },
+      "@deepseek-ai/dsh-client-ui-dockkit": { ".": "./src/index.js" },
       "@deepseek-ai/dsh-app-boot": {
         "./worker/profile-resolution-bootstrap": "./src/profile-resolution/worker-bootstrap.ts",
       },

@@ -1,0 +1,18 @@
+# 只改**可见性**：`ToolsService.registrations` 从 `private readonly` 去一个 `private`。
+# `readonly`、初始化器、唯一使用点（`setRoot()` 里的 `registry.include(this.registrations)`）一字未动；
+# 没有恢复任何已删 API，也没有改变任何行为——上游把这份 inclusion source 留着，只是没开读口。
+# 为什么要读：PTC 根不 include 它，于是 `ctx.tools.getAll(scope)` 在 PTC 下只有 `run_code` 一条；
+# 而 `registrations.getAll(scope)`（`visible(scope)`）与根的选择无关，正是「这个作用域注册了哪些工具」。
+diff --git a/packages/core/tools/src/index.ts b/packages/core/tools/src/index.ts
+index 5e38e97ddb..0b7f7c68c7 100644
+--- a/packages/core/tools/src/index.ts
++++ b/packages/core/tools/src/index.ts
+@@ -133,7 +133,7 @@ export class ToolsService extends Service implements ToolRegistry {
+   /** Registered tools with guidance by section name; their registrations render the shared section. */
+   private readonly guidanceTools = new Map<string, ToolDefinition[]>()
+   /** The registrations each scope sees, which every selected root includes. */
+-  private readonly registrations: ToolSource = {
++  readonly registrations: ToolSource = {
+     get: (name, scope) => this.registered(name, scope),
+     getAll: scope => listToolCandidates(this.visible(scope)),
+   }
