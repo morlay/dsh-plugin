@@ -208,82 +208,11 @@ export interface FileAddress {
 }
 
 /**
- * 工作区包索引：包名 → 包根。
- *
- * `pnpm` 的布局只保证"**能解析的**才在"——vendor 里的包、以及当前包没声明为依赖的工作区包，从 importer
- * 出发都解析不到。但它们是**仓库内的包**（有自己的 `exports`、自己的 `./client` 出口），不该被当成三方。
- * 所以扫一遍仓库内的清单，懒建一次索引。
- *
- * **按基准目录分桶缓存**（曾经是一份全局的单次缓存）：`workspaceRootOf(from)` 就是调用方给的基准，
- * 而 `isolate: false` 的 worker 里多个 spec 文件共享同一进程 —— 谁先调谁就决定了「仓库根」是谁，
- * 后面所有调用方都拿到**别人那份索引**（临时目录的调用方会把仓库根换成空目录）。并发下这是随机 miss。
- */
-const workspaceIndexes = new Map<string, Promise<Map<string, string>>>();
-
-/**
- * 仓库根：**显式给**（装配方经 `AppEnv.workspaceRoot` 传入），不自动向上找目录。
- * 默认就是调用方给的基准目录本身。
- */
-export function workspaceRootOf(from: string): string {
-  return from;
-}
-
-/**
- * 仓库内**命中给定 glob** 的包（包名 + 包根）。
- *
- * 预打包与联邦寻址都要它：非开发模块不只是"行"，还有 `ui-primitives` 这种共享库；版本表也要覆盖
- * 那些没进行清单、却会被外置说明符提到的包（cordis、client-store…）。
- *
- * @param from - 解析基准（用来找仓库根）。
- * @param patterns - 匹配包名的正则。
- * @returns 命中的包。
- */
-export async function workspacePackagesMatching(
-  from: string,
-  patterns: readonly RegExp[],
-): Promise<{ name: string; root: string }[]> {
-  const index = await workspaceIndexOf(from);
-  return [...index.entries()]
-    .filter(([name]) => patterns.some((pattern) => pattern.test(name)))
-    .map(([name, root]) => ({ name, root }));
-}
-
-async function workspaceIndexOf(from: string): Promise<Map<string, string>> {
-  const root = workspaceRootOf(from);
-  const cached = workspaceIndexes.get(root);
-  if (cached !== undefined) return await cached;
-  const built = buildWorkspaceIndex(root);
-  workspaceIndexes.set(root, built);
-  return await built;
-}
-
-/**
- * 扫一遍仓库内的清单建索引。
- * @param root - 基准目录（`workspaceRootOf` 的口径）。
- * @returns 包名 → 包根。
- */
-async function buildWorkspaceIndex(root: string): Promise<Map<string, string>> {
-  const index = new Map<string, string>();
-  const { glob } = await import("node:fs/promises");
-  for (const pattern of [
-    "packages/*/*/package.json",
-    "vendor/*/packages/*/*/package.json",
-    // 上游把自己的依赖 vendors 在仓库内（cordis、cosmokit…），它们也参与联邦寻址。
-    "vendor/*/vendor/*/package.json",
-  ]) {
-    for await (const file of glob(pattern, { cwd: root })) {
-      const path = join(root, file);
-      // **读不出来就是缺陷**：glob 已经把它列出来了，读不到只可能是权限/坏盘这类瞬时事实。
-      // 以前这里是 `.catch(() => "{}")`——并发下把瞬时失败吞成「这个包不存在」，表现是随机 undefined。
-      const manifest = JSON.parse(await readFile(path, "utf8")) as { name?: string };
-      if (manifest.name !== undefined) index.set(manifest.name, dirname(path));
-    }
-  }
-  return index;
-}
-
-/**
  * 包名 → 包根：走 node 的解析（pnpm 已经把依赖摆好了），**解析入口**再向上找最近的清单。
+ *
+ * **解析不到就是 `undefined`，不猜布局**：不扫工作区清单、不假设 `.pnpm` 那类目录形态。理由两条——换包管理器
+ * 就不成立；而且它会把「这个包没被声明成依赖」静默变成「能解析」，比解析失败更难查。调用方据此退回 vite
+ * 的文件链，`[prebundle-miss]` 已经把这件事记成可见日志。
  *
  * 不能用 `resolve('<name>/package.json')`：现代包（`clsx` 这类）的 `exports` 通常不暴露
  * `./package.json`，那样明明装着也解析不出来。
@@ -300,13 +229,12 @@ export async function packageRootOf(from: string, name: string): Promise<Package
       const found = findPackageJSON(bare, pathToFileURL(from).href);
       if (found !== undefined) return await owningPackageOf(found);
     } catch (error) {
-      // **只吞「这个基准下没有这个包」**（那时落到工作区索引）；其余（权限、坏盘…）不许吞成 undefined。
+      // **只吞「这个基准下没有这个包」**（那是正常的「解析不到」，返回 undefined）；其余（权限、坏盘…）
+      // 不许吞成 undefined。
       if (!isModuleNotFound(error)) throw error;
     }
   }
-  // 兜底：工作区索引（pnpm workspace 的包目录表）。
-  const root = (await workspaceIndexOf(from)).get(name);
-  return root === undefined ? undefined : await owningPackageOf(join(root, "package.json"));
+  return undefined;
 }
 
 /** 入口解析用到的清单字段（其余字段这里不看）。 */
