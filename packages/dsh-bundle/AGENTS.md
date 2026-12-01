@@ -27,7 +27,7 @@ rg -n 'class |implements |extends ' packages/dsh-bundle -g '*.ts'     # 必须�
 ls packages/dsh-bundle/*/src/*.ts                                     # 只许上面两种文件名
 ```
 
-**② 一个 bundle 一个扩展**（`better-session` 转 `session-rdb`，其余同名）：
+**② 一个 bundle 一个扩展**（`better-session` 转 `session-rdb`，其余同名；**目录名 = 包名去 scope**，`just audit` 判）：
 
 ```sh
 rg -n 'from "@morlay/(agent-use|session-rdb|session-mode|configurable-sandbox)' packages/dsh-bundle -g '*.ts'
@@ -45,7 +45,7 @@ rg -n 'process\.env' packages/dsh-bundle -g '*.ts'          # 必须零命中
 
 ```sh
 grep -c '"patch":' packages/dsh-bundle/*/package.json      # 每个 1
-grep -l '"client":' packages/dsh-bundle/*/package.json     # 只有 better-session / session-mode
+grep -l '"client":' packages/dsh-bundle/*/package.json     # 只有 better-session / dsh-session-mode-profile
 ls packages/dsh-bundle/*/src/dsh-bundle.client.ts | wc -l   # 2，与上一条的包集合相同
 ```
 

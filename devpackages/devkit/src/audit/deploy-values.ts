@@ -54,11 +54,11 @@ export const DEPLOY_READ_ALLOW: ReadonlyMap<string, string> = new Map([
     "dsh 形态的 profile 里没有部署参数装配面：`AppEnv` 的 dataDir / profileDir 由这条 bundle 用 dsh 自己的 home 给（`packages/dsh-bundle/AGENTS.md` 红线③授权的唯一读点）",
   ],
   [
-    "packages/dsh-bundle/session-mode/src/dsh-bundle.ts",
+    "packages/dsh-bundle/dsh-session-mode-profile/src/dsh-bundle.ts",
     "同上：dsh 形态由 bundle 层那一处读 home（`packages/dsh-bundle/AGENTS.md` 红线③）",
   ],
   [
-    "packages/dsh-bundle/configurable-sandbox/src/dsh-bundle.ts",
+    "packages/dsh-bundle/dsh-configurable-sandbox-profile/src/dsh-bundle.ts",
     "同上：dsh 形态由 bundle 层那一处读 home（`packages/dsh-bundle/AGENTS.md` 红线③）",
   ],
 ]);

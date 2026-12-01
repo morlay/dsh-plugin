@@ -66,11 +66,11 @@ async function audit(args: readonly string[]): Promise<number> {
   });
   scan.stdout?.pipe(report.stdin as NodeJS.WritableStream);
   const [scanCode, reportCode] = await Promise.all([wait(scan), wait(report)]);
-  // 文档判据与部署值读点判据都是**全仓**的（逐包扫描看不到别的包的 md / 别的层的读点），
-  // 所以挂在根汇总这一步，与逐包结果一起出。两条都要跑完再汇总退出码——只跑第一条会让另一条的
-  // 红被「前一条没过」挡在报告之外。
+  // 文档判据、部署值读点判据、目录名一致性都是**全仓**的（逐包扫描看不到别的包的 md / 别的层的
+  // 读点 / 别的包的目录名），所以挂在根汇总这一步，与逐包结果一起出。几条都要跑完再汇总退出码——
+  // 只跑第一条会让另一条的红被「前一条没过」挡在报告之外。
   const globalCodes = await Promise.all(
-    ["audit/docs-scan.ts", "audit/deploy-scan.ts"].map(
+    ["audit/docs-scan.ts", "audit/deploy-scan.ts", "audit/package-dirs-scan.ts"].map(
       async (script) => await wait(spawn("node", [join(here, script)], { stdio: "inherit" })),
     ),
   );

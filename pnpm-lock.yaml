@@ -453,6 +453,9 @@ importers:
       '@morlay/dsh-storage':
         specifier: workspace:^
         version: link:../../packages/agent/dsh-storage
+      '@morlay/dsh-timeline':
+        specifier: workspace:*
+        version: link:../../packages/agent/dsh-timeline
       '@morlay/dsh-upload':
         specifier: workspace:^
         version: link:../../packages/agent/dsh-upload
@@ -1582,6 +1585,24 @@ importers:
         specifier: 4.6.6
         version: 4.6.6
 
+  packages/agent/dsh-timeline:
+    dependencies:
+      '@deepseek-ai/dsh-timeline':
+        specifier: workspace:^
+        version: link:../../../vendor/deepseek-harness/packages/experimental/timeline
+      '@morlay/dsh-agent':
+        specifier: workspace:^
+        version: link:../dsh-agent
+      '@morlay/dsh-session':
+        specifier: workspace:^
+        version: link:../dsh-session
+      '@morlay/zephyr':
+        specifier: workspace:^
+        version: link:../../zephyr/zephyr
+      '@morlay/zephyr-app':
+        specifier: workspace:^
+        version: link:../../zephyr/zephyr-app
+
   packages/agent/dsh-upload:
     dependencies:
       '@deepseek-ai/dsh-client-file-upload':
@@ -1685,15 +1706,6 @@ importers:
         specifier: 'catalog:'
         version: 0.161.0
 
-  packages/dsh-bundle/agent-use:
-    dependencies:
-      '@morlay/agent-use':
-        specifier: workspace:^
-        version: link:../../agent-ex/agent-use
-      '@morlay/zephyr':
-        specifier: workspace:^
-        version: link:../../zephyr/zephyr
-
   packages/dsh-bundle/better-session:
     dependencies:
       '@deepseek-ai/dsh-home-paths':
@@ -1709,7 +1721,16 @@ importers:
         specifier: workspace:^
         version: link:../../zephyr/zephyr-app
 
-  packages/dsh-bundle/configurable-sandbox:
+  packages/dsh-bundle/dsh-agent-use-profile:
+    dependencies:
+      '@morlay/agent-use':
+        specifier: workspace:^
+        version: link:../../agent-ex/agent-use
+      '@morlay/zephyr':
+        specifier: workspace:^
+        version: link:../../zephyr/zephyr
+
+  packages/dsh-bundle/dsh-configurable-sandbox-profile:
     dependencies:
       '@deepseek-ai/dsh-home-paths':
         specifier: workspace:^
@@ -1724,7 +1745,7 @@ importers:
         specifier: workspace:^
         version: link:../../zephyr/zephyr-app
 
-  packages/dsh-bundle/session-mode:
+  packages/dsh-bundle/dsh-session-mode-profile:
     dependencies:
       '@deepseek-ai/dsh-home-paths':
         specifier: workspace:^

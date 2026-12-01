@@ -79,7 +79,7 @@ describe("部署值读点", () => {
     const { violations, staleAllows } = await scanDeployValues(root);
     expect(violations).toEqual([]);
     // 临时树里没有那三份文件的另一份：它们都算过期项。
-    expect(staleAllows).toContain("packages/dsh-bundle/session-mode/src/dsh-bundle.ts");
+    expect(staleAllows).toContain("packages/dsh-bundle/dsh-session-mode-profile/src/dsh-bundle.ts");
   });
 
   // 范围不是「全仓」：框架层与桌面壳**就是**部署值的产生者，判它们等于判「谁允许你产生这个值」。

@@ -6,7 +6,7 @@
 // 上界由 `UPSTREAM_CLIENT_SERVICES` 给：等的名字必须在「上游 client 行真能发布的服务」里，
 // 否则 fiber 永远 PENDING（比报错更难查）。两条判据合起来才是完整的。
 //
-// 与 `dsh-bundle/session-mode` 的同名判据同族；用 `clientProviders()` 保证「测试 = 发布线」。
+// 与 `dsh-bundle/dsh-session-mode-profile` 的同名判据同族；用 `clientProviders()` 保证「测试 = 发布线」。
 import { tokenMetaOf } from "@morlay/zephyr";
 import { describe, expect, test } from "@morlay/zephyr/testing";
 import { mountBundleAlone } from "@morlay/zephyr-app/testing";
