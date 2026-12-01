@@ -3,8 +3,11 @@ dist/
 target/
 node_modules/
 # 测试夹具里的假包：目录名必须是 `node_modules`（node 的解析规则），但要进仓库。
-!packages/zephyr/zephyr-app/src/federation/__tests__/fixtures/node_modules/
-!packages/zephyr/zephyr-app/src/federation/__tests__/fixtures/node_modules/**
+# 写成通配而不是点某一条路径：包会改名 / 搬家（`zephyr-app` → `zephyr-dev` 时这条豁免就指到了不存在的路径，
+# 于是 `fixtures/packages/consumer/node_modules/fixture-nested-exports/` 从没进过任何提交 —— 单机看着绿，
+# 换台机器（或任何一次清理）就变成 `depsUrl 返回 undefined` 的随机红。
+!**/__tests__/**/fixtures/**/node_modules/
+!**/__tests__/**/fixtures/**/node_modules/**
 .tmp/
 *.tgz
 
