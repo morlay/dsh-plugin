@@ -30,10 +30,11 @@
     // 强制写类型参数只是把同一件事写两遍；确实推导不出的地方由 `tsc` 报错，不需要 lint 兜。
     "vitest/require-mock-type-parameters": "off",
     // 上游标了 @deprecated 的调用面**禁止新增**：别人宣布要撤的 API，我们靠上去就是给自己定一个撤销日期。
-    // 本轮先按 warning 量（存量已清点，逐类判「换掉」还是「上游没给替代 → 记债」），清完转 error。
+    // 开 error 而非 warning：warning 不进退出码，久了等于没有。
     // 换不掉时只有两条路：上游确实没给替代 → 记债并写清销账条件；否则按行豁免
     // （`// oxlint-disable-next-line typescript/no-deprecated` + 同一处说明为什么现在不能换）。
-    "typescript/no-deprecated": "warn"
+    "typescript/no-deprecated": "error",
+    "typescript/no-namespace": "error",
   },
   "overrides": [
     {
@@ -41,10 +42,13 @@
       // [废弃说明](../../vendor/deepseek-harness/.agents/notes/implemented/architecture/2026-09-09-deprecate-synchronous-session-event-reads.md)
       // 明写「仓库测试文件可以调用它们」，并给了同样的 allow 名。**只豁免这三个名字**，
       // 其它已弃用面在测试里照样报 —— 否则 override 会变成「测试文件免检」。
+      // 字符串形式的 allow 是**按名字全局匹配**（不认包，oxlint 已把它标成将来会移除的写法）：
+      // 它连带豁免同名声明，这正是上游那份说法的口径（"This allowance also covers unrelated
+      // declarations with the same three names under the current linter"）。
       "files": ["**/__tests__/**", "**/*.spec.ts", "**/*.spec.tsx", "**/*.spec.dom.ts", "**/*.spec.dom.tsx"],
       "rules": {
         "typescript/no-deprecated": [
-          "warn",
+          "error",
           {
             "allow": ["snapshotEvents", "ownEvents", "eventAt"]
           }

@@ -22,7 +22,7 @@ services:
       NPM_REGISTRY: "${NPM_REGISTRY:-http://host.docker.internal:7677/}"
       ZEPHYR_VERSION: "${ZEPHYR_VERSION:-0.2.0-alpha.0}"
     volumes:
-      # DSH_HOME 落到宿主机：profile、storages、日志都能直接翻。
-      - ./target/.dsh:/dsh
+      # DSH_HOME 落到宿主机：storages。
+      - ./target/.dsh/sessions:/dsh/sessions
     extra_hosts:
       - "host.docker.internal:host-gateway"
