@@ -406,7 +406,7 @@ function deploymentProviders(paths: CustomProvidersOptions): ProviderEntry[] {
     ...provideShell(),
     // 沙箱的根与「从哪开始」是同一件事的两个面：缺省都指向启动器给的起始目录。
     // **执行面换成本部署的可配置实现**：`provideConfigurableSandbox()` 的两个实现（`Sandbox` /
-    // `FileSystem`）要顶掉官方那两行，否则 `{DSH_HOME}/sandbox.toml` 里的 access 规则根本不会被读
+    // `FileSystem`）要顶掉官方那两行，否则 `<dataDir>/sandbox.toml` 里的 access 规则根本不会被读
     // （症状是 agent-browser 起不来、XDG 缓存写不进去）。策略行保留官方那份，只改它的部署值。
     ...provideSandbox(
       without(SandboxDefault),
@@ -416,7 +416,7 @@ function deploymentProviders(paths: CustomProvidersOptions): ProviderEntry[] {
         workspaceRoot: defaultWorkingDirectory,
       }),
     ),
-    // 规则面：`SandboxFileDefault`（读写 `{DSH_HOME}/sandbox.toml`，首次启动落默认 access）+
+    // 规则面：`SandboxFileDefault`（读写 `<dataDir>/sandbox.toml`，首次启动落默认 access）+
     // 两个替换实现 + 运行时文本。缺了它，沙箱只有"工作区可写"。
     ...provideConfigurableSandbox(),
     ...provideWorkingDirectory(

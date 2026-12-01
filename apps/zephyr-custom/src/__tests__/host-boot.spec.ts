@@ -10,7 +10,8 @@
 // - **不判**：端点行为（归各域 `__tests__`）、agent 真跑一轮（归能力层）、发布线（归 `apps/dsh`）。
 //
 // **它能带真端口进门禁**的三条门槛与证据记在 `zephyr-custom/.agents/designs/20261113-整装测试的分层与生命周期.md`；
-// 本用例自己给的是部署值：端口 `0`（系统分配，并行 spec 不互抢）、三项路径与 `DSH_HOME` 各一个本次 tmpdir。
+// 本用例自己给的是部署值（端口 `0` + 三项路径各一个本次 tmpdir）；包内读的部署值也只经它们来，
+// 所以这条用例不依赖机器上的 `~/.dsh`。
 import { connect } from "node:net";
 import { mkdtemp, readdir, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -39,10 +40,6 @@ async function acceptsConnection(port: number): Promise<boolean> {
 
 /**
  * 装一次真机宿主半清单：独立临时数据根 + 系统分配端口，跑完所有 `onInit`，卸载后删目录。
- *
- * `DSH_HOME` 也指到本次用例的 tmpdir：`{DSH_HOME}/sandbox.toml` 是包内按**进程环境**取的
- * （不看我们给 `AppEnv` 的路径），不隔离的话这条用例会读、并在文件缺失时**创建**这台机器的
- * `~/.dsh/sandbox.toml`——机器上那份带规则或读不动就能让它红。
  * @param label - 第几次（诊断用）。
  * @returns 装配后的行数、失败行与端口。
  */
@@ -53,32 +50,6 @@ async function bootOnce(label: string): Promise<{
 }> {
   // macOS 上 `/var` 指向 `/private/var`：不归一的话断言路径会对不上（夹具同样处理）。
   const root = await realpath(await mkdtemp(join(tmpdir(), "zephyr-host-boot-")));
-  const home = await realpath(await mkdtemp(join(tmpdir(), "zephyr-host-boot-home-")));
-  const previousHome = process.env["DSH_HOME"];
-  process.env["DSH_HOME"] = home;
-  try {
-    return await bootIn(label, root);
-  } finally {
-    if (previousHome === undefined) Reflect.deleteProperty(process.env, "DSH_HOME");
-    else process.env["DSH_HOME"] = previousHome;
-    await rm(home, { recursive: true, force: true });
-  }
-}
-
-/**
- * 真装配：假设 `DSH_HOME` 与 `root` 已经就位。
- * @param label - 第几次（诊断用）。
- * @param root - 本次用例的临时部署根。
- * @returns 装配后的行数、失败行与端口。
- */
-async function bootIn(
-  label: string,
-  root: string,
-): Promise<{
-  readonly rows: number;
-  readonly failed: string[];
-  readonly port: number;
-}> {
   // 三项路径是**部署值**（本层给），三件不同的事：装配根、数据根、起始目录。
   const providers = configureWebStartup({ port: 0 }).apply(
     customProvidersOf({

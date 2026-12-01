@@ -45,7 +45,7 @@ rg -n 'process\.env' apps -g '*.ts'
 - `assembly-duplicates.spec.ts`：只算名字（`provide` 严格：同名再注册直接抛），不 boot；
 - `client/__tests__/client-boot.spec.dom.ts` 与 `__tests__/host-boot.spec.ts`：`appClientProviders()` /
   `customProvidersOf()` 各 boot 两次 —— rows 全 started、能干净卸载（第二次能成 = 第一次真撤销了），
-  宿主半用端口 `0` 与本次 tmpdir（含 `DSH_HOME`），卸载后端口真的关；
+  宿主半用端口 `0` 与本次 tmpdir（`sandbox.toml` 落在 `dataDir` 下），卸载后端口真的关；
 - 只判「装得起来 / onInit 全跑完 / 能干净卸载」，不判渲染与行为；**有牙的反证**：把 `bootstrap.ts` 的
   `requiredTokensOf` 归一改回占位 token，两条立刻红在「`sidebarRightTabs` 未初始化：装配顺序错误」。
 
