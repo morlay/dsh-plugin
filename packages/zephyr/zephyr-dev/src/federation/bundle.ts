@@ -766,7 +766,7 @@ async function cssShimOf(options: {
  * 在 worker 线程里它更是直接抛 `process.chdir() is not supported in workers`。
  *
  * 解析根改成**逐项显式**给，三件事都不读 cwd：入口是绝对路径（`options.input` 的值）、
- * 模块解析用 `resolve.tsconfigFilename`（{@link resolveTsconfigPath}，绝对路径）、
+ * 模块解析用顶层 `tsconfig`（{@link resolveTsconfigPath}，绝对路径）、
  * 装饰器由 `transform.decorator.legacy` 打开。`bundle.spec` 的「装饰器在产物里必须已被转译，
  * 且**不依赖进程 cwd**」那条守着这个性质——它会把进程 cwd 切到别处再构建。
  *
@@ -1036,9 +1036,9 @@ async function bundlePackageOnce(
     platform: "browser",
     input,
     plugins,
-    // 外置/官方包祖先链里没有 tsconfig：显式指一份（`resolve.tsconfigFilename`），否则它们的
-    // legacy 装饰器不会被转译。调用方给了就用调用方的。
-    resolve: { tsconfigFilename: options.tsconfig ?? resolveTsconfigPath() },
+    // 外置/官方包祖先链里没有 tsconfig：显式指一份（顶层 `tsconfig`，rolldown 用它做模块解析）。
+    // 调用方给了就用调用方的。
+    tsconfig: options.tsconfig ?? resolveTsconfigPath(),
     transform: {
       // **浏览器 baseline**（vite 8 的默认那组：Chrome 111 / Edge 111 / Firefox 114 / Safari 16.4）。
       // 直出后没有 `build.target: "baseline-widely-available"` 那层展开，这里自己写全。不要图省事写
@@ -1046,7 +1046,7 @@ async function bundlePackageOnce(
       target: ["chrome111", "edge111", "firefox114", "safari16.4"],
       // 装饰器：legacy（与项目 tsconfig 的 `experimentalDecorators: true` 同一套语义）。
       //
-      // 为什么这里还必须再写一次（而不是只靠 tsconfig）：`resolve.tsconfigFilename` 只影响**模块解析**，
+      // 为什么这里还必须再写一次（而不是只靠 tsconfig）：顶层 `tsconfig` 只影响**模块解析**，
       // 外置/官方包（住在 `node_modules/.pnpm/…`、祖先链里没有 tsconfig）的装饰器不会因此被转译——
       // `bundle.spec` 的「没有 tsconfig 祖先」那条用真实产物守着这个差别。
       // 代价是 rolldown 会提示 `[CONFIGURATION_FIELD_CONFLICT]`（两处声明同一件事），**那是预期的**。
@@ -1059,7 +1059,7 @@ async function bundlePackageOnce(
       },
     },
     // `[CONFIGURATION_FIELD_CONFLICT]`（`experimentalDecorators` 被 `transform.decorator.legacy` 覆盖）：
-    // 两处声明同一件事是**有意**的（`resolve.tsconfigFilename` 只影响模块解析，外置包的装饰器要靠这里），
+    // 两处声明同一件事是**有意**的（顶层 `tsconfig` 只影响模块解析，外置包的装饰器要靠这里），
     // 这条提示没有信息量，也不随代码变化——过滤掉；其余日志照原样交给默认处理。
     onLog: (level, log, defaultHandler) => {
       if (log.code === "CONFIGURATION_FIELD_CONFLICT") return;

@@ -203,11 +203,11 @@ describe("缓存语义（按请求触发、按包聚合）", () => {
     }
   });
 
-  test("包住在没有 tsconfig 祖先的地方时，`resolve.tsconfigFilename` 也能让它转", async () => {
+  test("包住在没有 tsconfig 祖先的地方时，顶层 `tsconfig` 指的那份也能让它转", async () => {
     await fixtureOf();
 
     // 外置/官方的包就住在 `node_modules/.pnpm/…` 里——向上找不到任何 tsconfig。这条守着那个开关：
-    // 只给 `transform.decorator`（实测 vite 不带进 rolldown）不行，`resolve.tsconfigFilename` 才行。
+    // 只给 `transform.decorator`（实测 vite 不带进 rolldown）不行，顶层 `tsconfig` 指一份才行。
     const work2 = await mkdtemp(join(tmpdir(), "dsh-bundle-tsfn-"));
     const pkg2 = join(work2, "node_modules", "fixture");
     await mkdir(join(pkg2, "src"), { recursive: true });
@@ -224,7 +224,7 @@ describe("缓存语义（按请求触发、按包聚合）", () => {
       "utf8",
     );
     // tsconfig 放在**解析根之外**（那个包在 `work2/node_modules/…`，祖先链里没有 tsconfig），由
-    // `resolve.tsconfigFilename` 显式指过去——这正是外置/官方包在产物里的处境。
+    // 顶层 `tsconfig` 显式指过去——这正是外置/官方包在产物里的处境。
     const elsewhere = join(work2, "..", `dsh-tsconfig-${String(Date.now())}`, "tsconfig.json");
     await mkdir(join(elsewhere, ".."), { recursive: true });
     await writeFile(
@@ -248,7 +248,7 @@ describe("缓存语义（按请求触发、按包聚合）", () => {
         join(join(work2, ".cache"), bundled?.files.get("a") ?? ""),
         "utf8",
       );
-      // 债已销：这条链改成 **rolldown 直出**（不再经 `vite build`），`resolve.tsconfigFilename` 才落到
+      // 债已销：这条链改成 **rolldown 直出**（不再经 `vite build`），顶层 `tsconfig` 才落到
       // rolldown 手里——外置/官方的包住在 `node_modules/.pnpm/…`、祖先链里没有 tsconfig，全靠这里指路。
       expect(code).not.toMatch(/@Remote/u);
     } finally {

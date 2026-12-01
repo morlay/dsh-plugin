@@ -29,15 +29,15 @@ describe("命令树", () => {
   });
 
   test("父命令没注册就算装配错误：分组在 help 里没有自己的说明", () => {
-    expect(() => buildCommandTree([new FakeCommand(["desktop", "bundle"])])).toThrowError(
+    expect(() => buildCommandTree([new FakeCommand(["desktop", "bundle"])])).toThrow(
       /先注册父命令/u,
     );
   });
 
   test("同一路径注册两次是装配错误", () => {
-    expect(() =>
-      buildCommandTree([new FakeCommand(["dev"]), new FakeCommand(["dev"])]),
-    ).toThrowError(/重复注册/u);
+    expect(() => buildCommandTree([new FakeCommand(["dev"]), new FakeCommand(["dev"])])).toThrow(
+      /重复注册/u,
+    );
   });
 
   test("解析时尽量多吃命令段，剩下的交回命令", () => {

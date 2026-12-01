@@ -41,8 +41,6 @@ describe("服务端入口", () => {
 
   test("什么都没导出时给出可操作的错误", async () => {
     const workspace = await tempWorkspace({ "src/server.ts": "export const other = 1;\n" });
-    await expect(loadServerProviders(`${workspace}/src/server.ts`, MODE)).rejects.toThrowError(
-      CliError,
-    );
+    await expect(loadServerProviders(`${workspace}/src/server.ts`, MODE)).rejects.toThrow(CliError);
   });
 });

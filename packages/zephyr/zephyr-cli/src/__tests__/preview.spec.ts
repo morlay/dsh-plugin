@@ -85,9 +85,7 @@ describe("preview（判据 7：缺产物就报错）", () => {
   test("缺 client_modules/：同样当场报错（不回退到现场编译）", async () => {
     const { app, command, mode } = await mount({ bootstrap: true, clientModules: false });
     try {
-      await expect(command?.run({ params: {}, rest: [], mode })).rejects.toThrowError(
-        /client_modules/u,
-      );
+      await expect(command?.run({ params: {}, rest: [], mode })).rejects.toThrow(/client_modules/u);
     } finally {
       await app.dispose();
     }
@@ -97,7 +95,7 @@ describe("preview（判据 7：缺产物就报错）", () => {
     const { app, command, mode } = await mount({ bootstrap: true, clientModules: true });
     try {
       // 装配文件是替身（`export default []`，不是函数）：报错必然来自它，而不是产物校验。
-      await expect(command?.run({ params: {}, rest: [], mode })).rejects.toThrowError(/装配函数/u);
+      await expect(command?.run({ params: {}, rest: [], mode })).rejects.toThrow(/装配函数/u);
     } finally {
       await app.dispose();
     }

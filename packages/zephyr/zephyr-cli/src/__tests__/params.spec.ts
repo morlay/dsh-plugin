@@ -36,21 +36,21 @@ describe("参数声明即 flags", () => {
   test("枚举额外接受绝对路径，越界算用法错误", () => {
     expect(parseParams(specs, ["--data-dir", "/tmp/store"]).values.dataDir).toBe("/tmp/store");
     const failure = (): unknown => parseParams(specs, ["--data-dir", "elsewhere"]);
-    expect(failure).toThrowError(CliError);
-    expect(failure).toThrowError(/只接受/u);
+    expect(failure).toThrow(CliError);
+    expect(failure).toThrow(/只接受/u);
   });
 
   test("未知 flag 与缺值都是用法错误（退出码 2）", () => {
     const unknown = (): void => {
       parseParams(specs, ["--nope"]);
     };
-    expect(unknown).toThrowError(CliError);
+    expect(unknown).toThrow(CliError);
     try {
       unknown();
     } catch (error) {
       expect((error as CliError).code).toBe(2);
     }
-    expect(() => parseParams(specs, ["--port"])).toThrowError(/缺一个值/u);
+    expect(() => parseParams(specs, ["--port"])).toThrow(/缺一个值/u);
   });
 
   test("--help 只置标记，不当作位置参数", () => {

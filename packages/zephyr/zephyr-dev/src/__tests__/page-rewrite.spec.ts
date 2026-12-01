@@ -59,6 +59,6 @@ describe("页面骨架落盘", () => {
 
   test("页面里没有本地入口 script：抛错（静默通过会产出一个永远白屏的目录）", async () => {
     const { pageEntry, outDir } = await fixture("<html><body>没有入口</body></html>");
-    await expect(writePage({ pageEntry, outDir, app: APP })).rejects.toThrowError(/入口 script/u);
+    await expect(writePage({ pageEntry, outDir, app: APP })).rejects.toThrow(/入口 script/u);
   });
 });

@@ -7,6 +7,7 @@
  */
 import { bootstrapApplication, provide } from "@morlay/zephyr";
 import { describe, expect, test } from "@morlay/zephyr/testing";
+import type { ReactNode } from "react";
 import { vi } from "vitest";
 import { provideClientChain } from "../../provide.ts";
 import { provideTheme } from "../../theme/provide.ts";
@@ -30,7 +31,7 @@ class LayoutView {
 
   readonly contents = View.seat.all(ContentView);
 
-  render(): JSX.Element {
+  render(): ReactNode {
     return (
       <div data-demo="">
         {this.main}
@@ -43,7 +44,7 @@ class LayoutView {
 /** 子位置的贡献（位置由 `extends` 决定）。 */
 @View()
 class DemoView extends MainView {
-  render(): JSX.Element {
+  render(): ReactNode {
     return <span data-demo-main="">main</span>;
   }
 }
@@ -51,7 +52,7 @@ class DemoView extends MainView {
 /** list 位置的贡献。 */
 @View({ id: "third" })
 class ThirdPartyContribution extends ContentView {
-  render(): JSX.Element {
+  render(): ReactNode {
     return <b data-demo-third="">third</b>;
   }
 }

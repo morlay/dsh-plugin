@@ -37,7 +37,7 @@ describe("工作区配置", () => {
 
   test("没有配置就是错误，不回落（清单是唯一装配面）", async () => {
     const workspace = await tempWorkspace({});
-    await expect(loadConfig({ cwd: workspace })).rejects.toThrowError(/没有找到 zephyr.config.ts/u);
+    await expect(loadConfig({ cwd: workspace })).rejects.toThrow(/没有找到 zephyr.config.ts/u);
     await expect(loadConfig({ cwd: workspace })).rejects.toBeInstanceOf(CliError);
   });
 
@@ -45,7 +45,7 @@ describe("工作区配置", () => {
     const workspace = await tempWorkspace({
       "zephyr.config.ts": `export default { server: { entry: './s.ts' } };`,
     });
-    await expect(loadConfig({ cwd: workspace })).rejects.toThrowError(/client.entry/u);
+    await expect(loadConfig({ cwd: workspace })).rejects.toThrow(/client.entry/u);
   });
 });
 
@@ -94,6 +94,6 @@ describe("dev.hmr 的两半开关", () => {
     const workspace = await tempWorkspace({ "zephyr.config.ts": CONFIG });
     await expect(
       loadConfig({ cwd: workspace, env: { ZEPHYR_HMR_CLIENT: "maybe" } }),
-    ).rejects.toThrowError(/ZEPHYR_HMR_CLIENT/u);
+    ).rejects.toThrow(/ZEPHYR_HMR_CLIENT/u);
   });
 });

@@ -1,5 +1,5 @@
 {
-  // rolldown 的**模块解析**输入（`resolve.tsconfigFilename`）：外置/官方包住在 `node_modules/.pnpm/…`，
+  // rolldown 的**模块解析**输入（顶层 `tsconfig`）：外置/官方包住在 `node_modules/.pnpm/…`，
   // 祖先链里没有 tsconfig，靠这份解析它们的 import。
   //
   // 这里**带了**与项目 tsconfig 同义的 legacy 装饰器开关（`experimentalDecorators`）；构建链的
