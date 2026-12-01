@@ -1,7 +1,6 @@
 import { provide } from "@morlay/zephyr";
 import { ApiGatewayDefault } from "./api-gateway.service.ts";
 import { MuxServer } from "./mux-server.service.ts";
-import { RemoteHandlersRpcBridge } from "./remote-handlers.rpc-bridge.ts";
 import { RemoteHandlersDefault } from "./remote-handlers.service.ts";
 import { RemoteEventsSource } from "./remote-events.service.ts";
 
@@ -20,14 +19,13 @@ export const provideMuxServer = provide([MuxServer]);
 /**
  * Remote 网关的纯 wire 面：方法路由表 + gateway 面 + **转发事件的来源**。
  *
- * 四段是一条链：`ApiGatewayDefault` 是上游 `typertGateway` 的实现，`RemoteEventsSource` 往它上面登记
- * 事件源（`emit` 通知与 `waterfall` 请求都由它产帧），而 `RemoteHandlersRpcBridge` 把自研组接回上游
- * 共享的 `/api` 通道——**排在路由表之后**（它按表认领端点），排在上游网关之前（它的登记先于上游的
- * 拦截项，两边认领范围重叠时以自研表为先，与 `MuxServer` 的分派顺序一致）。
+ * 三段一条链：`ApiGatewayDefault` 是上游 `typertGateway` 的实现，`RemoteEventsSource` 往它上面登记
+ * 事件源（`emit` 通知与 `waterfall` 请求都由它产帧）。自研组的 wire 入口**不在清单里**——它跟着
+ * `RemoteHandlersDefault` 自己走（`onInit` 里挂 `/api` 的拦截器）：表与它的入口是一件事，拆成两行
+ * 等于给每个装配点一次忘记装桥的机会。
  */
 export const provideApiGateway = provide([
   RemoteHandlersDefault,
-  RemoteHandlersRpcBridge,
   ApiGatewayDefault,
   RemoteEventsSource,
 ]);
