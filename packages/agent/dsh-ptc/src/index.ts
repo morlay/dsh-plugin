@@ -3,4 +3,4 @@ export * from "./contract/index.ts";
 export * from "./ptc-runtime.service.ts";
 export * from "./tool-executor.service.ts";
 export * from "./ptc.provide.ts";
-export { apply } from "@deepseek-ai/dsh-tool-executor-ptc";
+export { apply } from "@deepseek-ai/dsh-tool-registry-ptc";

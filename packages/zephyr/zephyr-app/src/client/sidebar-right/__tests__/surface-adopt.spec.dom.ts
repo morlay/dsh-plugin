@@ -8,7 +8,7 @@
 // 断言只看**快照不变**：真机里被写坏的是那张 uSES 源，而它就是我们 `mounted` 的那份 observable。
 // 不起 React 也能咬住——写坏了源和写坏了 React 是同一件事的因与果。
 import { bootstrapApplication, configure, inject, Injectable } from "@morlay/zephyr";
-import type { StandardSourceBinding } from "@deepseek-ai/dsh-client-ui-slots";
+import type { StandardSourceBinding } from "@deepseek-ai/dsh-client-ui-slots/client";
 import { describe, expect, test } from "@morlay/zephyr/testing";
 import { onTestFinished } from "vitest";
 import {

@@ -10,9 +10,9 @@
   },
   "dependencies": {
     "rolldown": "^1.2.8",
-    "rolldown-plugin-dts": "0.28.x"
+    "rolldown-plugin-dts": "catalog:"
   },
   "peerDependencies": {
-    "tsrs": "7.1.0-beta.tsrs5"
+    "tsrs": "catalog:"
   }
 }

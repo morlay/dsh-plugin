@@ -7,7 +7,7 @@
 // 所以框架只做**空投影**让 AppFrame 渲染时不崩；真实装配由业务行覆盖。
 //
 // 与 `renderRoot` 硬编码 `<ScopeProvider scope="session-maybe">` 是同一性质：**为上游的越界兜底**。
-import type { RootStandardSourceContribution } from "@deepseek-ai/dsh-client-ui-slots";
+import type { RootStandardSourceContribution } from "@deepseek-ai/dsh-client-ui-slots/client";
 import { Slot, SlotContribution } from "./slot.decorator.ts";
 
 /** `AppFrame` 硬编码读的两个 root hook 的空投影（空快照 + 空数组，不造假数据）。 */

@@ -48,6 +48,9 @@ export abstract class Llm {
 
   abstract readonly listModels: LlmRuntime["listModels"];
 
+  /** 某个 provider 的某个 model 是否在上游的模型目录里（上游 alpha.3 新增）。 */
+  abstract readonly isModelInCatalog: LlmRuntime["isModelInCatalog"];
+
   abstract readonly resolveModelInfo: LlmRuntime["resolveModelInfo"];
 
   abstract readonly resolveCallConfig: LlmRuntime["resolveCallConfig"];

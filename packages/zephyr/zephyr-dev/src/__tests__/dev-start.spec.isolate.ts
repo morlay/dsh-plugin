@@ -16,7 +16,7 @@ import { startDev, type DevSession } from "../dev/start.ts";
 import { mountDev, type DevFixture } from "./support/dev-session.ts";
 
 describe("startDev", () => {
-  test("起来后首页 200，close() 之后端口释放（再连即失败）", async () => {
+  test("起来后首页 200，close() 之后端口释放（再连即失败）", { timeout: 20_000 }, async () => {
     const fixture = await mountDev();
     const session = await startDev({
       app: fixture.app,

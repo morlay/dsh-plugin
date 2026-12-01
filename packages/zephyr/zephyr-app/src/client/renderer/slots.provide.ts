@@ -4,7 +4,7 @@
 // `@Injectable`、由这一侧的装配提供实现。dsh 形态下不装本清单，它们自然不存在——消费方一律
 // `inject.optional`。
 import { createSlotRenderer } from "@deepseek-ai/dsh-client-ui-renderer/src/client/scoped-slots.tsx";
-import type { SlotScopeAdapter } from "@deepseek-ai/dsh-client-ui-slots";
+import type { SlotScopeAdapter } from "@deepseek-ai/dsh-client-ui-slots/client";
 import { Injectable, provide, inject, type OnInit } from "@morlay/zephyr";
 import { SlotLedger } from "./slot-ledger.contract.ts";
 import { Slots } from "./slots.contract.ts";

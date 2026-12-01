@@ -11,7 +11,7 @@
 // - 消费方一律 `inject.optional(SlotScopes)`，{@link scopeOf} 拿不到就返回 `undefined`，**本契约永远不抛**；
 // - 「拿不到 adapter 就抛」这类判断只能写在消费方（它有全部上下文）。这里**没有** `requireScope` 那种口：
 //   名字承诺「抛」而实现可能是 `undefined`，比没有这个方法更难查。
-import type { SlotScopeAdapter } from "@deepseek-ai/dsh-client-ui-slots";
+import type { SlotScopeAdapter } from "@deepseek-ai/dsh-client-ui-slots/client";
 import { Injectable } from "@morlay/zephyr";
 
 /** 按作用域读 adapter / 订阅（我们这层的适配台账；dsh 形态下不存在）。 */

@@ -14,7 +14,7 @@ import {
   type ReactNode,
   type Ref,
 } from "react";
-import { Tooltip } from "@deepseek-ai/dsh-client-ui-primitives";
+import { Tooltip } from "@deepseek-ai/dsh-client-ui-primitives/client";
 
 export function TruncatedTooltip({
   label,

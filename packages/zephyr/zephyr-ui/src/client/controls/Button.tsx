@@ -3,7 +3,7 @@
 // 业务从本包取到的就是这个包装版（`../index.ts` 里显式导出它，覆盖官方同名的那份）。
 
 import { forwardRef, type ComponentProps, type ReactNode } from "react";
-import { Button as OfficialButton } from "@deepseek-ai/dsh-client-ui-primitives";
+import { Button as OfficialButton } from "@deepseek-ai/dsh-client-ui-primitives/client";
 import { classes } from "./classes.ts";
 import css from "./Button.module.css";
 

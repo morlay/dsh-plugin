@@ -7,6 +7,7 @@ import { LlmRetry } from "./llm-retry.service.ts";
 import { LaunchEnvironmentDefault } from "./launch-environment.service.ts";
 import { TimerDefault } from "./timer.service.ts";
 import { ToolRegistryDefault } from "./tool-registry.service.ts";
+import { ToolRegistrationsDefault } from "./tool-registrations.service.ts";
 import { AgentIdleGuard } from "./agent-idle-guard.service.ts";
 import { AgentScopedRowsDefault } from "./agent-scope.ts";
 import { AgentPresetsStub } from "./agent-presets.stub.ts";
@@ -27,6 +28,9 @@ export const provideAgent = provide(
     SystemPromptDefault,
     AgentDefaultModelDefault,
     ToolRegistryDefault,
+    // 注册项读口：排在注册表之后（它 inject 注册表）。PTC 根下 `getAll()` 只有 `run_code`，
+    // 需要枚举注册项的消费方（模式白名单收窄、工具说明汉化）读这一行。
+    ToolRegistrationsDefault,
     TimerDefault,
     LaunchEnvironmentDefault,
     LlmRetry,

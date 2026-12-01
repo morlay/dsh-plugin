@@ -31,7 +31,7 @@
     "@deepseek-ai/dsh-home-paths": "workspace:^"
   },
   "engines": {
-    "dsh": ">= 0.2.3-alpha.2 < 0.2.4"
+    "dsh": ">= 0.2.3-alpha.3 < 0.2.4"
   },
   "dsh": {
     "bundle": {

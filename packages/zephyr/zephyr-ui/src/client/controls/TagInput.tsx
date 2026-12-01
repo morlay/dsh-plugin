@@ -8,7 +8,7 @@ import {
   IconCloseOutlineRegular,
   Menu,
   MenuItemButton,
-} from "@deepseek-ai/dsh-client-ui-primitives";
+} from "@deepseek-ai/dsh-client-ui-primitives/client";
 import { TextSearchIndex } from "@deepseek-ai/dsh-util-text-search";
 import { type SearchSelectOption } from "./SearchSelect.tsx";
 import { mergeTags, parseTagList } from "./tags.ts";

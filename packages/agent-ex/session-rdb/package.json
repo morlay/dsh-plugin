@@ -76,10 +76,10 @@
   "peerDependencies": {
     "@deepseek-ai/dsh-client-ui-chat": "workspace:^",
     "@deepseek-ai/dsh-client-ui-conversation": "workspace:^",
-    "react": "^18.3.1",
+    "react": "catalog:",
     "zod": "^4.6.6"
   },
   "engines": {
-    "dsh": ">= 0.2.3-alpha.2 < 0.2.4"
+    "dsh": ">= 0.2.3-alpha.3 < 0.2.4"
   }
 }

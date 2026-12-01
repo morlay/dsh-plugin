@@ -10,7 +10,7 @@
 import type { Agent } from "@morlay/dsh-agent/contract";
 import type { ToolDefinition } from "@morlay/dsh-agent/contract";
 import { inject, Injectable, type Context, type OnInit } from "@morlay/zephyr";
-import { ToolRegistry } from "@morlay/dsh-agent";
+import { ToolRegistrations } from "@morlay/dsh-agent";
 import { SHORT_TOOL_DESCRIPTIONS } from "./guidance/groups.ts";
 import { constantMessage, latestConstantText, renderConstantReminder } from "./reminder.ts";
 import { SessionMode } from "./contract/session-mode.contract.ts";
@@ -138,7 +138,7 @@ export class ToolGuidance implements OnInit {
 
   private readonly config: Required<ToolGuidanceConfig>;
 
-  private readonly tools = inject(ToolRegistry);
+  private readonly registrations = inject(ToolRegistrations);
 
   private readonly channel = inject(ContextAssembler);
 
@@ -161,7 +161,7 @@ export class ToolGuidance implements OnInit {
 
   onInit(_ctx: Context): void {
     const projectAll = (agent?: Agent): void => {
-      for (const definition of this.tools.definitions(agent)) projectDefinition(definition);
+      for (const definition of this.registrations.getAll(agent)) projectDefinition(definition);
     };
 
     // 全局注册表：现在有的 + 之后注册的。
@@ -214,7 +214,7 @@ export class ToolGuidance implements OnInit {
       const visible = new Set(this.visibleToolsOf(agent));
       const keep = (tool: string): boolean => visible.has(tool);
       const definitions = new Map(
-        this.tools.definitions(agent).map((definition) => [definition.name, definition]),
+        this.registrations.getAll(agent).map((definition) => [definition.name, definition]),
       );
       const sections: string[] = [BASELINE_PREAMBLE];
       for (const group of TOOL_GROUPS) {
@@ -258,7 +258,7 @@ export class ToolGuidance implements OnInit {
     const modes = this.modes;
     const known =
       modes === undefined
-        ? this.tools.definitions(agent).map((definition) => definition.name)
+        ? this.registrations.getAll(agent).map((definition) => definition.name)
         : modes.knownToolsOf(agent);
     return this.ptcAgents.has(agent) ? [...known, RUN_CODE_NAME] : known;
   }

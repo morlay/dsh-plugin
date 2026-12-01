@@ -53,8 +53,8 @@
     "@types/node": "^26.5.0"
   },
   "peerDependencies": {
-    "electron": ">=44",
-    "electron-builder": ">=26"
+    "electron": "catalog:",
+    "electron-builder": "catalog:"
   },
   "peerDependenciesMeta": {
     "electron": {
@@ -65,7 +65,7 @@
     }
   },
   "engines": {
-    "dsh": ">= 0.2.3-alpha.2 < 0.2.4",
+    "dsh": ">= 0.2.3-alpha.3 < 0.2.4",
     "node": ">=24.11.0"
   }
 }

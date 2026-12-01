@@ -11,7 +11,7 @@ import type {
   RootStandardSourceContribution,
   SlotScopeAdapter,
   StandardSourceBinding,
-} from "@deepseek-ai/dsh-client-ui-slots";
+} from "@deepseek-ai/dsh-client-ui-slots/client";
 import { inject, type Context } from "@morlay/zephyr";
 import { Slot, SlotContribution, SlotScopes } from "@morlay/zephyr-app/client";
 import { UiSession } from "../contract/index.ts";

@@ -11,6 +11,12 @@ export abstract class DeepseekLlmApiExtensions {
   abstract readonly register: DeepSeekLlmApiExtensionRegistry["register"];
 
   abstract readonly prepare: DeepSeekLlmApiExtensionRegistry["prepare"];
+
+  /** 折叠后的请求头（上游 alpha.3 新增：`x-deepseek-harness-*` 由各贡献者登记）。 */
+  abstract readonly headers: DeepSeekLlmApiExtensionRegistry["headers"];
+
+  /** 登记一个请求头（名字落在上游的 `DeepSeekLlmApiHeaderMap` 里）。 */
+  abstract readonly registerHeader: DeepSeekLlmApiExtensionRegistry["registerHeader"];
 }
 
 /**
@@ -20,4 +26,6 @@ export abstract class DeepseekLlmApiExtensions {
  * TS2720（"Did you mean to extend … and inherit its members as a subclass?"）。签名守卫在这里等价：
  * 漏成员或签名对不上，编译期都会报出成员名（诊断的第二行）。
  */
-export type DeepseekLlmApiExtensionsCovered = AssertTrue<AssertCoveredStrict<DeepSeekLlmApiExtensionRegistry, DeepseekLlmApiExtensions>>;
+export type DeepseekLlmApiExtensionsCovered = AssertTrue<
+  AssertCoveredStrict<DeepSeekLlmApiExtensionRegistry, DeepseekLlmApiExtensions>
+>;

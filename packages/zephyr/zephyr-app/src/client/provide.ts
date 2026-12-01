@@ -18,6 +18,7 @@ import { provideClientRemote } from "./remote/index.ts";
 import { provideResources } from "./resources/index.ts";
 import { provideAccess } from "./remote-access/index.ts";
 import { provideRenderer } from "./renderer/provide.ts";
+import { provideUiResponsive } from "./ui-responsive/provide.ts";
 import { provideLocale } from "./locale/index.ts";
 import { provideFileDrag } from "./file-drag/provide.ts";
 import { provideShortcuts } from "./shortcuts/index.ts";
@@ -42,6 +43,8 @@ export const provideClientChain = provide([
   ...provideClientTypert(),
   ...provideClientRemote(),
   ...provideRenderer(),
+  // 响应式行只依赖 `slots`：上游六个 client 行的 `inject` 带 `uiResponsive`，所以它必须在这一层、排在它们之前。
+  ...provideUiResponsive(),
   ...provideResources(),
   ...provideAccess(),
   // `configForms` **不在这里**：cordis store 里一个名字只能有一个提供者，链里塞空实现就等于

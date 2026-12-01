@@ -12,9 +12,10 @@ import { SessionId } from "@morlay/dsh-session/contract";
 import { SkillRegistry } from "@morlay/dsh-skill";
 import { renderPrompt } from "@morlay/dsh-agent/contract";
 import { defineTool } from "@morlay/dsh-agent/contract";
-import type { ToolExecutor } from "@morlay/dsh-agent/contract";
+import { projectToolSchema } from "@morlay/dsh-agent/contract";
 
 import type { TestContext } from "./support/context.ts";
+import { installPtcRoot } from "./support/fake-ptc-root.ts";
 import { dispatchPreStep } from "./support/pre-step.ts";
 import { describe, expect, test } from "@morlay/session-mode/testing";
 import { onTestFinished } from "vitest";
@@ -80,37 +81,6 @@ const EXPLANATIONS: readonly (readonly [string, string])[] = [
   ["tool:subagent", "SUBAGENT_GUIDE"],
 ];
 
-// PTC 形态的替身执行器：注册表里工具一个不少，但模型面只声明 `run_code`（其余只能从程序里
-// `await tools.name(...)` 调）——与上游 `@deepseek-ai/dsh-tool-executor-ptc` 的 `describe()` 同形。
-function ptcExecutor(): ToolExecutor {
-  return {
-    // 上游那条 `tools:ptc-only`（`PTC_ONLY_INSTRUCTION`）：装配期的判据就是它。
-    sections: [
-      {
-        name: "tools:ptc-only",
-        order: 0,
-        interpolate: false,
-        text: "`run_code` is the only tool you can call directly.",
-      },
-    ],
-    describe: () => ({
-      schemas: [
-        {
-          name: "run_code",
-          description: "运行程序",
-          parameters: {
-            type: "object",
-            properties: { code: { type: "string" } },
-            required: ["code"],
-          },
-        },
-      ],
-      knownNames: ["run_code"],
-    }),
-    execute: async () => ({ results: [], additionalContexts: [], concluded: false }),
-  };
-}
-
 // 在某个 scope 上装载「工具行 + 工具说明 section」，形状与上游 preset 装配一致。
 async function mountToolRows(scope: TestContext, toolNames: readonly string[]): Promise<void> {
   await (scope as unknown as TestContext).plugin(
@@ -140,16 +110,8 @@ async function mountStanding(
   const key = { preset };
   const standing = createScope(ctx, key) as unknown as { ctx: TestContext };
   await mountToolRows(standing.ctx, toolNames);
-  // PTC 换的是这一层的执行器（root 那份由 testkit 装着原生的，同层不能有两个）。
-  if (ptc)
-    await standing.ctx.plugin(
-      Object.assign(
-        (inner: TestContext) => {
-          inner.tools.setExecutor(ptcExecutor());
-        },
-        { inject: ["tools"] },
-      ),
-    );
+  // PTC 换的是这一层的根注册表（root 那份由 testkit 装着原生的，同层不能有两个）。
+  if (ptc) installPtcRoot(standing.ctx);
   // 工具说明那一行由装配清单按 `options.config` 装好了。
   void config;
   const handle = await (
@@ -194,7 +156,8 @@ async function mount(
   // 注入判据只读"模式收窄后的工具名"：用一个最小服务替掉真实的 session-mode（避免包间循环依赖）。
   // 判据是"收窄后的注册表"：这里等价于不收窄，但**实时**读（晚注册的工具也要算）。
   ctx.provide("sessionModes", {
-    knownToolsOf: (scope: Agent) => ctx.tools.definitions(scope).map((entry) => entry.name),
+    knownToolsOf: (scope: Agent) =>
+      ctx.tools.registrations.getAll(scope).map((entry) => entry.name),
   } as never);
   return {
     ctx,
@@ -214,13 +177,13 @@ async function assembly(ctx: TestContext, agent: Agent) {
 
 // 模型目录 = 注册表视图（收窄落在 `tools.restrict` 上，装配瀑布里不再带工具声明）。
 function visibleSchemas(ctx: TestContext, agent: Agent) {
-  return ctx.tools.schemas(agent);
+  return ctx.tools.getAll(agent).map((definition) => projectToolSchema(definition, false));
 }
 
 // 工具投影直接改在**工具定义**上（请求对象是上游冻结的，不能在那里写），所以模型面的
 // description / parameters 从定义视图读。
 function projectedTools(ctx: TestContext, agent: Agent) {
-  return ctx.tools.definitions(agent);
+  return ctx.tools.registrations.getAll(agent);
 }
 
 async function toolDescription(

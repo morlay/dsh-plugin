@@ -32,12 +32,12 @@
     "@morlay/dsh-sandbox": "workspace:^",
     "@morlay/zephyr": "workspace:^",
     "@morlay/zephyr-app": "workspace:^",
-    "smol-toml": "^1.9.0"
+    "smol-toml": "catalog:"
   },
   "devDependencies": {
     "@morlay/dsh-session": "workspace:^"
   },
   "engines": {
-    "dsh": ">= 0.2.3-alpha.2 < 0.2.4"
+    "dsh": ">= 0.2.3-alpha.3 < 0.2.4"
   }
 }

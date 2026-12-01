@@ -5,7 +5,7 @@
 // 区别只在这里是单选。
 
 import type { ReactNode } from "react";
-import { IconCheckOutlineRegular } from "@deepseek-ai/dsh-client-ui-primitives";
+import { IconCheckOutlineRegular } from "@deepseek-ai/dsh-client-ui-primitives/client";
 import { classes } from "./classes.ts";
 import css from "./ModelRouteList.module.css";
 

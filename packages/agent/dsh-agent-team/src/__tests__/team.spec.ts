@@ -4,6 +4,7 @@ import {
   AgentDirectory,
   Llm,
   SubagentRegistry,
+  ToolRegistrations,
   ToolRegistry,
   provideAgent,
   provideWorkingDirectory,
@@ -69,21 +70,18 @@ async function boot(appEnv: TestingAppEnv, adapter: LlmAdapter = new FakeLlmAdap
   return { app, teams: app.get(TeamServiceDefault) };
 }
 
-/** 这一轮 agent 能看到哪些工具。 */
+/**
+ * 这一轮 agent 能看到哪些工具。
+ *
+ * 上游 alpha.3 删掉了 `resolve()`（连同 `toolSet`）：模型面就是**根注册表**的条目，
+ * 而本 spec 装的是 native 根，它的条目等于该作用域可见的注册项。
+ */
 async function toolNames(app: Awaited<ReturnType<typeof boot>>["app"], agent: unknown) {
-  const tools = app.get(ToolRegistry);
-  const set = await tools.resolve({
-    agent,
-    modelSelection: { provider: "mock", model: "mock" },
-    signal,
-  } as never);
-  try {
-    return [
-      ...(set as { view: (scope: unknown) => ReadonlyMap<string, unknown> }).view(agent).keys(),
-    ].sort();
-  } finally {
-    (set as { dispose: () => void }).dispose();
-  }
+  return app
+    .get(ToolRegistrations)
+    .getAll(agent as never)
+    .map((tool) => tool.name)
+    .sort();
 }
 
 /** 执行一个工具并取出文本结果。 */
@@ -94,12 +92,7 @@ async function run(
   args: unknown,
 ) {
   const tools = app.get(ToolRegistry);
-  const set = await tools.resolve({
-    agent,
-    modelSelection: { provider: "mock", model: "mock" },
-    signal,
-  } as never);
-  try {
+  {
     const batch = await tools.execute({
       calls: [
         {
@@ -111,7 +104,6 @@ async function run(
       ],
       signal,
       agent,
-      toolSet: set,
     } as never);
     const first = (
       batch as {
@@ -129,8 +121,6 @@ async function run(
             )
             .join("");
     return { text, isError: first?.result.isError === true };
-  } finally {
-    (set as { dispose: () => void }).dispose();
   }
 }
 

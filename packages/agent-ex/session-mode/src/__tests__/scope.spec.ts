@@ -236,7 +236,7 @@ async function visibleTools(ctx: TestContext, agent: Agent): Promise<string[]> {
   // `describe_tool` 是本插件在 PTC 下常驻的控制工具，不参与"模式收窄"的断言。
   // 收窄落在注册表视图上（`tools.restrict`）：目录与执行读的是同一份。
   return ctx.tools
-    .schemas(agent)
+    .getAll(agent)
     .map((tool) => tool.name)
     .filter((name) => name !== "describe_tool")
     .toSorted();
@@ -512,7 +512,7 @@ describe("收口的归属：行重挂之后重装不撞名", () => {
     });
     apply(first, session, "narrow");
     await first.systemPrompt.assemble(assembleContextFor(session));
-    expect(first.tools.schemas(session).map((schema) => schema.name)).toContain("describe_tool");
+    expect(first.tools.getAll(session).map((tool) => tool.name)).toContain("describe_tool");
 
     // 卸载整份装配：旧注册必须跟着装配一起收——收窄放开、`describe_tool` 撤掉。
     await disposeFirst();

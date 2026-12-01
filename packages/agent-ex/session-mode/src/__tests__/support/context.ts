@@ -20,12 +20,10 @@ export type TestContext = CordisContext & {
     section(value: { name: string; order: number; text: unknown }): () => void;
     context(value: { name: string; order: number; text: unknown }): () => void;
   };
-  readonly tools: {
-    register(tool: unknown): () => void;
-    definitions(scope?: unknown): readonly { readonly name: string }[];
-    schemas(scope?: unknown): readonly { readonly name: string }[];
-    execute(input: unknown): Promise<unknown>;
-  };
+  // `ctx.tools` 不在这里重声明：上游 `@deepseek-ai/dsh-tools` 的模块增强（`interface Context { tools: ToolsService }`）
+  // 在本仓 program 里是可见的，重声明只会与它求交成 `never`。注册项读口 `ctx.tools.registrations` 来自
+  // `vendor/patches/tools-registrations-read.patch`（上游原本是 `private`）：PTC 根不 include 注册项，
+  // `getAll()` 在 PTC 下只有 `run_code`，要枚举注册项只能读它。
   readonly agents: {
     create(options: { sessionId: unknown }): Promise<{ agent: Agent }>;
     resume(options: unknown): Promise<{ agent: Agent }>;

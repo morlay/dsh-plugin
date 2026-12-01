@@ -10,7 +10,7 @@ import type {
   FactoryComponentPropsOf,
   PropsRuntime,
   TranslateNS,
-} from "@deepseek-ai/dsh-client-ui-slots";
+} from "@deepseek-ai/dsh-client-ui-slots/client";
 import type { SchemaFormActions, SchemaFormFace, SchemaFormState } from "./controller.ts";
 import type { TextParse } from "./draft.ts";
 import type { SelectOption } from "./hints.ts";
@@ -104,7 +104,7 @@ export type SchemaFormTranslate = TranslateNS<"settings.schema-form">;
 // 渲染层读一行状态的便捷别名。
 export type { SchemaFormState };
 
-declare module "@deepseek-ai/dsh-client-ui-slots" {
+declare module "@deepseek-ai/dsh-client-ui-slots/client" {
   interface LocaleNamespaceMap {
     // 表单壳、字段控件与只读呈现的文案。
     "settings.schema-form": SchemaFormLocaleKey;

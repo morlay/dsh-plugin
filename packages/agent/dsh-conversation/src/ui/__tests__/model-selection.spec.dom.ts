@@ -30,6 +30,7 @@ import { MockHost, MockHostTransport, type MockStreams } from "@morlay/zephyr-ap
 
 import { describe, expect, test } from "@morlay/dsh-conversation/testing";
 import { ModelSelectionSlots } from "../model-selection-slots.ts";
+import { SubagentsEndpointClient } from "@morlay/dsh-agent/ui";
 
 /** 宿主的目录帧：两个 provider 分组，`a/m1` 是当前选择。 */
 const CATALOG = {
@@ -247,6 +248,9 @@ async function boot(options: { baselineValues?: Record<string, unknown> } = {}):
           dismiss: () => {},
         }),
       },
+      // 座位的目录服务（上游 `ModelDirectoryResolver`）inject `remote.subagents`（alpha.3 起：子代理也能换模型），
+      // 而这个名字要靠 `SubagentsEndpointClient` 把组挂上——真装配里它在 `conversation-ui.provide.ts` 里。
+      SubagentsEndpointClient,
       ModelSelectionSlots,
     ],
     timeoutMs: 8_000,

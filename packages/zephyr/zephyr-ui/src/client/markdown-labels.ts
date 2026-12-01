@@ -1,4 +1,4 @@
-import type { MarkdownLabels } from "@deepseek-ai/dsh-client-ui-primitives";
+import type { MarkdownLabels } from "@deepseek-ai/dsh-client-ui-primitives/client";
 
 export type MarkdownCopySeat = (key: "copy" | "copied" | "markdown.footnotes") => string;
 

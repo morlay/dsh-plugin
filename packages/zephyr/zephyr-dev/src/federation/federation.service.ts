@@ -216,7 +216,7 @@ export class FederationDefault extends Federation {
     if (version === undefined) return undefined;
     // 记下包根：随后浏览器按这个地址来取产物时，`serve` 不用再解析一次（pnpm 的传递依赖只有这里有）。
     this.roots.set(`${name.replaceAll("/", "+")}@${version}`, root);
-    // 子路径同样是这条链的出口（`react/jsx-runtime` → `.../react@18.3.1/jsx-runtime.js`）。
+    // 子路径同样是这条链的出口（`react/jsx-runtime` → `.../react@<版本>/jsx-runtime.js`）。
     const file = subpath === undefined ? "index.js" : `${subpath}.js`;
     // **必须与产物里的地址同形**（含 `?v=` 构建世代）：同一份 react 若一个地址带 `?v=`、一个不带，
     // 浏览器会当成两个模块、加载两份实例——hooks dispatcher 就分家了（`useContext` 读 null）。

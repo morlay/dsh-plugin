@@ -4,7 +4,7 @@
 // 执行层 guard（技能面），以及官方几条注入面（行级的 `agent/pre-step` 上按 agent 查表丢）。
 // PTC 出现时（装配里有 PTC 执行器的专属 section）再把 `tools:sdk` 换成稳定骨架——判据是运行时事实。
 import type { Agent } from "@morlay/dsh-agent/contract";
-import { ToolRegistry } from "@morlay/dsh-agent";
+import { ToolRegistrations, ToolRegistry } from "@morlay/dsh-agent";
 import type { MessageSource, UserMessage } from "@morlay/dsh-agent/contract";
 import { Skill } from "@morlay/dsh-skill";
 import { inject, Injectable, type Context, type OnInit } from "@morlay/zephyr";
@@ -150,6 +150,9 @@ export class SessionScopeDefault extends SessionScope implements OnInit {
 
   private readonly tools = inject(ToolRegistry);
 
+  // 注册项的表（不是根注册表的条目）：PTC 根下 `getAll()` 只有 `run_code`，枚举注册项只能读这一行。
+  private readonly registrations = inject(ToolRegistrations);
+
   private readonly channel = inject(ContextAssembler);
 
   private readonly skill = inject.optional(Skill);
@@ -183,7 +186,7 @@ export class SessionScopeDefault extends SessionScope implements OnInit {
       const result = await next();
       const sections = result.sections.filter((section) => this.keepSection(section.name, applied));
       if (!ptc) return { ...result, sections };
-      return { ...result, sections: [...ptcSections(sections, this.visibleTools(agent, context))] };
+      return { ...result, sections: [...ptcSections(sections, this.visibleTools(agent))] };
     });
   }
 
@@ -203,7 +206,7 @@ export class SessionScopeDefault extends SessionScope implements OnInit {
     if (!definition.runtimeContext) {
       account.add(scope.systemPrompt.suppressRuntimeContext());
     }
-    const definitions = this.tools.definitions(agent);
+    const definitions = this.registrations.getAll(agent);
     const known = definitions.map((tool) => tool.name);
     this.catalogs.set(
       agent,
@@ -308,7 +311,7 @@ export class SessionScopeDefault extends SessionScope implements OnInit {
   // 被收口挡住，而 describe 正是模型发现它们的手段——判据与源包一致（收口是执行面，describe 是发现面）。
   // 每次调用现算（不缓存）：工具集随按需组与晚注册变化，缓存会把新组的签名漏掉。
   private describeEntriesOf(_agent: Agent): readonly DescribeEntry[] {
-    return this.tools.definitions().map((tool) => ({
+    return this.registrations.getAll().map((tool) => ({
       name: tool.name,
       description: tool.description ?? "",
       // `definition.parameters` 是 schemastery 形状；`projectToolSchema` 给出 JSON Schema，
@@ -332,7 +335,7 @@ export class SessionScopeDefault extends SessionScope implements OnInit {
   knownTools(agent: Agent): readonly string[] {
     const applied = this.applied.get(agent);
     if (applied === undefined) return [];
-    const names = this.tools.definitions(agent).map((tool) => tool.name);
+    const names = this.registrations.getAll(agent).map((tool) => tool.name);
     return applied.gate === undefined
       ? names
       : names.filter((tool) => denialOf(applied.gate as NameGate, tool) === undefined);
@@ -352,15 +355,11 @@ export class SessionScopeDefault extends SessionScope implements OnInit {
     return rows.map((row) => ({ name: row.name, description: row.description }));
   }
 
-  // 这一次装配里模型面可见的工具名（装配瀑布拿到的 `toolSet` 就是这一步的准入集）。
-  private visibleTools(agent: Agent, context: { readonly toolSet?: unknown }): string[] {
-    try {
-      const toolSet = context.toolSet as Parameters<ToolRegistry["schemas"]>[1];
-      return this.tools.schemas(agent, toolSet).map((tool) => tool.name);
-    } catch {
-      // 没装执行器（极简装配）时读不到目录：按注册表可见名兜底。
-      return this.tools.definitions(agent).map((tool) => tool.name);
-    }
+  // 这个会话的程序能绑到的工具名：注册项在这一层的可见集（收窄之后），不含根注册表的选择。
+  // 上游 0.2.3-alpha.3 起装配上下文不再带 `toolSet`，而 PTC 根 `getAll()` 只有 `run_code` 一条，
+  // 所以这里读注册项表——它正是 PTC 程序绑定的来源。
+  private visibleTools(agent: Agent): string[] {
+    return this.registrations.getAll(agent).map((tool) => tool.name);
   }
 
   // 一条 section 要不要留在提示词里。
@@ -468,7 +467,7 @@ export class SessionScopeDefault extends SessionScope implements OnInit {
     };
     const first = attempt(allow, deny);
     if (first !== undefined || (allow === undefined && deny.length === 0)) return first;
-    const global = new Set(this.tools.definitions().map((tool) => tool.name));
+    const global = new Set(this.registrations.getAll().map((tool) => tool.name));
     return attempt(
       allow === undefined ? undefined : allow.filter((name) => global.has(name)),
       deny.filter((name) => global.has(name)),

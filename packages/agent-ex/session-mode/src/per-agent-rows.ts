@@ -5,7 +5,7 @@
 // 声明 `@AgentScoped()` 就够了——事件字段绑的是装这一行时用的 ctx，不需要谁把 ctx 显式传进来。
 import type { Agent, LlmCallConfig } from "@morlay/dsh-agent/contract";
 import { AgentScoped, agentOfScope, Events } from "@morlay/dsh-agent/contract";
-import { ToolRegistry } from "@morlay/dsh-agent";
+import { ToolRegistrations } from "@morlay/dsh-agent";
 import { inject, Injectable, type Context, type OnInit } from "@morlay/zephyr";
 import { projectDefinition } from "./tool-guidance.service.ts";
 import { SessionModeDefault } from "./session-mode.service.ts";
@@ -21,13 +21,13 @@ export class ScopedToolGuidance implements OnInit {
   /** 本 agent 的工具面变化：字段事件，装配器把它绑到这一行所在的 ctx。 */
   readonly changed$ = new Events.ToolChange();
 
-  private readonly tools = inject(ToolRegistry);
+  private readonly registrations = inject(ToolRegistrations);
 
   onInit(ctx: Context): void {
     const agent = agentOfScope(ctx);
     if (agent === undefined) return;
     const projectAll = (target: Agent): void => {
-      for (const definition of this.tools.definitions(target)) projectDefinition(definition);
+      for (const definition of this.registrations.getAll(target)) projectDefinition(definition);
     };
     projectAll(agent);
     this.changed$.on(() => projectAll(agent));

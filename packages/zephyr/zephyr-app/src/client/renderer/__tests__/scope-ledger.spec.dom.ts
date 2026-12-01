@@ -6,7 +6,7 @@
 //
 // 座位那一段照真装配同形写（`rightbar` 槽 + 上游 `RightbarRoot` + 上游 `SidebarSessionViews`），
 // 唯一的替身是 `ISessions`：框架层不认识会话域（红线①），`retain()` 的产物只用它的 `ready` 与 `release()`。
-import type { SlotScopeAdapter } from "@deepseek-ai/dsh-client-ui-slots";
+import type { SlotScopeAdapter } from "@deepseek-ai/dsh-client-ui-slots/client";
 import { SidebarSessionViews } from "@deepseek-ai/dsh-client-ui-sidebar-right/src/client/session-views.ts";
 import { RightbarRoot } from "@deepseek-ai/dsh-client-ui-sidebar-right/src/client/shell/RightbarRoot.tsx";
 import {

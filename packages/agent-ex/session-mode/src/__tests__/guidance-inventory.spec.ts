@@ -66,6 +66,19 @@ const UNASSEMBLED_TOOLS: readonly string[] = [
   "timeline_reply",
   "timeline_tasks",
   "timeline_tree",
+  // 0.2.3-alpha.3 新增的实验包：Office 转换（`document/tool-office` 的通用三件，与上面技能行那三条同一批）、
+  // IM（`experimental/im` 的会话、成员、读写与发送）。这些行本部署不装，工具说明留上游原文。
+  "document_convert",
+  "document_recalculate",
+  "document_render",
+  "im_history",
+  "im_members",
+  "im_read",
+  "im_read_file",
+  "im_read_image",
+  "im_reply",
+  "im_send",
+  "im_send_file",
 ];
 
 // 不由任何组回收、也不被注入通道丢弃的说明 section：与工具用法无关的部署级提示
@@ -89,6 +102,10 @@ const UNGATED_SECTIONS: readonly string[] = [
   // 这两条行的工具本部署不装，提示段归部署级、不归模式通道管。
   "plan:status",
   "timeline:planning",
+  // alpha.3 起 PTC 根的 SDK 正文由上游 `ptc-tool-registry` 自己注册（`tools:sdk`），不归本包的通道管。
+  "tools:sdk",
+  // IM 实验行（`experimental/im`）的工具说明：本部署不装那条行。
+  "tool:im",
 ];
 
 // 每个组声明丢弃自己那批上游说明；平台噪音与未装配工具的说明由通道的默认清单丢弃。
@@ -226,7 +243,7 @@ describe("覆盖性：标准模式的工具与说明都必须归组", () => {
   test("PTC 的专属 section 名与上游一致（`base` 正文靠它认出 PTC）", async () => {
     // 判据的取值来自上游：PTC 执行器把模型面收窄成 `run_code` 一条，装配期唯一能看到的信号就是它注册的
     // 这条 section（`PTC_ONLY_SECTION`）。上游改名时这条会红，逼着判据跟着改。
-    const upstream = await readFile(join(PACKAGES, "core/tool-executor-ptc/src/index.ts"), "utf8");
+    const upstream = await readFile(join(PACKAGES, "core/tool-registry-ptc/src/index.ts"), "utf8");
     const name = /name:\s*'(tools:ptc-only)'/.exec(upstream)?.[1];
     // 判据住在本包的组表里（`PTC_ONLY_SECTION`）；读实现的源码文本即可。
     const ours = await readFile(new URL("../guidance/tool-groups.ts", import.meta.url), "utf8");

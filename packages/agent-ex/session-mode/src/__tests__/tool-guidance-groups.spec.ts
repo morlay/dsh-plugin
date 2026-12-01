@@ -8,7 +8,7 @@
 // （working-directory → fs → 沙箱 → subprocess）的是**来源行**（`SkillFilesystem`），不是注册表本身。
 // 替掉注册表会让「注册了什么」这个判据读到自己造的数组——那正是本 spec 要判的东西。
 import { defineTool } from "@morlay/dsh-agent/contract";
-import { ToolRegistry } from "@morlay/dsh-agent";
+import { ToolRegistrations, ToolRegistry } from "@morlay/dsh-agent";
 import { provideAgent } from "@morlay/dsh-agent";
 import { provideSession, provideSessionProjection } from "@morlay/dsh-session/server";
 import { Skill, SkillDefault } from "@morlay/dsh-skill";
@@ -114,8 +114,8 @@ describe("ToolGuidance 的 groups 开关", () => {
     const app = await boot(false);
     expect(await groupSkillNames(app)).toEqual([]);
     const definition = app
-      .get(ToolRegistry)
-      .definitions()
+      .get(ToolRegistrations)
+      .getAll()
       .find((tool) => tool.name === "web_search");
     expect(definition?.description).toContain("联网搜索");
   });

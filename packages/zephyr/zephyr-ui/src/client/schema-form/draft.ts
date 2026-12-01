@@ -5,7 +5,7 @@
 import type { SettingsPathOpView } from "@deepseek-ai/dsh-api-remotes/client";
 import { createSnapshotStore, type SnapshotStore } from "@deepseek-ai/dsh-client-store";
 import type { ConfigForm, ConfigFormSnapshot } from "@deepseek-ai/dsh-client-ui-settings/client";
-import type { SettingsFormShell } from "@deepseek-ai/dsh-client-ui-primitives";
+import type { SettingsFormShell } from "@deepseek-ai/dsh-client-ui-primitives/client";
 import { emptyValueOf, fieldsOf, readPath, seekNode, type FieldNode } from "./schema-node.ts";
 
 // 命名空间段（一段配置）的值。

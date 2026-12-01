@@ -10,8 +10,11 @@ import { executeToolFixture } from "@deepseek-ai/dsh-tool-testkit";
 import { access, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ToolRegistry } from "@morlay/dsh-agent";
-import { AgentDirectoryDefault } from "@morlay/dsh-agent";
+import { ToolRegistrations, ToolRegistry } from "@morlay/dsh-agent";
+// 上游 native 根注册表（class 从 `./src/*` 出口取：包根只转类型）。测试直接装它，不牵 `dsh-agent-loop` 那条依赖边。
+import { NativeToolRegistry } from "@deepseek-ai/dsh-tools/src/native-registry.ts";
+import { projectToolSchema } from "@morlay/dsh-agent/contract";
+import { AgentDirectoryDefault, ToolRegistrationsDefault } from "@morlay/dsh-agent";
 import { provideFsTools } from "../fs-tools.provide.ts";
 import { provideSandbox, SandboxPolicyDefault } from "@morlay/dsh-sandbox";
 import { provideSession, provideSessionProjection } from "@morlay/dsh-session/server";
@@ -42,6 +45,7 @@ async function boot(): Promise<{ app: App; root: string }> {
       LlmDefault,
       SystemPromptDefault,
       ToolRegistryDefault,
+      ToolRegistrationsDefault,
       AgentDirectoryDefault,
       ...provideShell(),
       ...provideSandbox(
@@ -56,6 +60,10 @@ async function boot(): Promise<{ app: App; root: string }> {
     timeoutMs: 30_000,
   } as never);
   onTestFinished(() => app.dispose().catch(() => {}));
+  // 上游 alpha.3 起 `ctx.tools.execute()` 只跑**选中的根注册表**的条目：没有根就是
+  // `TOOL_REGISTRY_UNAVAILABLE`。这条用例走真执行路径，所以根得装上（native 根把各作用域的注册项
+  // 当作模型面的条目，与生产装配里的 `ToolExecutorNative` 是同一份上游类）。
+  app.get(ToolRegistry).setRoot(new NativeToolRegistry());
   return { app, root };
 }
 
@@ -73,13 +81,13 @@ describe("env-tool 域", () => {
     async () => {
       const { app } = await boot();
       // 这四条行都声明了 `@AgentScoped()`：装配期不装根，工具也就还没登记。
-      expect(app.get(ToolRegistry).definitions()).toEqual([]);
+      expect(app.get(ToolRegistrations).getAll()).toEqual([]);
 
       await installAgentRows(app);
 
       const names = app
-        .get(ToolRegistry)
-        .definitions()
+        .get(ToolRegistrations)
+        .getAll()
         .map((tool) => tool.name);
       expect(names).toContain("bash");
       expect(names).toContain("read");
@@ -94,10 +102,11 @@ describe("env-tool 域", () => {
       const { app } = await boot();
       await installAgentRows(app);
 
-      const schema = app
-        .get(ToolRegistry)
-        .schemas()
+      const definition = app
+        .get(ToolRegistrations)
+        .getAll()
         .find((item) => item.name === "bash");
+      const schema = definition === undefined ? undefined : projectToolSchema(definition, false);
       if (schema === undefined) throw new Error("bash 没有 schema：工具行没装上");
 
       // 投影后的参数面（模型看到的那份）：enum 是封闭的升级目标词表，按组合的默认模式一次性钉死。

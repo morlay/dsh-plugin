@@ -36,6 +36,7 @@ export * from "./llm-retry.service.ts";
 export * from "./system-prompt.service.ts";
 export * from "./timer.service.ts";
 export * from "./tool-registry.service.ts";
+export * from "./tool-registrations.service.ts";
 
 // per-agent 装配的默认实现（装行能力）：随包根导出，装配面把它放进骨架清单。
 export * from "./agent-scope.ts";

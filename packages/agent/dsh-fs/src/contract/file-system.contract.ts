@@ -50,6 +50,9 @@ export abstract class FileSystem {
 
   abstract readonly writeText: FileSystemService["writeText"];
 
+  /** 整块写字节（上游 alpha.3 新增的写面）。 */
+  abstract readonly writeBytes: FileSystemService["writeBytes"];
+
   abstract readonly editText: FileSystemService["editText"];
 }
 

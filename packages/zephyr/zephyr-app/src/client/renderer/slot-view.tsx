@@ -3,7 +3,7 @@
 // - `@SlotProvider({ name, multi, scope })` 声明**一个位置**（抽象类，`name` 兼容上游的 slot 名）；
 // - `@SlotView()` 标记 `extends <位置>` 的视图类，实现 `render()`；
 // - **位置由类型决定**（`extends XSlot`），没有手写 slot 字符串；视图只实现 `render()`，不碰 `slots` 服务。
-import type { SlotMap, SlotScope } from "@deepseek-ai/dsh-client-ui-slots";
+import type { SlotMap, SlotScope } from "@deepseek-ai/dsh-client-ui-slots/client";
 import type { ComponentType, ReactNode } from "react";
 import { inject, Injectable, type Context, type OnInit } from "@morlay/zephyr";
 import { Slots } from "./slots.contract.ts";
@@ -314,4 +314,3 @@ export class SlotViews implements SlotViewImpl {
 
 export type { Context };
 export { applySlotDeclaration, Slot };
-

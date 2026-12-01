@@ -287,6 +287,12 @@ const BASELINE: string[] = [
   "@deepseek-ai/dsh-client-ui-slots",
   "@deepseek-ai/dsh-client-ui-primitives",
   "@deepseek-ai/dsh-client-ui-dockkit",
+  // 上面三个包在 0.2.3-alpha.3 把 **client 面搬到了 `/client`**（包根只剩一个空 `apply` 的宿主桩），
+  // 所以「从包根导入」不再是这些符号的答案：子路径 `…/client` 本身就是模块表的一个键（上游也是这么外置的，
+  // 它对所有裸说明符一律 external）。漏掉这三行，凡引到它们 client 面的 bundle 都会在 external 判定里被拒。
+  "@deepseek-ai/dsh-client-ui-slots/client",
+  "@deepseek-ai/dsh-client-ui-primitives/client",
+  "@deepseek-ai/dsh-client-ui-dockkit/client",
 ];
 
 // baseline 模块的**子路径**（自身不是 baseline 键的才算）：模块表应答不了，内联又会和第二份身份打架。
@@ -325,7 +331,7 @@ function foldSourceSubpath(): Plugin {
 // `VENDORED_LIBRARY`（cosmokit / schemastery / cordis-plugin-timer，rescope 进来的框架库）我们也并进这份，
 // 本门只有一个判据、不再分两个常量。
 export const INLINE_SAFE =
-  /^(?:@deepseek-ai\/dsh-(?:error|file-reference|fs-patch|session|llm|tools|brand|official-bundles|deque|output-retention|typert-protocol|util-crypto|util-text-search|util-time|util-values|util-workspace-path)(?:\/|$)|@deepseek-ai\/dsh-util-file-drag$|@deepseek-ai\/dsh-token-meter\/client$|@deepseek-ai\/dsh-commands\/builtin$|@deepseek-ai\/dsh-native-command\/types$|@deepseek-ai\/dsh-host-open-in-app\/shared$|@deepseek-ai\/dsh-plugin-manager\/registry$|@deepseek-ai\/dsh-plugin-market-index\/source$|@deepseek-ai\/dsh-agent-preset-registry\/display$|@deepseek-ai\/dsh-api-workspace-controller\/default-workspace$|@deepseek-ai\/dsh-api-session-controller\/client\/directories$|@deepseek-ai\/dsh-spill-policy\/notice$|@deepseek-ai\/(?:cosmokit|schemastery)(?:\/|$)|@deepseek-ai\/cordis-plugin-timer$)/;
+  /^(?:@deepseek-ai\/dsh-(?:error|file-reference|fs-patch|session|llm|tools|brand|official-bundles|deque|output-retention|typert-protocol|util-crypto|util-text-search|util-code-language|util-time|util-values|util-workspace-path)(?:\/|$)|@deepseek-ai\/dsh-util-file-drag$|@deepseek-ai\/dsh-token-meter\/client$|@deepseek-ai\/dsh-commands\/builtin$|@deepseek-ai\/dsh-native-command\/types$|@deepseek-ai\/dsh-host-open-in-app\/shared$|@deepseek-ai\/dsh-plugin-manager\/(?:grammar|registry)$|@deepseek-ai\/dsh-plugin-market-index\/source$|@deepseek-ai\/dsh-agent-preset-registry\/display$|@deepseek-ai\/dsh-api-workspace-controller\/default-workspace$|@deepseek-ai\/dsh-api-session-controller\/client\/directories$|@deepseek-ai\/dsh-spill-policy\/notice$|@deepseek-ai\/(?:cosmokit|schemastery)(?:\/|$)|@deepseek-ai\/cordis-plugin-timer$)/;
 
 // 判断一个模块是否留给平台/模块表（其余一律内联）。只信**显式列表**（baseline + 调用方给的行集）：
 // 「所有 `@deepseek-ai/*` 都是 client 行」的兜底会把 `.../remote`、`/display` 这类子路径也送进模块表，

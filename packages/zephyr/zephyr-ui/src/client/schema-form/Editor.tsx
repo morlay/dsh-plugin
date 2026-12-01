@@ -19,7 +19,7 @@ import {
   IconTrashOutlineRegular,
   Input,
   Menu,
-} from "@deepseek-ai/dsh-client-ui-primitives";
+} from "@deepseek-ai/dsh-client-ui-primitives/client";
 import type { SchemaFormFace, SchemaFormState } from "./controller.ts";
 import { fieldKey } from "./controller.ts";
 import {

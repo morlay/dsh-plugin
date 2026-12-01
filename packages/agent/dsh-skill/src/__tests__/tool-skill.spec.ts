@@ -8,12 +8,13 @@ import {
   AgentScopedRowsDefault,
   SystemPromptDefault,
   ToolRegistryDefault,
+  ToolRegistrationsDefault,
 } from "@morlay/dsh-agent";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LocalFileSystem } from "@deepseek-ai/dsh-fs-local";
-import { ToolRegistry } from "@morlay/dsh-agent";
+import { ToolRegistrations } from "@morlay/dsh-agent";
 import { AgentDirectoryDefault } from "@morlay/dsh-agent";
 import { FileSystem } from "@morlay/dsh-fs";
 import { provideSessionProjection } from "@morlay/dsh-session/server";
@@ -55,6 +56,7 @@ async function boot(): Promise<App> {
       SystemPromptDefault,
       AgentDirectoryDefault,
       ToolRegistryDefault,
+      ToolRegistrationsDefault,
       ...provideWorkingDirectory(configure(WorkingDirectoryDefault, { defaultDirectory: root })),
       // per-agent 行的装行能力：装了 `@AgentScoped()` 行的最小装配也要有它（agent 骨架里带一条）。
       AgentScopedRowsDefault,
@@ -73,7 +75,7 @@ describe("skill 域的技能工具行", () => {
     async () => {
       const app = await boot();
       // 行声明了 `@AgentScoped()`：装配期不装根，工具也就还没登记。
-      expect(app.get(ToolRegistry).definitions(), "应用根上不该有它").toEqual([]);
+      expect(app.get(ToolRegistrations).getAll(), "应用根上不该有它").toEqual([]);
 
       const scope = (app.ctx as unknown as Context).extend();
       // 装进这个 scope 不抛 = 上游 `ctx.tools.register` 在这个 agent 的服务面上成功了；
@@ -83,8 +85,8 @@ describe("skill 域的技能工具行", () => {
       // 服务面（上游 `ctx.tools.register` 的作用域取自传进去的那份代理）。
       expect(
         app
-          .get(ToolRegistry)
-          .definitions()
+          .get(ToolRegistrations)
+          .getAll()
           .map((tool) => tool.name),
       ).toContain("skill");
     },

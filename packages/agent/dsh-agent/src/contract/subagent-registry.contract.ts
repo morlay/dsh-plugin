@@ -47,6 +47,12 @@ export abstract class SubagentRegistry {
 
   abstract readonly sendMessage: SubagentRuntime["sendMessage"];
 
+  /** 父侧给子树换模型（上游 alpha.3 新增）。 */
+  abstract readonly selectModel: SubagentRuntime["selectModel"];
+
+  /** 用户侧给子树换模型（同一个动作，权限不同）。 */
+  abstract readonly selectModelByUser: SubagentRuntime["selectModelByUser"];
+
   abstract readonly typertRemote: SubagentRuntime["typertRemote"];
 }
 
@@ -57,4 +63,6 @@ export abstract class SubagentRegistry {
  * TS2720（"Did you mean to extend … and inherit its members as a subclass?"）。签名守卫在这里等价：
  * 漏成员或签名对不上，编译期都会报出成员名（诊断的第二行）。
  */
-export type SubagentRegistryCovered = AssertTrue<AssertCoveredStrict<SubagentRuntime, SubagentRegistry>>;
+export type SubagentRegistryCovered = AssertTrue<
+  AssertCoveredStrict<SubagentRuntime, SubagentRegistry>
+>;

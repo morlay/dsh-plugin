@@ -179,7 +179,7 @@ async function assembled(ctx: TestContext, agent: Agent) {
 function visibleToolNames(ctx: TestContext, agent: Agent): string[] {
   // `describe_tool` 是本插件在 PTC 下常驻的控制工具，不参与"模式收窄"的断言。
   return ctx.tools
-    .schemas(agent)
+    .getAll(agent)
     .map((tool) => tool.name)
     .filter((name) => name !== "describe_tool")
     .toSorted();

@@ -5,7 +5,7 @@
 
 import type { SettingsNamespaceView } from "@deepseek-ai/dsh-api-remotes/client";
 import { createSnapshotStore, type SnapshotStore } from "@deepseek-ai/dsh-client-store";
-import type { SettingsFormShell } from "@deepseek-ai/dsh-client-ui-primitives";
+import type { SettingsFormShell } from "@deepseek-ai/dsh-client-ui-primitives/client";
 import type { SchemaNode, SettingsDescribeFace } from "@deepseek-ai/dsh-client-ui-settings/client";
 import {
   SchemaDraftModel,

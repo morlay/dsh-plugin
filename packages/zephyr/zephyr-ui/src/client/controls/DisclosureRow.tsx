@@ -4,7 +4,7 @@
 // 两条，所以在这里定下来：业务只传标题、摘要与展开状态，不再传类。
 
 import type { ComponentProps, ReactNode } from "react";
-import { DisclosureRow as OfficialDisclosureRow } from "@deepseek-ai/dsh-client-ui-primitives";
+import { DisclosureRow as OfficialDisclosureRow } from "@deepseek-ai/dsh-client-ui-primitives/client";
 import css from "./DisclosureRow.module.css";
 
 export type DisclosureRowProps = ComponentProps<typeof OfficialDisclosureRow>;

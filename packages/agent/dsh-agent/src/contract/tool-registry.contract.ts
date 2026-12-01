@@ -13,25 +13,21 @@ export { projectToolSchema } from "@deepseek-ai/dsh-tools";
 export abstract class ToolRegistry {
   abstract readonly register: ToolRuntime["register"];
 
+  abstract readonly include: ToolRuntime["include"];
+
   abstract readonly restrict: ToolRuntime["restrict"];
 
   abstract readonly guard: ToolRuntime["guard"];
 
   abstract readonly get: ToolRuntime["get"];
 
-  abstract readonly schemas: ToolRuntime["schemas"];
+  abstract readonly getAll: ToolRuntime["getAll"];
 
   abstract readonly execute: ToolRuntime["execute"];
 
   abstract readonly checkGuards: ToolRuntime["checkGuards"];
 
-  abstract readonly definitions: ToolRuntime["definitions"];
-
-  abstract readonly executable: ToolRuntime["executable"];
-
-  abstract readonly resolve: ToolRuntime["resolve"];
-
-  abstract readonly setExecutor: ToolRuntime["setExecutor"];
+  abstract readonly setRoot: ToolRuntime["setRoot"];
 }
 
 /**
@@ -41,4 +37,9 @@ export abstract class ToolRegistry {
  * TS2720（"Did you mean to extend … and inherit its members as a subclass?"）。签名守卫在这里等价：
  * 漏成员或签名对不上，编译期都会报出成员名（诊断的第二行）。
  */
-export type ToolRegistryCovered = AssertTrue<AssertCoveredStrict<ToolRuntime, ToolRegistry>>;
+// `registrations` 从守卫里**显式摘出去**：它不在投影契约上，是因为红线④（投影契约一条不多）——它是我们
+// 额外需要的读口，由独立契约 `ToolRegistrations` 桥接（形状守卫在 `tool-registrations.contract.ts`）。
+// 这一条 `Omit` 就是那条桥接的书面豁免：摘掉的成员名一改，这里立刻红。
+export type ToolRegistryCovered = AssertTrue<
+  AssertCoveredStrict<Omit<ToolRuntime, "registrations">, ToolRegistry>
+>;

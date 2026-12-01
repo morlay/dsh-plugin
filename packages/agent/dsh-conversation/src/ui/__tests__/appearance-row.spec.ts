@@ -16,7 +16,13 @@ import { provideSession, provideSessionProjection } from "@morlay/dsh-session/se
 import { bootstrapApplication, type App } from "@morlay/zephyr";
 import { AppEnv } from "@morlay/zephyr-app";
 import { RemoteHandlers, RemoteHandlersDefault } from "@morlay/zephyr-app";
-import { ConfigForms, ClientConnection, Remote, mockTransport, provideRemoteTransport } from "@morlay/zephyr-app/client";
+import {
+  ConfigForms,
+  ClientConnection,
+  Remote,
+  mockTransport,
+  provideRemoteTransport,
+} from "@morlay/zephyr-app/client";
 // `RemoteDefault` 只有模块入口导出（`@morlay/zephyr-app/client` 的 barrel 不带实现类）。
 import { RemoteDefault } from "@morlay/zephyr-app/client";
 import { describe, expect, test } from "@morlay/dsh-conversation/testing";
@@ -147,6 +153,8 @@ function themeContextOf(configForms: ConfigForms): {
         rows.push(entry);
         return () => {};
       },
+      // `ui-theme` 在 apply 期把主题 hook 作为 root 标准源发出去（alpha.3 起）——本 spec 不读它。
+      provideRoot: (_contribution: unknown) => () => {},
     },
   };
   const ctx = {

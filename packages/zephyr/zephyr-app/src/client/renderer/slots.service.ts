@@ -15,7 +15,7 @@
 // 那个实例就是被发布成 `slots` 的那一个（装配器把令牌值换成适配行的 `kFace`）。要让 `installScope`
 // 多记一笔台账，覆写点只能在那个类上——对 `SlotsDefault` 覆写不会有人调到（它继承的是契约 `Slots`）。
 import { SlotRegistry } from "@deepseek-ai/dsh-client-ui-renderer/client";
-import type { SlotScopeAdapter } from "@deepseek-ai/dsh-client-ui-slots";
+import type { SlotScopeAdapter } from "@deepseek-ai/dsh-client-ui-slots/client";
 import { Injectable, type Context, type OnInit } from "@morlay/zephyr";
 import { fromCordis } from "@morlay/zephyr/compat";
 import { Slots } from "./slots.contract.ts";

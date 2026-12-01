@@ -11,7 +11,7 @@
 //
 // 语义边界：`provideRoot` / `installScope` / 上游注册项的 `inject` **不在这里**——
 // 那是服务与上游插件的事（`@View` 管位置与视图，不管数据面）。
-import type { SlotScope } from "@deepseek-ai/dsh-client-ui-slots";
+import type { SlotScope } from "@deepseek-ai/dsh-client-ui-slots/client";
 import type { ComponentType, ReactElement, ReactNode } from "react";
 import { createContext, createElement, useContext } from "react";
 import { inject, Injectable, type OnInit } from "@morlay/zephyr";

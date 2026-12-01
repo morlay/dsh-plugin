@@ -75,8 +75,8 @@ async function mount(): Promise<{ ctx: TestContext; agent: Agent }> {
 function visibleTools(ctx: TestContext, agent: Agent): string[] {
   // `describe_tool` 是本插件在 PTC 下常驻的控制工具，不参与"模式收窄"的断言。
   return ctx.tools
-    .schemas(agent)
-    .map((schema) => schema.name)
+    .getAll(agent)
+    .map((tool) => tool.name)
     .filter((name) => name !== "describe_tool")
     .toSorted();
 }

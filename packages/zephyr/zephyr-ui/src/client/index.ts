@@ -4,7 +4,7 @@ import * as schemaForm from "./schema-form/index.ts";
 // 官方那套基础组件（`Button` / `Menu` / `Input` / `Tag` / `Modal` / `Switch` / `SegmentedControl` /
 // `SettingsForm` 与两个字段控件 / `DisclosureRow` / 图标 …）统一从这里转出：业务包只向本包取控件，不必各自去认
 // 官方包名。官方那份**直接用**（同形同名、样式本来就是上游的 CSS Modules），本包只补官方没有的那几件。
-export * from "@deepseek-ai/dsh-client-ui-primitives";
+export * from "@deepseek-ai/dsh-client-ui-primitives/client";
 // 槽位 props 的派生类型（`InjectFace` / `PropsRenderFactories` / `Translate`）。
 export * from "./contract/slots-props.contract.ts";
 

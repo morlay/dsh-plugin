@@ -40,7 +40,8 @@
   },
   "devDependencies": {
     "@deepseek-ai/dsh-llm": "workspace:^",
-    "@deepseek-ai/dsh-tool-testkit": "workspace:^"
+    "@deepseek-ai/dsh-tool-testkit": "workspace:^",
+    "@deepseek-ai/dsh-tools": "workspace:^"
   },
   "peerDependencies": {
     "@deepseek-ai/dsh-bash-sandbox": "workspace:^",
@@ -54,6 +55,6 @@
     "@deepseek-ai/dsh-tool-fs-search": "workspace:^"
   },
   "engines": {
-    "dsh": ">= 0.2.3-alpha.2 < 0.2.4"
+    "dsh": ">= 0.2.3-alpha.3 < 0.2.4"
   }
 }

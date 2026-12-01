@@ -36,6 +36,9 @@ export abstract class ContextMenus {
   /** 有贡献者的对象类型清单（注册/撤销时同步刷新，不解析动作）。 */
   abstract readonly registeredKinds: Upstream["registeredKinds"];
 
+  /** 开着菜单的那个触发控件（alpha.3 新增：手势与按钮认同一个 opener）。 */
+  abstract readonly opener: Upstream["opener"];
+
   /** 不开共享弹窗、直接解析一个内嵌菜单。 */
   abstract readonly resolve: Upstream["resolve"];
 }

@@ -3,12 +3,13 @@
 // 断言落在注册表自己的语义上：空装配下目录是空的、查不到的 id 直接失败（不静默给 undefined），
 // 而不是「令牌能解析」这一条——契约面是空的，能解析本身不说明什么。
 import { JobId } from "@deepseek-ai/dsh-jobs";
-import { ToolRegistry } from "@morlay/dsh-agent";
+import { ToolRegistrations } from "@morlay/dsh-agent";
 import {
   AgentScopedRows,
   AgentScopedRowsDefault,
   SystemPromptDefault,
   ToolRegistryDefault,
+  ToolRegistrationsDefault,
 } from "@morlay/dsh-agent";
 import { JobRegistry } from "@morlay/dsh-job";
 import { provideJob } from "@morlay/dsh-job/server";
@@ -30,6 +31,7 @@ async function boot(): Promise<App> {
       ...provideSessionProjection(),
       SystemPromptDefault,
       ToolRegistryDefault,
+      ToolRegistrationsDefault,
       // per-agent 行的装行能力：`ToolJobs` 声明了 `@AgentScoped()`。
       AgentScopedRowsDefault,
       ...provideJob(),
@@ -50,14 +52,14 @@ describe("job 域", () => {
   test("这个域的工具行按 agent 装：装进某个 scope 之后 `job_list` 才登记", async () => {
     const app = await boot();
     // `ToolJobs` 声明了 `@AgentScoped()`：装配期不装根，工具也就还没登记。
-    expect(app.get(ToolRegistry).definitions()).toEqual([]);
+    expect(app.get(ToolRegistrations).getAll()).toEqual([]);
 
     const scope = (app.ctx as unknown as Context).extend();
     await app.get(AgentScopedRows).install(scope);
     expect(
       app
-        .get(ToolRegistry)
-        .definitions()
+        .get(ToolRegistrations)
+        .getAll()
         .map((tool) => tool.name),
     ).toContain("job_list");
   });

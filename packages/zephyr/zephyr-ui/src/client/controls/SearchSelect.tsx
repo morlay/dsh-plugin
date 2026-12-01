@@ -9,7 +9,7 @@ import {
   IconCheckOutlineRegular,
   Menu,
   MenuItemButton,
-} from "@deepseek-ai/dsh-client-ui-primitives";
+} from "@deepseek-ai/dsh-client-ui-primitives/client";
 import { TextSearchIndex } from "@deepseek-ai/dsh-util-text-search";
 import { classes } from "./classes.ts";
 import css from "./SearchSelect.module.css";

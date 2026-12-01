@@ -4,7 +4,7 @@
 // 形状——字符串把换行写成 `\n`，与一行的输入框相配）。
 
 import { useState, type ReactNode } from "react";
-import { IconChevronDownOutlineRegular, Menu } from "@deepseek-ai/dsh-client-ui-primitives";
+import { IconChevronDownOutlineRegular, Menu } from "@deepseek-ai/dsh-client-ui-primitives/client";
 import type { SelectOption } from "./hints.ts";
 import type { SchemaFieldOwnerProps } from "./slot-contract.ts";
 import { ICON_SIZE } from "./geometry.ts";

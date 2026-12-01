@@ -42,17 +42,17 @@
     "prepublishOnly": "pnpm exec devkit build --filter @morlay/zephyr-rdb"
   },
   "dependencies": {
-    "pg": "^8.23.0",
-    "pg-cursor": "^2.22.1"
+    "pg": "catalog:",
+    "pg-cursor": "catalog:"
   },
   "devDependencies": {
     "@morlay/zephyr": "workspace:^",
     "@types/node": "^26.6.6",
-    "@types/pg": "^8.23.1",
-    "@types/pg-cursor": "^2.7.2"
+    "@types/pg": "catalog:",
+    "@types/pg-cursor": "catalog:"
   },
   "engines": {
-    "dsh": ">= 0.2.3-alpha.2 < 0.2.4",
+    "dsh": ">= 0.2.3-alpha.3 < 0.2.4",
     "node": ">=24.11.0"
   }
 }

@@ -7,7 +7,10 @@
 //
 // 它回答的是「这个 scope 没有绑定」，**不代表任何业务语义**（不是「没有会话」）。真实装配里
 // `session` adapter 由上游 `ui-session` 行（或 `@morlay/dsh-conversation/ui` 的兜底行）提供。
-import type { SlotScopeAdapter, StandardSourceBinding } from "@deepseek-ai/dsh-client-ui-slots";
+import type {
+  SlotScopeAdapter,
+  StandardSourceBinding,
+} from "@deepseek-ai/dsh-client-ui-slots/client";
 import { provide } from "@morlay/zephyr";
 import { Slot, SlotContribution } from "@morlay/zephyr-app/client";
 

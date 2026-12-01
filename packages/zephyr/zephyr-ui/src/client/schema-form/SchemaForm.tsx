@@ -4,7 +4,10 @@
 // Factory 的 `children` 里声明一次（slots 的 children 声明 per key 唯一，而本包给每个行都注册了一项）。
 
 import { useSyncExternalStore, type ReactNode } from "react";
-import { SettingsForm, type SettingsFormLabels } from "@deepseek-ai/dsh-client-ui-primitives";
+import {
+  SettingsForm,
+  type SettingsFormLabels,
+} from "@deepseek-ai/dsh-client-ui-primitives/client";
 import { Editor } from "./Editor.tsx";
 import { parseFor } from "./fields.tsx";
 import type { SchemaFieldOwnerProps, SchemaFormComponentProps } from "./slot-contract.ts";

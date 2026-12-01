@@ -4,7 +4,7 @@
 // 这条钉两件事：
 // 1. 工具定义上的 `description` 被换成 `SHORT_TOOL_DESCRIPTIONS` 里的中文；
 // 2. 参数 schema 被精简（剥掉 `description` / `title` 这类说明性字段，语义在组正文里讲一次）。
-import { ToolRegistry } from "@morlay/dsh-agent";
+import { ToolRegistrations, ToolRegistry } from "@morlay/dsh-agent";
 import { AgentLoop } from "@morlay/dsh-agent-loop/contract";
 import { SessionId } from "@morlay/dsh-session/endpoint";
 import { defineTool } from "@morlay/dsh-agent/contract";
@@ -50,7 +50,10 @@ describe("工具说明的汉化", () => {
       model: "deepseek-flash",
     });
 
-    const definition = tools.definitions().find((tool) => tool.name === "read");
+    const definition = app
+      .get(ToolRegistrations)
+      .getAll()
+      .find((tool) => tool.name === "read");
     expect(definition).toBeDefined();
     // 中文描述（`SHORT_TOOL_DESCRIPTIONS.read`），不是上游那句英文。
     expect(definition?.description).toContain("读文件内容");

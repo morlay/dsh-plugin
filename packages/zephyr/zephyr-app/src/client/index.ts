@@ -57,7 +57,12 @@ export * from "./renderer/ui-renderer.contract.ts";
 // 留在契约文件内部（仓内要引用时直接引文件）。公开出口多一个类型，就是多一处要向后兼容的东西。
 export { Resources } from "./resources/resources.contract.ts";
 export * from "./remote-access/remote-access.contract.ts";
-export { Locale, type LocaleDict, type LocaleDicts, type LocaleSnapshot } from "./locale/locale.contract.ts";
+export {
+  Locale,
+  type LocaleDict,
+  type LocaleDicts,
+  type LocaleSnapshot,
+} from "./locale/locale.contract.ts";
 export { FileDragDefault } from "./file-drag/file-drag.service.ts";
 export { ConfigForms } from "./settings/config-forms.contract.ts";
 export { Shortcuts } from "./shortcuts/shortcuts.contract.ts";
@@ -76,6 +81,10 @@ export {
 } from "./sidebar-right/controller.service.ts";
 export { ConfigFormsInMemory } from "./settings/config-forms.fake.ts";
 export { Layout } from "./layout/layout.contract.ts";
+// 响应式行：`useMediaQuery` / `useMobile` 的 owner（上游六个 client 行的 inject 前置）。
+export { UiResponsive } from "./ui-responsive/ui-responsive.contract.ts";
+export { UiResponsiveDefault } from "./ui-responsive/ui-responsive.service.ts";
+export { provideUiResponsive } from "./ui-responsive/provide.ts";
 // 右侧栏是应用框架的位：导航面与 tab 类型注册表都由框架 app 出令牌，各域的 UI 行只认它们。
 export {
   SidebarRight,
@@ -90,7 +99,10 @@ export {
 // 内核句柄：`face` 从上面的上游投影契约移出后独立成它（红线④的方向②），取实例的消费方只认这一个。
 export { SidebarRightTabsHandle } from "./sidebar-right/sidebar-right-tabs-handle.contract.ts";
 // 装配面要按实现类定位这一行（configure / without），所以实现类也出。
-export { SidebarRightTabsDefault, SidebarRightTabsHandleDefault } from "./sidebar-right/tabs.service.ts";
+export {
+  SidebarRightTabsDefault,
+  SidebarRightTabsHandleDefault,
+} from "./sidebar-right/tabs.service.ts";
 export { SettingsSchema } from "./settings/settings-schema.contract.ts";
 export { SettingsSchemaDefault } from "./settings/settings-schema.service.ts";
 // `localStorage` / `sessionStorage` 的代理（同步内存真源 + IndexedDB 异步落盘）。

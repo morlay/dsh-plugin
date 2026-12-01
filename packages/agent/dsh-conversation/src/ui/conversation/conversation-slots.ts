@@ -1,13 +1,20 @@
 // 上游会话主视图（client 行）：消息流、输入框、草案、会话头与右侧面板的座位。
 //
-// 它的 inject 是 7 个名字：`slots` / `sessions` / `fileUpload` / `uiSession` / `uiWorkspace` /
-// `locale` / `configForms`。其中 `uiSession`、`uiWorkspace` 是另外两行内部的服务（走令牌发布），
+// 它的 inject 是 8 个名字：`slots` / `sessions` / `fileUpload` / `uiSession` / `uiWorkspace` /
+// `locale` / `configForms` / `uiResponsive`（最后一个是 alpha.3 新增的响应式行）。其中 `uiSession`、
+// `uiWorkspace` 是另外两行内部的服务（走令牌发布），
 // `fileUpload` 是 upload 域的运行时（`@morlay/dsh-upload/ui` 的契约）：上游的
 // `ConversationController` 靠它把粘贴/拖入的图片暂存到宿主（`uploadImage`）。
 import * as UiConversationPlugin from "@deepseek-ai/dsh-client-ui-conversation/client";
 import { inject, Injectable, type Context } from "@morlay/zephyr";
 import { fromCordis } from "@morlay/zephyr/compat";
-import { ConfigForms, fixedSyncedConfig, Locale, Slots } from "@morlay/zephyr-app/client";
+import {
+  ConfigForms,
+  fixedSyncedConfig,
+  Locale,
+  Slots,
+  UiResponsive,
+} from "@morlay/zephyr-app/client";
 import { SessionController } from "@morlay/dsh-conversation/contract";
 import { UiSession } from "../ui-session.token.ts";
 import { UiConversation } from "./conversation.token.ts";
@@ -35,6 +42,8 @@ export class ConversationSlots extends fromCordis(
 
   private readonly fileUpload = inject(FileUpload);
 
+  private readonly uiResponsive = inject(UiResponsive);
+
   override async onInit(ctx: Context): Promise<void> {
     // 上游 0.2.3 起这份 client 的 `Config` 由 Host 同步（`busyEnter` / `maxConcurrentFileUploads`）。
     await this.mount(ctx, fixedSyncedConfig(["busyEnter", "maxConcurrentFileUploads"]), {
@@ -45,6 +54,7 @@ export class ConversationSlots extends fromCordis(
       uiWorkspace: reportedUiWorkspace(this.uiWorkspace),
       locale: this.locale,
       configForms: this.configForms,
+      uiResponsive: this.uiResponsive,
     });
   }
 }

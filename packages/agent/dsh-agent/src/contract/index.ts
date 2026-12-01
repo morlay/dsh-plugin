@@ -8,6 +8,8 @@ export * from "./agent-default-model.contract.ts";
 export * from "./launch-environment.contract.ts";
 export * from "./llm.contract.ts";
 export * from "./tool-registry.contract.ts";
+// 注册项读口：枚举「这个作用域注册了哪些工具」（PTC 根下也只有公开读口能给，见该文件头）。
+export * from "./tool-registrations.contract.ts";
 // per-agent 装配的声明面（`@AgentScoped()` / `AgentScopedRows`）：边界由 agent 声明（scope 键不导出）。
 export * from "./agent-scope.ts";
 export * from "./system-prompt.contract.ts";

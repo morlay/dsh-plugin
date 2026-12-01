@@ -63,7 +63,7 @@
   },
   "peerDependencies": {
     "@deepseek-ai/dsh-client-shortcuts": "workspace:^",
-    "electron": ">=44"
+    "electron": "catalog:"
   },
   "peerDependenciesMeta": {
     "electron": {
@@ -71,7 +71,7 @@
     }
   },
   "engines": {
-    "dsh": ">= 0.2.3-alpha.2 < 0.2.4",
+    "dsh": ">= 0.2.3-alpha.3 < 0.2.4",
     "node": ">=24.11.0"
   }
 }

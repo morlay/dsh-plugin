@@ -43,9 +43,9 @@
   },
   "peerDependencies": {
     "@deepseek-ai/dsh-ptc-runtime-node": "workspace:^",
-    "@deepseek-ai/dsh-tool-executor-ptc": "workspace:^"
+    "@deepseek-ai/dsh-tool-registry-ptc": "workspace:^"
   },
   "engines": {
-    "dsh": ">= 0.2.3-alpha.2 < 0.2.4"
+    "dsh": ">= 0.2.3-alpha.3 < 0.2.4"
   }
 }

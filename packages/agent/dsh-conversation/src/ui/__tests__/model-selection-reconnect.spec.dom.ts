@@ -37,6 +37,7 @@ import { provideSessionsStore } from "../sessions.provide.ts";
 import { describe, expect, test } from "@morlay/dsh-conversation/testing";
 import { onTestFinished } from "vitest";
 import { ModelSelectionSlots } from "../model-selection-slots.ts";
+import { SubagentsEndpointClient } from "@morlay/dsh-agent/ui";
 import { closeMux, serveMux } from "./support/mux-serve.ts";
 import { request as httpRequest } from "node:http";
 
@@ -52,26 +53,34 @@ import { request as httpRequest } from "node:http";
 async function httpPost(target: string, init: RequestInit): Promise<Response> {
   const url = new URL(target);
   const body = typeof init.body === "string" ? init.body : "";
-  const { status, text } = await new Promise<{ status: number; text: string }>((resolve, reject) => {
-    const call = httpRequest(
-      {
-        hostname: url.hostname,
-        port: url.port,
-        path: url.pathname,
-        method: init.method ?? "POST",
-        headers: { "content-type": "application/json", "content-length": String(Buffer.byteLength(body)) },
-      },
-      (response) => {
-        const chunks: Buffer[] = [];
-        response.on("data", (chunk: Buffer) => chunks.push(Buffer.from(chunk)));
-        response.on("end", () => {
-          resolve({ status: response.statusCode ?? 0, text: Buffer.concat(chunks).toString("utf8") });
-        });
-      },
-    );
-    call.on("error", reject);
-    call.end(body);
-  });
+  const { status, text } = await new Promise<{ status: number; text: string }>(
+    (resolve, reject) => {
+      const call = httpRequest(
+        {
+          hostname: url.hostname,
+          port: url.port,
+          path: url.pathname,
+          method: init.method ?? "POST",
+          headers: {
+            "content-type": "application/json",
+            "content-length": String(Buffer.byteLength(body)),
+          },
+        },
+        (response) => {
+          const chunks: Buffer[] = [];
+          response.on("data", (chunk: Buffer) => chunks.push(Buffer.from(chunk)));
+          response.on("end", () => {
+            resolve({
+              status: response.statusCode ?? 0,
+              text: Buffer.concat(chunks).toString("utf8"),
+            });
+          });
+        },
+      );
+      call.on("error", reject);
+      call.end(body);
+    },
+  );
   return {
     ok: status === 200,
     status,
@@ -83,7 +92,17 @@ async function httpPost(target: string, init: RequestInit): Promise<Response> {
 const CATALOG = {
   default: { provider: "a", model: "m1" },
   routableProviders: ["a"],
-  groups: [{ id: "a", name: "Provider A", models: [{ id: "m1", name: "M1" }, { id: "m2", name: "M2" }, { id: "m3", name: "M3" }] }],
+  groups: [
+    {
+      id: "a",
+      name: "Provider A",
+      models: [
+        { id: "m1", name: "M1" },
+        { id: "m2", name: "M2" },
+        { id: "m3", name: "M3" },
+      ],
+    },
+  ],
   failures: [],
 };
 
@@ -161,7 +180,11 @@ describe("断线重连后的模型选择（真 socket）", { timeout: 30_000 }, 
     let wake: (() => void) | undefined;
     const baseline = () => ({
       type: "baseline",
-      value: { projections: { s1: { asOfSeq: -1, values: { modelSelection: { lastUsed: null, next: selection } } } } },
+      value: {
+        projections: {
+          s1: { asOfSeq: -1, values: { modelSelection: { lastUsed: null, next: selection } } },
+        },
+      },
     });
     handlers.register("session/list", async () => ({
       items: [
@@ -233,6 +256,9 @@ describe("断线重连后的模型选择（真 socket）", { timeout: 30_000 }, 
             dismiss: () => {},
           }),
         },
+        // 座位的目录服务 inject `remote.subagents`（alpha.3 起子代理也能换模型）：这个名字要靠
+        // `SubagentsEndpointClient` 挂上组（真装配里在 `conversation-ui.provide.ts`）。
+        SubagentsEndpointClient,
         ModelSelectionSlots,
       ],
       timeoutMs: 20_000,
