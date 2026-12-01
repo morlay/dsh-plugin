@@ -117,7 +117,10 @@ describe("@Slot 声明", { timeout: 10_000 }, () => {
     await holder.dispose();
     // 卸载后能重装 = 撤销真的跟着走了（旧实现返回 disposer、挂在 SlotsDefault 自己 fiber 上时会撞）。
     expect(() =>
-      (app.ctx as unknown as { slots: Slots }).slots.installScope("probe" as never, adapter as never),
+      (app.ctx as unknown as { slots: Slots }).slots.installScope(
+        "probe" as never,
+        adapter as never,
+      ),
     ).not.toThrow();
   });
 

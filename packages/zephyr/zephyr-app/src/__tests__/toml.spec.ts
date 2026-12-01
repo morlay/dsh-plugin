@@ -23,7 +23,9 @@ function sameShape(a: unknown, b: unknown): boolean {
   const ka = Object.keys(a as object).sort();
   const kb = Object.keys(b as object).sort();
   if (ka.length !== kb.length || ka.some((k, i) => k !== kb[i])) return false;
-  return ka.every((k) => sameShape((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
+  return ka.every((k) =>
+    sameShape((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]),
+  );
 }
 
 /** 写→读一遍。 */
@@ -71,7 +73,7 @@ describe("null 的显式编码（不可逆的格式决定）", () => {
   });
 
   test("用户写的多键表不被误还原（只认恰好一个哨兵键）", () => {
-    const text = 'a = { ' + NULL_SENTINEL_TEXT + ', other = 1 }\n';
+    const text = "a = { " + NULL_SENTINEL_TEXT + ", other = 1 }\n";
     const back = parseToml(text) as { a: Record<string, unknown> };
     expect(back.a, "多键是用户数据，不还原").toEqual({ "$zephyr:null": true, other: 1 });
   });
@@ -88,9 +90,9 @@ describe("多行字符串（人可读，不是「不加就会读错」）", () =
   test("含引号、反斜杠、中文、首尾空行、三引号 → 逐字往返", () => {
     const values = [
       'say "hi"\nthen',
-      'C:\\path\nnext',
-      '第一行\n第二行',
-      '\nabc',
+      "C:\\path\nnext",
+      "第一行\n第二行",
+      "\nabc",
       'x"""y\nz',
       'end"\n',
     ];
@@ -100,32 +102,32 @@ describe("多行字符串（人可读，不是「不加就会读错」）", () =
   });
 
   test("控制字符退回单行转义（basic 多行里 parse 会抛）", () => {
-    const value = 'a\u0001b';
+    const value = "a\u0001b";
     const text = stringifyToml({ a: value });
     expect(text, "含控制字符时不展开多行").not.toContain(MULTILINE_MARK);
     expect((parseToml(text) as { a: string }).a).toBe(value);
   });
 
   test("不带换行的值保持单行（没有多行的收益）", () => {
-    const text = stringifyToml({ a: 'plain' });
+    const text = stringifyToml({ a: "plain" });
     expect(text.trim()).toBe('a = "plain"');
   });
 });
 
 describe("坏文本 / 空文本的口径", () => {
   test("非法 TOML 如实抛（吞不吞是调用方的口径，不是格式层的）", () => {
-    expect(() => parseToml('a = = 1')).toThrow();
+    expect(() => parseToml("a = = 1")).toThrow();
   });
 
   test("空文本是空对象（缺文件时调用方传空串即可）", () => {
-    expect(parseToml('')).toEqual({});
+    expect(parseToml("")).toEqual({});
   });
 });
 
 describe("嵌套与数组往返", () => {
   test("多层表 + 数组 + 内联表 + 日期", () => {
     const doc = {
-      provider: { name: 'amr', models: [{ id: 'm1', levels: ['off', 'low'] }] },
+      provider: { name: "amr", models: [{ id: "m1", levels: ["off", "low"] }] },
       flag: true,
       num: 42,
       when: new Date(0),

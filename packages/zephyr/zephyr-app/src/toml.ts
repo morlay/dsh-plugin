@@ -52,14 +52,14 @@ export function parseToml(text: string): Record<string, unknown> {
   return restoreNulls(parse(text)) as Record<string, unknown>;
 }
 
-  /**
-   * 把一个对象写成 TOML 文本。
-   *
-   * 写之前做两件事：`null` 折成哨兵表、含换行的安全值展开成多行。
-   * @param value - 要写的对象。
-   * @returns TOML 文本（末尾有换行）。
-   * @throws 数组里出现 `undefined`（TOML 表达不了；点名字段路径，不留给 smol-toml 报 `Cannot read properties`）。
-   */
+/**
+ * 把一个对象写成 TOML 文本。
+ *
+ * 写之前做两件事：`null` 折成哨兵表、含换行的安全值展开成多行。
+ * @param value - 要写的对象。
+ * @returns TOML 文本（末尾有换行）。
+ * @throws 数组里出现 `undefined`（TOML 表达不了；点名字段路径，不留给 smol-toml 报 `Cannot read properties`）。
+ */
 export function stringifyToml(value: Record<string, unknown>): string {
   const encoded = encodeValue(value, []) as Record<string, unknown>;
   return expandMultiline(stringify(encoded));
@@ -148,9 +148,8 @@ function expandMultiline(text: string): string {
   return text
     .split("\n")
     .map((line) => {
-      const match = /^(\s*(?:"[^"\\]*(?:\\.[^"\\]*)*"|[A-Za-z0-9_.-]+)\s*=\s*)"((?:[^"\\]|\\.)*)"$/u.exec(
-        line,
-      );
+      const match =
+        /^(\s*(?:"[^"\\]*(?:\\.[^"\\]*)*"|[A-Za-z0-9_.-]+)\s*=\s*)"((?:[^"\\]|\\.)*)"$/u.exec(line);
       if (match === null) return line;
       const [, prefix, raw] = match;
       if (prefix === undefined || raw === undefined) return line;
@@ -198,9 +197,11 @@ function multilineSafe(value: string): boolean {
  * @returns 多行串的内文（不含首尾 `"""`）。
  */
 function escapeBasicMultiline(value: string): string {
-  return value
-    .replace(/\\/gu, "\\\\")
-    .replace(/"""/gu, '\\"""')
-    // 控制字符走 `\\uXXXX`（多行里仍然要转义；`multilineSafe` 已排除它们，这一行是防御）。
-    .replace(CONTROL_CHAR, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
+  return (
+    value
+      .replace(/\\/gu, "\\\\")
+      .replace(/"""/gu, '\\"""')
+      // 控制字符走 `\\uXXXX`（多行里仍然要转义；`multilineSafe` 已排除它们，这一行是防御）。
+      .replace(CONTROL_CHAR, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`)
+  );
 }
