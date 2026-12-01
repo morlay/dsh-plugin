@@ -7,8 +7,19 @@ json KV 后端、sqlite 查询与 KV 版投影缓存全部关掉，由 `@morlay/
 
 ## 配 rdb 后端
 
-不给配置时用 sqlite，落在 `<DSH_HOME>/sessions/sessions.sqlite`（`DSH_HOME` 缺省 `~/.dsh`）。
-换后端就写**这个 profile 自己的 patch 层** `<DSH_HOME>/profiles/<profile>/cordis.patch.yml`：
+本包的 patch（`dist/cordis.patch.yml`）给这一行带**默认值**，所以不配就是 sqlite，
+落在 `<DSH_HOME>/sessions/sessions.sqlite`（`DSH_HOME` 缺省 `~/.dsh`）：
+
+```yaml
+- insert:
+    - id: better-session
+      name: "@morlay/better-session"
+      config: { "type": "sqlite" }
+```
+
+换后端写在**这个 profile 自己的 patch 层** `<DSH_HOME>/profiles/<profile>/cordis.patch.yml`。
+注意覆盖是**整体替换**：你那条 `config` 就是这一行的全部配置，默认值不会留下任何字段，
+所以两种方言各自写全（下面每段都是完整可用的）：
 
 ```yaml
 # postgres
@@ -16,10 +27,10 @@ json KV 后端、sqlite 查询与 KV 版投影缓存全部关掉，由 `@morlay/
   config:
     type: postgres
     connectionString: postgres://user:password@127.0.0.1:5432/dsh
-    # schema: public                # 可选
-    # preparedSessionCacheSize: 4   # 可选：冷会话观察缓存容量（条数），默认 1
+    schema: public # 可选
+    preparedSessionCacheSize: 4 # 可选：冷会话观察缓存容量（条数），默认 1
 
-# sqlite 的完整写法（与不写 config 相比只多了可调项）
+# sqlite（只改了落点与两个可调项；`type` 与方言绑定，必须写）
 - id: better-session
   config:
     type: sqlite
@@ -30,9 +41,9 @@ json KV 后端、sqlite 查询与 KV 版投影缓存全部关掉，由 `@morlay/
 
 两条约束：
 
-- **patch 的 `config` 是整体替换，不是深合并**（上游 `applyPatches` 逐键赋值），所以把所选方言的必填字段写全；
+- **整体替换，不是深合并**（上游 `include/src/patch.ts` 逐键赋值）：不能只写 `connectionString` 指望 `type` 还在；
 - **形状不在这里定义**：配置类型是 `@morlay/session-rdb` 的 `RdbConfig`（sqlite / postgres 两个方言），
-  本包的 `Config` 是它的转出。
+  本包的 `Config` 是它的转出；patch 里的默认值与行的默认值由 `row-config.spec.ts` 钉成同一条。
 
 ## 配置为什么是 `apply` 的第二参
 
@@ -49,6 +60,6 @@ pnpm exec vitest run packages/dsh-bundle
 ```
 
 - [`src/__tests__/row-config.spec.ts`](./src/__tests__/row-config.spec.ts)：行配置真的落到 `SessionPersistenceRdb` 的 `rowConfig`；
-  不给配置时清单与改动前逐项相同；
+  不给配置时清单与改动前逐项相同；patch 里写的默认值与行的默认值是同一份；
 - [`src/__tests__/self-sufficiency.spec.ts`](./src/__tests__/self-sufficiency.spec.ts)：浏览器半的 `inject` 与自装服务的关系；
 - [`src/__tests__/client-remount.spec.ts`](./src/__tests__/client-remount.spec.ts)：client 行的重挂载。

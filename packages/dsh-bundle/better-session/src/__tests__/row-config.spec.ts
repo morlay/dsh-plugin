@@ -14,7 +14,7 @@ import * as zephyr from "@morlay/zephyr";
 import { describe, expect, test } from "@morlay/zephyr/testing";
 import { AppEnvDefault, RemoteHandlersDefault } from "@morlay/zephyr-app";
 import { vi } from "vitest";
-import { apply } from "../dsh-bundle.ts";
+import { apply, rows as patchRows } from "../dsh-bundle.ts";
 
 /** 清单条目的运行期形状：实现类（或插件条目）+ 可选的 config。 */
 interface Row {
@@ -71,5 +71,14 @@ describe("better-session 的行配置", () => {
       SessionPersistenceRdb.Config(row?.config as RdbConfig),
     );
     expect(instance.rowConfig).toEqual(config);
+  });
+
+  // patch 是发布物：那里写的默认值就是 dsh 用户看到的形状，所以它必须与行的默认值一致，
+  // 否则「不写 config 时的行为」与「patch 摆出来的默认值」会各说一套。
+  test("patch 里写的默认 config 就是行的默认值", () => {
+    const inserted = patchRows.flatMap((row) => ("insert" in row ? row.insert : []));
+    const row = inserted.find((item) => item.id === "better-session");
+    expect(row?.config).toEqual(SessionPersistenceRdb.Config());
+    expect(row?.config).toEqual({ type: "sqlite" });
   });
 });

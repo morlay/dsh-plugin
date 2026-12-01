@@ -17,7 +17,9 @@ const providers = (config?: Config): readonly ProviderEntry[] => [
   // 部署参数是 dsh 的 home（DSH_HOME）：值由装配层给，AppEnv 自己不去读环境变量。
   ...provideAppEnv(configure(AppEnvDefault, { dataDir: dshHomePath(), profileDir: dshHomePath() })),
   RemoteHandlersDefault,
-  // 行配置是调用方的 feature（`configure(实现类, patch)`），不是清单的事：不给 config 时按域默认值（sqlite）装配。
+  // 行配置是调用方的 feature（`configure(实现类, patch)`），不是清单的事。
+  // 空分支的适用面只剩两类：仓内直接调 `providers()`（用例）、以及行没有 config 的装配——
+  // dsh 形态不是这两类：`rows` 的 insert 行带着默认值，Loader 每次都把那份 config 传进来。
   ...provideBetterSession(
     ...(config === undefined ? [] : [configure(SessionPersistenceRdb, config)]),
   ),
@@ -63,5 +65,9 @@ export const rows = [
   { id: "session-projection-cache", disabled: true },
   // 后端换成 rdb：`storage-json` 被 disable 之后，domain 的默认路由还指向 json 会 open 失败。
   { id: "storage-domain", config: { backend: "rdb" } },
-  { insert: [{ id: "better-session", name: "@morlay/better-session" }] },
+  // 默认值写在 patch 里、不留给 `SessionPersistenceRdb.static Config`：用户看得见这行可配、要配哪些键。
+  // 用户层的覆盖是**整体替换**（上游 `include/src/patch.ts` 逐键赋值），所以这里摆的是完整形状。
+  {
+    insert: [{ id: "better-session", name: "@morlay/better-session", config: { type: "sqlite" } }],
+  },
 ] as const;
