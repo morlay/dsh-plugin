@@ -49,7 +49,7 @@ export type SlotsNoExtra = AssertTrue<AssertCoveredStrict<Slots, SlotRegistry>>;
 ```
 
 多出来的成员不是「删掉就完」：它们是**真实需求**，正确去处是另立契约（`SlotScopes` / `SlotLedger`
-这类）并由装扩展/装配的那一侧提供实现，见 [能力对照](../zephyr-app/.agents/designs/20261126-扩展必须能在两套装配里跑.md)。
+这类）并由装扩展/装配的那一侧提供实现，见 [扩展必须能在两套装配里跑](./zephyr-app/.agents/designs/20261126-扩展必须能在两套装配里跑.md)。
 
 ## 判据（可执行的那部分）
 
