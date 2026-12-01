@@ -1897,9 +1897,6 @@ importers:
       '@morlay/zephyr':
         specifier: workspace:^
         version: link:../zephyr
-      '@morlay/zephyr-ui':
-        specifier: workspace:^
-        version: link:../zephyr-ui
       react:
         specifier: ^19.3.1
         version: 19.3.1
@@ -1994,9 +1991,6 @@ importers:
       '@deepseek-ai/dsh-client-ui-primitives':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/client/ui-primitives
-      '@deepseek-ai/dsh-client-ui-renderer':
-        specifier: workspace:^
-        version: link:../../../vendor/deepseek-harness/packages/client/ui-renderer
       '@deepseek-ai/dsh-client-ui-theme':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/client/ui-theme
@@ -2031,9 +2025,6 @@ importers:
       '@deepseek-ai/dsh-api-remotes':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/api/remotes
-      '@deepseek-ai/dsh-client-locale':
-        specifier: workspace:^
-        version: link:../../../vendor/deepseek-harness/packages/client/locale
       '@deepseek-ai/dsh-client-store':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/client/store

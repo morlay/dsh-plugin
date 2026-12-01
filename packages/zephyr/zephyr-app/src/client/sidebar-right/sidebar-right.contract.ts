@@ -11,7 +11,7 @@
 // 按红线④，控制器**自有**的公开成员一条不缺（含从不被我们调用、只给上游测试用的 `_undo` / `_redo`）；
 // 覆盖完整性与签名由文件末尾的两条守卫钉住，不靠人记。
 import { Injectable } from "@morlay/zephyr";
-import type { AssertCoveredStrict, AssertTrue } from "../../contract-coverage.ts";
+import type { AssertCoveredStrict, AssertTrue } from "@morlay/zephyr-app/contract";
 import type {
   SidebarRightController,
   SidebarRightSurfaceStore,

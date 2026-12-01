@@ -4,7 +4,7 @@
 // 是 `Service` 子类，`implements` 它，上游所有消费方也都按这个接口写类型。
 import type { Shortcuts as ShortcutsFace } from "@deepseek-ai/dsh-client-shortcuts/client";
 import { Injectable } from "@morlay/zephyr";
-import type { AssertCoveredStrict, AssertTrue } from "../../contract-coverage.ts";
+import type { AssertCoveredStrict, AssertTrue } from "@morlay/zephyr-app/contract";
 
 @Injectable({ name: "shortcuts" })
 export abstract class Shortcuts {

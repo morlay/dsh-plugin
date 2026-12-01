@@ -4,7 +4,7 @@
 // `ResourceRegistry` 提供。
 import type { Resources as UpstreamResources } from "@deepseek-ai/dsh-client-resources/client";
 import { Injectable } from "@morlay/zephyr";
-import type { AssertCoveredStrict, AssertTrue } from "../../contract-coverage.ts";
+import type { AssertCoveredStrict, AssertTrue } from "@morlay/zephyr-app/contract";
 
 @Injectable({ name: "resources" })
 export abstract class Resources {

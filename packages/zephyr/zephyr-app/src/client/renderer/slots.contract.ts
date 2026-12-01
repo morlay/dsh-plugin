@@ -8,7 +8,7 @@
 // 是独立 `@Injectable`，由适配层桥接（见各自契约）。
 import type { SlotRegistry } from "@deepseek-ai/dsh-client-ui-renderer/client";
 import { Injectable } from "@morlay/zephyr";
-import type { AssertCoveredStrict, AssertTrue } from "../../contract-coverage.ts";
+import type { AssertCoveredStrict, AssertTrue } from "@morlay/zephyr-app/contract";
 
 type Key = Parameters<SlotRegistry["entries"]>[0];
 

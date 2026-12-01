@@ -61,6 +61,9 @@
       "./client/base.css": "./src/client/app-boot/base.css"
     }
   },
+  "scripts": {
+    "prepublishOnly": "pnpm exec devkit build --filter @morlay/zephyr-app"
+  },
   "dependencies": {
     "@deepseek-ai/dsh-api-gateway": "workspace:^",
     "@deepseek-ai/dsh-api-remote-access": "workspace:^",
@@ -82,7 +85,6 @@
     "@deepseek-ai/dsh-scope": "workspace:^",
     "@deepseek-ai/dsh-typert-registry": "workspace:^",
     "@morlay/zephyr": "workspace:^",
-    "@morlay/zephyr-ui": "workspace:^",
     "smol-toml": "catalog:"
   },
   "devDependencies": {

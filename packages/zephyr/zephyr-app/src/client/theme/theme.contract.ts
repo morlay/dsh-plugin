@@ -4,7 +4,7 @@
 // 上游行按类面用（设置行经注入面调 `setFontSize` / `setFontFamily`）。
 import type { ThemeRuntime } from "@deepseek-ai/dsh-client-ui-theme/client";
 import { Injectable } from "@morlay/zephyr";
-import type { AssertCoveredStrict, AssertTrue } from "../../contract-coverage.ts";
+import type { AssertCoveredStrict, AssertTrue } from "@morlay/zephyr-app/contract";
 
 @Injectable({ name: "theme" })
 export abstract class Theme {

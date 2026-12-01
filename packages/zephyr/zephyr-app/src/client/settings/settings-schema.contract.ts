@@ -7,7 +7,7 @@
 // 成员签名直接取上游 `SettingsSchemaService` 的同名成员（不手抄一份会漂的声明）。
 import { Injectable } from "@morlay/zephyr";
 import type { SettingsSchemaService } from "@deepseek-ai/dsh-client-ui-settings/client";
-import type { AssertCoveredStrict, AssertTrue } from "../../contract-coverage.ts";
+import type { AssertCoveredStrict, AssertTrue } from "@morlay/zephyr-app/contract";
 
 /** `ctx.settingsSchema` 的面：上游那个服务类。 */
 export type SettingsSchemaFace = SettingsSchemaService;
@@ -38,7 +38,9 @@ export abstract class SettingsSchema {
 }
 
 /** 方向①（上游有、我们缺）：缺的成员在这里报出来。 */
-export type SettingsSchemaCovered = AssertTrue<AssertCoveredStrict<SettingsSchemaFace, SettingsSchema>>;
+export type SettingsSchemaCovered = AssertTrue<
+  AssertCoveredStrict<SettingsSchemaFace, SettingsSchema>
+>;
 
 /** 方向②（我们多、上游没有）：多出来的成员在这里报出来。 */
 export type SettingsSchemaNoExtra = AssertTrue<

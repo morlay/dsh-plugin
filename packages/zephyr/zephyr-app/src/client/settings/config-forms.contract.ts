@@ -1,8 +1,11 @@
 // 配置表单契约（上游 `dsh-client-ui-settings` 的 `configForms` 服务）：locale/theme 读各自命名空间的表单。
 // 契约名与上游服务名一致（`configForms`），上游按名字读它。
-import type { ConfigForm, ConfigForms as ConfigFormsFace } from "@deepseek-ai/dsh-client-ui-settings/client";
+import type {
+  ConfigForm,
+  ConfigForms as ConfigFormsFace,
+} from "@deepseek-ai/dsh-client-ui-settings/client";
 import { Injectable } from "@morlay/zephyr";
-import type { AssertCoveredStrict, AssertTrue } from "../../contract-coverage.ts";
+import type { AssertCoveredStrict, AssertTrue } from "@morlay/zephyr-app/contract";
 
 @Injectable({ name: "configForms" })
 export abstract class ConfigForms {

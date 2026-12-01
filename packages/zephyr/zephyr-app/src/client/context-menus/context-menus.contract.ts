@@ -11,7 +11,7 @@
 // 立一份契约，两边都 `inject` 它，顺序由装配器保证。
 import type { ContextMenus as UpstreamContextMenus } from "@deepseek-ai/dsh-client-ui-context-menu/client";
 import { Injectable } from "@morlay/zephyr";
-import type { AssertCoveredStrict, AssertTrue } from "../../contract-coverage.ts";
+import type { AssertCoveredStrict, AssertTrue } from "@morlay/zephyr-app/contract";
 
 /** 上游其余成员（本仓只用到注册与打开，但契约必须列全：少一条，上游用到时读到 `undefined`）。 */
 type Upstream = UpstreamContextMenus;

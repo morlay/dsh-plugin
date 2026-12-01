@@ -12,7 +12,7 @@
 // 反过来的风险仍在：上游哪天把 `dispose()` 挪进 `ILayout`，下面的方向①守卫立刻红。
 import type { ILayout } from "@deepseek-ai/dsh-client-ui-layout/client";
 import { Injectable } from "@morlay/zephyr";
-import type { AssertCoveredStrict, AssertTrue } from "../../contract-coverage.ts";
+import type { AssertCoveredStrict, AssertTrue } from "@morlay/zephyr-app/contract";
 
 @Injectable({ name: "layout" })
 export abstract class Layout {

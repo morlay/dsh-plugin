@@ -9,7 +9,7 @@ import type {
   LocaleSnapshot as UpstreamLocaleSnapshot,
 } from "@deepseek-ai/dsh-client-locale/client";
 import { Injectable } from "@morlay/zephyr";
-import type { AssertCoveredStrict, AssertTrue } from "../../contract-coverage.ts";
+import type { AssertCoveredStrict, AssertTrue } from "@morlay/zephyr-app/contract";
 
 /** 一份字典：语言 → 键值。 */
 export type LocaleDict = Record<string, string>;
