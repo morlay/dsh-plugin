@@ -26,6 +26,13 @@ import { provideTimelineUi } from "@morlay/dsh-timeline/ui";
 1. timeline 的**设置表单无处可去** —— 它注册进 slot `plugins.bundle.config`，而那个 slot 由插件市场页的 `main` 注册声明。其余界面（右栏页签 / 输入区 dock / 工具卡）都在。
 2. 那份 config form 因此恒 `unavailable`，`autoOpenSidebar`（第一棵任务树出现时自动开右栏）**不会触发**；要它生效得让 Host 服务 `timeline-experimental` 这个 settings 命名空间，那不在本包。
 
+## 构建（新建同类包时照这条）
+
+`pnpm exec devkit build --filter @morlay/dsh-timeline` 要 `target/dts` 里已有本包的 `src/index.d.ts`：
+**新包第一次构建前先跑 `just dts`**，否则报 `声明缺失: target/dts/packages/…/src/index.d.ts（先跑 target/dts 的全仓声明生成）`。
+声明树是产物、不进 git（见[如何写的「包出口」一节](../../../.agents/standards/how-to-write.md)），
+所以新建包或改了 `exports` 面之后的第一次构建，都要先让声明树认得这个入口。
+
 ## 上游状态
 
 `@deepseek-ai/dsh-timeline` 在 `packages/experimental/`：发布不等于提升，**没有稳定性承诺**。

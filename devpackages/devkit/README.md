@@ -35,14 +35,16 @@ pnpm exec devkit audit [--write]         # 逐包判据 + 根上汇总；--write
 
 ## 审计面
 
-结构性判据：面边界、上游包唯一化、声明未用、扩展边界、类型纪律（契约面值边 / 双断言白名单）。逐包跑、根上汇总；**空输入退出 1**，不让判据假绿。
+结构性判据分两层。**逐包**：面边界、上游包唯一化、声明未用、扩展边界、类型纪律（契约面值边 / 双断言白名单）。
+**全仓**（逐包扫描看不见别的包的 md、别的层的读点、别的包的目录名，所以挂在根汇总）：文档引用（死链 / 裸路径）、
+部署值读点、目录名 = 包名去 scope。两层都是**空输入退出 1**，不让判据假绿。
 
 | 命令                   | 作用                                                                   |
 | ---------------------- | ---------------------------------------------------------------------- |
 | `devkit audit`         | 跑全部判据；任一判据**超出基线**（或 0 容忍判据有违规）就让命令 exit 1 |
 | `devkit audit --write` | 同上，并把「声明未用」的依赖从各包 `package.json` 删掉                 |
 
-判据口径与白名单在 `src/audit/rules.ts`，逐包扫描在 `src/audit/package-audit.ts`，汇总在 `src/audit/summarize.ts`；**判据口径只改 `rules.ts`**。基线是过渡：存量记基线、只挡增量，降到 0 后删基线常量。
+判据口径与白名单在 `src/audit/rules.ts`，逐包扫描在 `src/audit/package-audit.ts`，全仓判据在 `src/audit/docs-scan.ts` / `deploy-scan.ts` / `package-dirs-scan.ts`（判据本体分别是同目录的 `docs-links.ts` / `deploy-values.ts` / `package-dirs.ts`），汇总在 `src/audit/summarize.ts`；**判据口径只改 `rules.ts`**。基线是过渡：存量记基线、只挡增量，降到 0 后删基线常量。
 
 ## 验证
 
