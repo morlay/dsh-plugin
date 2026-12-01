@@ -29,12 +29,13 @@ import {
   zh,
 } from "@deepseek-ai/dsh-client-ui-sidebar-right/src/client/locales.ts";
 import { inject, Injectable, type OnDispose, type OnInit } from "@morlay/zephyr";
+import { SlotScopes } from "../renderer/slot-scopes.contract.ts";
 import { Slots } from "../renderer/slots.contract.ts";
 import { ContextMenus } from "../context-menus/context-menus.contract.ts";
 import { Locale } from "../locale/locale.contract.ts";
 import { Resources } from "../resources/resources.contract.ts";
 import { SidebarRight, SidebarRightRow } from "./sidebar-right.contract.ts";
-import { SidebarRightTabs } from "./sidebar-right-tabs.contract.ts";
+import { SidebarRightTabsHandle } from "./sidebar-right-tabs-handle.contract.ts";
 
 /**
  * surface 的 owner 键（**转发上游 `SessionKey` 语义**）。
@@ -114,8 +115,14 @@ export class SidebarRightDefault extends SidebarRightRow implements OnInit, OnDi
 
   /** 决定「哪个资源在屏」的槽位作用域名（行配置给）。 */
   private readonly onScreenScope: string;
-  /** 类型注册表：与它共享同一个上游注册表实例（控制器的第一个参数）。 */
-  private readonly tabs = inject(SidebarRightTabs);
+  /**
+   * 内核句柄：控制器的第一个参数就是这份上游注册表实例（`createSidebarRightController(tabs, …)`）。
+   *
+   * **读句柄不读契约**：`SidebarRightTabs` 与上游 `sidebarRightTabs` 同名，dsh 形态下 `inject` 拿到的是
+   * 上游实例，契约上多出来的 `face` 在那里是 `undefined`（红线④）。句柄是我们自己的契约（派生名
+   * `zephyr-sidebar-right-tabs-handle`），只在这一形态的更上层装配提供——本行就是那一侧，所以必需注入。
+   */
+  private readonly tabs = inject(SidebarRightTabsHandle);
 
   /** 资源保留：一个 tab 在其 occurrence 存活期间钉住它打开的资源。 */
   private readonly resources = inject(Resources);
@@ -123,8 +130,16 @@ export class SidebarRightDefault extends SidebarRightRow implements OnInit, OnDi
   /** 文案。 */
   private readonly locale = inject(Locale);
 
-  /** 槽位注册表：读 session 作用域源，决定「哪个会话在屏」。 */
+  /** 槽位注册表：声明 / 注册面（上游投影）。 */
   private readonly slots = inject(Slots);
+
+  /**
+   * 我们这层的 scope 适配台账（**可选**：dsh 形态下不存在）。
+   *
+   * 「哪个会话在屏」靠它读 session adapter；拿不到时 `mounted` 恒空（不崩）——那种形态下这一面由
+   * 上游 `ui-session` 自己管，不需要我们报。
+   */
+  private readonly scopes = inject.optional(SlotScopes);
 
   /** session 作用域源的订阅（`mounted` 的唯一来源）。 */
   private adapterSubscription: (() => void) | undefined;
@@ -170,7 +185,7 @@ export class SidebarRightDefault extends SidebarRightRow implements OnInit, OnDi
   private bindOnScreen(): void {
     // 两个都要：订阅（adapter 晚到 / 切换时生效）+ 立刻同步一次（adapter 已在时不能漏）。
     // 只做一个的后果都踩过：只订阅 → 早装的 adapter 永不绑定；只同步 → 晚到的不生效。
-    this.scopeSubscription = this.slots.subscribeScope(this.onScreenScope, () => {
+    this.scopeSubscription = this.scopes?.onScopeChange(this.onScreenScope, () => {
       this.attachOnScreen();
     });
     this.attachOnScreen();
@@ -179,7 +194,7 @@ export class SidebarRightDefault extends SidebarRightRow implements OnInit, OnDi
   /** 拿当前在屏作用域的 adapter 并（重新）绑定它的 `current`，然后报一次在屏资源。 */
   private attachOnScreen(): void {
     // 类型已由 `Slots.scope()` 给出（不再需要 `as` 断言）：作用域名是 string。
-    const adapter = this.slots.scope(this.onScreenScope);
+    const adapter = this.scopes?.scopeOf(this.onScreenScope);
     if (adapter === undefined) return;
     this.adapterSubscription?.();
     this.adapterSubscription = adapter.current.subscribe(() => {
@@ -190,7 +205,7 @@ export class SidebarRightDefault extends SidebarRightRow implements OnInit, OnDi
 
   /** 把 adapter 当前的 key 报给控制器（`mounted` 的唯一写入口）。 */
   private showOnScreen(): void {
-    const adapter = this.slots.scope(this.onScreenScope);
+    const adapter = this.scopes?.scopeOf(this.onScreenScope);
     this.factory?.show(adapter?.current.getSnapshot().key as SessionKey | undefined);
   }
 
@@ -260,14 +275,20 @@ export class SidebarRightDefault extends SidebarRightRow implements OnInit, OnDi
 
   /**
    * 把一个会话的 store 交给控制器（之后它的命令都落在这份 surface 上）。
+   *
+   * **只做上游那两件事**（`service.ts:115-129` 的 `adopt`：登记 + 订阅同步），**不报在屏**。
+   * 报在屏的唯一入口是 {@link attachOnScreen}（走 `SlotScopes` 的 adapter `current`）。
+   *
+   * 为什么这条要钉住：`surfaceOf` 由渲染器在**渲染期**调（上游 `index.ts:207` 的
+   * `store.create(scopeKey)` ← `scoped-slots.tsx` 的 `host.storeOf`）。在这里顺手 `show` 一次，
+   * 等于在渲染期同步写 `mounted` 的源 → `RightbarRoot` 的 uSES 订阅者被通知，React 报
+   * `Cannot update a component (RightbarRoot) while rendering a different component (SessionEntry)`。
    * @param sessionId - 会话 id。
    * @param instance - 该会话的 store 实例。
    * @returns 撤销函数。
    */
   private adopt(sessionId: string, instance: SidebarRightSurfaceStore): () => void {
-    const release = this.factory?.adopt(sessionId as SessionKey, instance) ?? (() => {});
-    this.factory?.show(sessionId as SessionKey);
-    return release;
+    return this.factory?.adopt(sessionId as SessionKey, instance) ?? (() => {});
   }
 
   /** 注册右栏 tab 的右键菜单：关 / 关其它 / 关右侧（「右侧」按记录顺序算）。 */
@@ -394,6 +415,31 @@ export class SidebarRightDefault extends SidebarRightRow implements OnInit, OnDi
     return this.core.openTabFromTarget.bind(this.core);
   }
 
+  /** 捕获持有当前 DOM 焦点的页面（焦点在右栏外时返回 `undefined`）。 */
+  get focusedTarget(): SidebarRightController["focusedTarget"] {
+    return this.core.focusedTarget.bind(this.core);
+  }
+
+  /** 判捕获目标现在还能不能关。 */
+  get canCloseTarget(): SidebarRightController["canCloseTarget"] {
+    return this.core.canCloseTarget.bind(this.core);
+  }
+
+  /** 关一个捕获的页面（走资源清理钩子）。 */
+  get closeTarget(): SidebarRightController["closeTarget"] {
+    return this.core.closeTarget.bind(this.core);
+  }
+
+  /** 判捕获目标是否仍然成立（身份 + 导航 revision）。 */
+  get isTargetCurrent(): SidebarRightController["isTargetCurrent"] {
+    return this.core.isTargetCurrent.bind(this.core);
+  }
+
+  /** 说明「分栏」为什么不可用（`undefined` 表示可分）。 */
+  get splitBlock(): SidebarRightController["splitBlock"] {
+    return this.core.splitBlock.bind(this.core);
+  }
+
   get registerCloseHandler(): SidebarRightController["registerCloseHandler"] {
     return this.core.registerCloseHandler.bind(this.core);
   }
@@ -450,6 +496,20 @@ export class SidebarRightDefault extends SidebarRightRow implements OnInit, OnDi
 
   get flashOf(): SidebarRightController["flashOf"] {
     return this.core.flashOf.bind(this.core);
+  }
+
+  /**
+   * 回退一个意图（上游 `_undo`）。
+   *
+   * `@internal` 不是 `private`：上游 `.d.ts` 里它就在公开面上，只是「没有面向用户的控件」。
+   */
+  get _undo(): SidebarRightController["_undo"] {
+    return this.core._undo.bind(this.core);
+  }
+
+  /** 前进一个意图（上游 `_redo`，同 {@link _undo}）。 */
+  get _redo(): SidebarRightController["_redo"] {
+    return this.core._redo.bind(this.core);
   }
 
   /** 卸载：撤菜单与字典，撤销 adopt，让控制器忘掉会话。 */
