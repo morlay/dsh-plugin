@@ -756,9 +756,6 @@ importers:
       '@deepseek-ai/dsh-tools':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/core/tools
-      '@deepseek-ai/dsh-typert-protocol':
-        specifier: workspace:^
-        version: link:../../../vendor/deepseek-harness/packages/typert/protocol
       '@deepseek-ai/dsh-working-directory':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/session/working-directory
@@ -1038,9 +1035,6 @@ importers:
       '@deepseek-ai/dsh-client-ui-deliverables':
         specifier: 'catalog:'
         version: link:../../../vendor/deepseek-harness/packages/client/ui-deliverables
-      '@deepseek-ai/dsh-client-ui-dockkit':
-        specifier: workspace:^
-        version: link:../../../vendor/deepseek-harness/packages/client/ui-dockkit
       '@deepseek-ai/dsh-client-ui-file-actions':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/client/ui-file-actions
@@ -1119,9 +1113,6 @@ importers:
       '@deepseek-ai/dsh-session-title-first-prompt-llm':
         specifier: 'catalog:'
         version: link:../../../vendor/deepseek-harness/packages/session/session-title-first-prompt-llm
-      '@deepseek-ai/dsh-typert-protocol':
-        specifier: workspace:^
-        version: link:../../../vendor/deepseek-harness/packages/typert/protocol
       '@deepseek-ai/dsh-workspace-changes':
         specifier: 'catalog:'
         version: link:../../../vendor/deepseek-harness/packages/deliverables/workspace-changes
@@ -1158,16 +1149,10 @@ importers:
       '@morlay/zephyr-app':
         specifier: workspace:^
         version: link:../../zephyr/zephyr-app
-      '@morlay/zephyr-ui':
-        specifier: workspace:^
-        version: link:../../zephyr/zephyr-ui
       '@testing-library/react':
         specifier: '*'
         version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
     devDependencies:
-      '@deepseek-ai/dsh-client-shortcuts':
-        specifier: workspace:^
-        version: link:../../../vendor/deepseek-harness/packages/client/shortcuts
       '@deepseek-ai/dsh-client-ui-directory-picker-native':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/client/ui-directory-picker-native
@@ -1723,9 +1708,6 @@ importers:
       '@morlay/zephyr-app':
         specifier: workspace:^
         version: link:../../zephyr/zephyr-app
-      react:
-        specifier: ^19.3.1
-        version: 19.3.1
 
   packages/dsh-bundle/configurable-sandbox:
     dependencies:
@@ -1756,9 +1738,6 @@ importers:
       '@morlay/zephyr-app':
         specifier: workspace:^
         version: link:../../zephyr/zephyr-app
-      react:
-        specifier: ^19.3.1
-        version: 19.3.1
 
   packages/zephyr-desktop/zephyr-desktop-bundle:
     dependencies:

@@ -5,6 +5,8 @@ import {
   baselineVerdict,
   bridgeReason,
   isParentSpecifier,
+  isSharedUpstreamFace,
+  isSubentryDisciplineExempt,
   isSubentryFaceFile,
   SUBENTRY_BASELINE,
   SUBENTRY_FACES,
@@ -13,8 +15,10 @@ import {
   isContractOrEndpointFace,
   isTestPath,
   isUpstreamPackageRoot,
+  isUtilUpstreamPackage,
   keepReason,
   TYPE_DISCIPLINE_BASELINE,
+  UPSTREAM_UTIL_PACKAGES,
 } from "../rules.ts";
 
 describe("bridgeReason（双断言白名单）", () => {
@@ -169,6 +173,42 @@ describe("子入口面（相对导入纪律）", () => {
   });
 });
 
+describe("子入口面纪律的豁免（`__tests__` 与发布出去的测试装配面）", () => {
+  test("用例目录与 `src/testing/**` 豁免", () => {
+    expect(isSubentryDisciplineExempt("packages/agent/dsh-x/src/__tests__/a.spec.ts")).toBe(true);
+    expect(isSubentryDisciplineExempt("packages/zephyr/zephyr-app/src/testing/full-app.ts")).toBe(
+      true,
+    );
+    expect(
+      isSubentryDisciplineExempt("packages\\zephyr\\zephyr-app\\src\\testing\\mock-host.ts"),
+    ).toBe(true);
+  });
+
+  // 反向：名字像但不是那个目录，以及面里的业务代码，都要照判（豁免不能长成「整条规则不报」）。
+  test("业务面照判：`src/client/**` / 名字像的 `src/testings/**` 都不豁免", () => {
+    expect(isSubentryDisciplineExempt("packages/zephyr/zephyr-app/src/client/typert/x.ts")).toBe(
+      false,
+    );
+    expect(isSubentryDisciplineExempt("packages/agent/dsh-x/src/testings/a.ts")).toBe(false);
+    expect(isSubentryDisciplineExempt("packages/agent/dsh-x/src/testing.ts")).toBe(false);
+  });
+});
+
+describe("唯一化的 owner 口径（值导入方才算）", () => {
+  test("没有面的纯 util 上游包豁免，理由不是空的", () => {
+    expect(isUtilUpstreamPackage("@deepseek-ai/dsh-home-paths")).toBe(true);
+    expect(UPSTREAM_UTIL_PACKAGES.get("@deepseek-ai/dsh-home-paths")).toContain("无状态");
+    // 反向：插件包有面，不能借这条溜掉。
+    expect(isUtilUpstreamPackage("@deepseek-ai/dsh-api-session-controller")).toBe(false);
+  });
+
+  test("`/remote` 是声明面（多值登记），其它面照判", () => {
+    expect(isSharedUpstreamFace("remote")).toBe(true);
+    expect(isSharedUpstreamFace("host")).toBe(false);
+    expect(isSharedUpstreamFace("client")).toBe(false);
+    expect(isSharedUpstreamFace("types")).toBe(false);
+  });
+});
 describe("基线（只挡增量）", () => {
   test("当前数超出基线 → regressed（判据红）", () => {
     expect(baselineVerdict(173, 172)).toBe("regressed");

@@ -15,8 +15,11 @@ import {
   isAllowedContractValueEdge,
   isContractOrEndpointFace,
   isParentSpecifier,
+  isSharedUpstreamFace,
+  isSubentryDisciplineExempt,
   isTestPath,
   isUpstreamPackageRoot,
+  isUtilUpstreamPackage,
   keepReason,
   subentryFaceOf,
 } from "./rules.ts";
@@ -42,7 +45,9 @@ function walk(node: unknown, visit: (node: AstNode) => void): void {
   const typed = node as AstNode;
   if (typeof typed.type === "string") visit(typed);
   for (const [key, value] of Object.entries(typed)) {
-    if (key === "type" || key === "parent") continue;
+    // `source` 不进：`import` / `export` 的说明符由声明分支按**值边与类型边**分开收，
+    // 让它再以「字面量」的身份进 `literals`，`import type` 就会被当成运行期引用（唯一化的 owner 判据会因此误判）。
+    if (key === "type" || key === "parent" || key === "source") continue;
     walk(value, visit);
   }
 }
@@ -52,6 +57,12 @@ interface FileImports {
   /** 文件路径（面归属与测试路径判定都读它）。 */
   readonly file: string;
   readonly static: ReadonlySet<string>;
+  /**
+   * 值位置（`import` / 再导出 / 副作用导入；`import type` / `export type` 不算）的说明符。
+   *
+   * 唯一化的 owner 只认它：`import type` 不建绑定、不占面，理由见 `./rules.ts` 的 owner 口径注释。
+   */
+  readonly valueStatic: ReadonlySet<string>;
   readonly dynamic: ReadonlySet<string>;
   readonly literals: ReadonlySet<string>;
   /** 上游值边（`import` / 再导出；`import type` / `export type` 不算）：`说明符  [import|export]`。 */
@@ -76,6 +87,7 @@ async function importsOf(file: string): Promise<FileImports> {
     return {
       file,
       static: new Set(),
+      valueStatic: new Set(),
       dynamic: new Set(),
       literals,
       valueEdges: [],
@@ -85,6 +97,7 @@ async function importsOf(file: string): Promise<FileImports> {
   }
   const { program } = await parse(file, text);
   const staticSpecs = new Set<string>();
+  const valueSpecs = new Set<string>();
   const dynamicSpecs = new Set<string>();
   const literals = new Set<string>();
   const valueEdges: string[] = [];
@@ -113,6 +126,7 @@ async function importsOf(file: string): Promise<FileImports> {
           (item) => (item["importKind"] ?? item["exportKind"]) !== "type",
         );
         if (declarationKind !== "type" && (hasValue || specifiers.length === 0)) {
+          valueSpecs.add(spec);
           valueEdges.push(
             spec + "  [" + (node.type === "ImportDeclaration" ? "import" : "export") + "]",
           );
@@ -164,6 +178,7 @@ async function importsOf(file: string): Promise<FileImports> {
   return {
     file,
     static: staticSpecs,
+    valueStatic: valueSpecs,
     dynamic: dynamicSpecs,
     literals,
     valueEdges,
@@ -244,7 +259,9 @@ const productionFiles = files.filter((file) => !file.includes(sep + "__tests__" 
 const remoteClassTable = new Map<string, { group: string; base: string }>();
 const remoteFacts: Awaited<ReturnType<typeof remoteFactsOf>>[] = [];
 for (const file of productionFiles.filter((entry) => /\.(ts|tsx|mts)$/u.test(entry))) {
-  remoteFacts.push(await remoteFactsOf(relative(cwd, file), await readFile(file, "utf8"), remoteClassTable));
+  remoteFacts.push(
+    await remoteFactsOf(relative(cwd, file), await readFile(file, "utf8"), remoteClassTable),
+  );
 }
 const remoteClaims = remoteFacts.flatMap((facts) => facts.claims);
 const remoteDemands = remoteFacts.flatMap((facts) => facts.demands);
@@ -281,15 +298,22 @@ for (const [index, file] of files.entries()) {
 }
 
 // 2) 上游面（唯一化要跨包汇总）
+//    **只认值导入方**（`import type` / `export type` 不是 owner）：口径与理由见 `./rules.ts` 的
+//    「上游包唯一化的 owner 口径」——类型消费者不装面，把它算成 owner 只会逼人删掉类型引用。
+//    **纯 util 上游包不参与**（`isUtilUpstreamPackage`：没有面就没有 owner 这回事）；
+//    **声明面不参与**（`isSharedUpstreamFace`：`/remote` 是多值登记，引用同一份不算两个 owner）。
 const upstreams = new Set<string>();
 for (const [index, entry] of imports.entries()) {
   // 唯一化只看**生产代码**：测试里装别的域的上游包是正当的。
   const file = files[index];
   if (file === undefined || file.includes(sep + "__tests__" + sep)) continue;
-  for (const spec of [...entry.static, ...entry.dynamic, ...entry.literals]) {
+  for (const spec of [...entry.valueStatic, ...entry.dynamic, ...entry.literals]) {
     if (!spec.startsWith("@deepseek-ai/")) continue;
     const parts = spec.split("/");
-    upstreams.add(parts.slice(0, 2).join("/") + "#" + (parts[2] ?? "host"));
+    const name = parts.slice(0, 2).join("/");
+    const face = parts[2] ?? "host";
+    if (isUtilUpstreamPackage(name) || isSharedUpstreamFace(face)) continue;
+    upstreams.add(name + "#" + face);
   }
 }
 
@@ -383,7 +407,8 @@ if (group === "agent-ex") {
 
 // 5) 子入口面（`src/<面>/**` 五个面）：禁**跨面**的相对导入——这些面是包的子出口，兄弟面的契约与令牌
 //    必须走包出口（`@morlay/<包>/contract`）；用 `../contract/` 够过去，同包的不同出口产物里就会各内联
-//    一份契约类/令牌（多份实例，令牌身份对不上）。面内的 `../` 合法；`__tests__` 豁免。基线见 `./rules.ts`。
+//    一份契约类/令牌（多份实例，令牌身份对不上）。面内的 `../` 合法；`__tests__` 与 `src/testing/**`
+//    豁免（两者都是「装整应用」的面，判据见 `./rules.ts` 的 `isSubentryDisciplineExempt`）。基线见 `./rules.ts`。
 // **出口文件本身豁免**：`src/<面>/index.ts` 如果被 `package.json` 的 `exports` 声明为这个包的出口，
 // 它引面外的契约是**它的职责**（把散落在各面的共享契约收拢成一个出口，正是为了不让子入口面去够兄弟目录）。
 // 不豁免的话「开一个 `./contract` 出口」这个正确做法会被判成违规。
@@ -396,7 +421,10 @@ const exportEntryFiles = new Set(
 const subentryParentImports: string[] = [];
 for (const entry of imports) {
   const face = subentryFaceOf(entry.file);
-  if (face === undefined || isTestPath(entry.file)) continue;
+  // `__tests__/**` 与 `src/testing/**` 豁免：两者都是「装整应用」的面，理由见 `./rules.ts` 的
+  // `isSubentryDisciplineExempt`（含「为什么反方向更差」）。**只有这条纪律豁免 testing 面**，
+  // 双断言 / 面边界 / 扩展边界照判。
+  if (face === undefined || isSubentryDisciplineExempt(entry.file)) continue;
   if (exportEntryFiles.has(entry.file)) continue;
   const faceRoot = join(cwd, "src", face);
   for (const spec of entry.parentSpecs) {

@@ -214,6 +214,74 @@ export function isUpstreamPackageRoot(specifier: string): boolean {
   return /^@deepseek-ai\/[^/]+$/u.test(specifier);
 }
 
+// ── 上游包唯一化（`summarize.ts` 的 `conflicts`）的 owner 口径
+//
+// **只有值导入方才算 owner**：
+//
+//   import { ClientSessions } from "@deepseek-ai/dsh-api-session-controller/src/client/…";  // owner
+//   import type { ISessions } from "@deepseek-ai/dsh-api-session-controller/client";        // 不算
+//
+// 为什么 `import type` 不算：这条判据问的是「上游的这个面在本仓由谁**装**」——面里的运行时绑定
+// （插件类、服务、`TYPERT_REMOTE` 常量、`provide` 行）只能有一份；两个包各装一份就是两条会各自漂的
+// 实现路线，那才是要挡的「两个 owner」。类型导入只借形状：不建绑定、不进产物、同一个形状谁都能借。
+// `dsh-session` / `dsh-skill` 都只 `import type` 会话控制器的类型，它们是**消费者**，不是第二个 owner。
+//
+// 把类型消费者算成 owner，唯一的解法就是删掉那份类型引用——判据把好写法逼成更差的写法，那是判据
+// 自己的缺陷。所以计数只认值边：静态导入里的值位置（`package-audit.ts` 的 `valueStatic`）、动态导入、
+// 运行期字面量（descriptor 里那类说明符字符串）。
+
+/**
+ * 唯一化判据的豁免：**没有面的纯 util 上游包**（多个消费者是设计，不是「两个 owner」）。
+ *
+ * 判据按 `pkg#face` 计数，根导入被记成 `#host`——对插件包这是对的（默认入口就是宿主侧那一份），
+ * 对纯函数库则是**一个虚构的面**：它没有绑定、没有状态，装几次都是同一份纯函数，调用方再多也不存在
+ * 「谁拥有它」的问题。`dshHomePath()` 就是这样：三个 profile 包各 `import { dshHomePath }` 算的是
+ * 自己的部署根，不是三次注册同一个面。
+ *
+ * 为什么用豁免而不是把它做进判据：机械上看不出「库」与「面」的差别（要看上游那个包有没有状态/绑定）。
+ * 编不出来的规则就登记理由，别让下一个人以为漏了。
+ */
+export const UPSTREAM_UTIL_PACKAGES: ReadonlyMap<string, string> = new Map([
+  [
+    "@deepseek-ai/dsh-home-paths",
+    "纯路径工具：`dshHomePath()` 无状态、无绑定；多个 profile 包各自 import 是设计，不是两个 owner",
+  ],
+]);
+
+/**
+ * 这个上游包是否免于唯一化计数（纯 util，没有面）。
+ * @param name 上游包名（`@deepseek-ai/<name>`，不带子路径）。
+ */
+export function isUtilUpstreamPackage(name: string): boolean {
+  return UPSTREAM_UTIL_PACKAGES.has(name);
+}
+
+/**
+ * 免于唯一化计数的**面**：`remote`。
+ *
+ * `pkg/remote` 是**声明面**——那个模块里是这一组远程端点的 wire 描述符（`TYPERT_REMOTE`），它的用法是
+ * 被交出去装起来：宿主半 `remoteDescriptor(() => import(…))` 登记、客户端半 `$mount(令牌)` 挂载。
+ * 装载机制本身就是**多值**的（`RemoteDescriptor` 是 `@Injectable({ multi: true })`，`mountRemotes` 逐条装），
+ * 所以「同一 `pkg#remote` 有几个本地引用方」不是 owner 冲突：引用的是上游同一份产物，没有第二份 truth。
+ *
+ * 真正的重复由**别的判据**守，不靠这条：`zephyr-app` 的 `mounted-namespaces-cover-readers`（读者 ↔ 挂载闭合）
+ * 与端点认领差集（每个浏览器会调的组在宿主侧有认领者）。
+ */
+export const UPSTREAM_SHARED_FACES: ReadonlyMap<string, string> = new Map([
+  [
+    "remote",
+    "remote 是声明面：`RemoteDescriptor` 本来就是多值令牌，宿主半登记 + 客户端半挂载同一份是设计",
+  ],
+]);
+
+/**
+ * 这个上游面是否免于唯一化计数（声明面，不是绑定面）。
+ * @param face 面名（`host` / `client` / `remote` / `types` …）。
+ */
+export function isSharedUpstreamFace(face: string): boolean {
+  return UPSTREAM_SHARED_FACES.has(face);
+}
+
 /**
  * 契约面允许的上游**值边**白名单（`import type` / `export type` 在调用方就已排除，不进这里）。
  *
@@ -329,24 +397,48 @@ export function isParentSpecifier(specifier: string): boolean {
 }
 
 /**
+ * 子入口面纪律（`SUBENTRY_BASELINE["parent-import"]`）的豁免：测试目录与**发布出去的测试装配面**。
+ *
+ * 两类同一个理由——**它们的职能就是装整应用**：
+ *
+ * - `__tests__/**`：用例装整个应用是正当的（测的就是装配后的形态）；
+ * - `src/testing/**`：这是同一件事的**发布形态**——包的 `exports` 把 `./testing` 发出去，
+ *   `full-app.ts` 起整份 provider 清单、`fixtures.ts` 装 app-env、`local-transport.ts` 换传输，
+ *   消费方（别的包的用例、下游装配）用它就是要把整应用装起来。跨面引用是这个面的职能，不是失手。
+ *
+ * **反方向的代价更大**：`full-app.ts` 要的是 `provideWeb` 这种**实现**（`configureWebStartup`），
+ * 实现只在包根那一桶里，走包出口就只能引 `@morlay/<包>` 本身——那才真把宿主桶（root → server / web）
+ * 变成 `./testing` 出口的运行期边，而 `./testing` 是这个包**发出去的**面，一引包根就把它的产物绑在宿主侧。
+ *
+ * 口径与 `isTestPath` **分开**：`src/testing/**` 仍然是生产面（双断言、面边界、扩展边界照判——那里装
+ * 整应用不等于可以随手双断言）。只有这条「面不许跨面」的纪律豁免它，理由只对这一条成立。
+ * @param file 文件路径（Windows 分隔符也认）。
+ */
+export function isSubentryDisciplineExempt(file: string): boolean {
+  if (isTestPath(file)) return true;
+  return /(^|[\\/])src[\\/]testing[\\/]/u.test(file);
+}
+
+/**
  * 子入口面相对导入的**存量基线**（过渡：收敛后删，改回 0 容忍）。
  *
- * 169 是五个子入口面（`ui` / `client` / `server` / `compat` / `testing`）里业务代码**跨面**相对导入的处数
- * （`../` 解析后落在同一个 `src/<面>/` 之外的；面内的 `../` 不算——那有 144 处，是合法的）。
- * 大户是 `zephyr-app`（测试面装整应用）、`ui` → `../contract/` 与 `server` → `../contract/` 这类"够兄弟目录"的写法。
+ * 数的是五个子入口面（`ui` / `client` / `server` / `compat` / `testing`）里业务代码**跨面**相对导入的处数
+ * （`../` 解析后落在同一个 `src/<面>/` 之外的；面内的 `../` 不算）。大户是 `ui` → `../contract/`、
+ * `server` → `../contract/` 这类「够兄弟目录」的写法，以及 `client/typert/typert.service.ts` 要实现的实例
+ * （`LocalRemote` 就是典型：它 `inject(RemoteHandlers)` 且 `extend Remote`，天然把实现面拖进 `client` 出口）。
+ *
+ * **两类不在这 113 里**（判据见上面 `isSubentryDisciplineExempt`）：`__tests__/**` 与 `src/testing/**`
+ * ——它们装整应用是职能。之前 `src/testing/**` 那 19 处记在这条基线里（127 里的大头），是口径分叉：
+ * 同一条理由（「装整应用是正当的」）已经给 `__tests__` 用了，发布形态的 `./testing` 面不该另算。
  *
  * 先把这笔债记下来、只挡增量；清到 0 时删掉这条常量与 `summarize.ts` 的对应判据，改回 0 容忍。
  *
- * **151 里有一族是「testing 面要装实现」的固有缺口，不是可降项**：`src/testing/**` 与
- * `client/typert/typert.service.ts` 需要实现模块的类型/实例（`LocalRemote` 就是典型——它
- * `inject(RemoteHandlers)` 且 `extend Remote`，天然把实现面拖进 `testing` 出口；`full-app.ts`
- * 装整应用同理）。这一族要清得先给那几个契约开面中立出口（照 `./contract` / `./remote/decorators`
- * 的做法），属独立一票。**改数字前先分清「新增」与「既有族」**——之前两次把基线定低（144/146）
- * 都是因为测在了别人改动的中间态。
+ * **改数字前先分清「新增」与「既有族」**：之前两次把基线定低（144 / 146）都是因为测在了别人改动的
+ * 中间态。定法只有一条：先改豁免/判据，再让 `just audit` 自己报出当前数，照那个数下调。
  */
 export const SUBENTRY_BASELINE = {
-  /** 子入口面里**跨出面**的相对导入（`__tests__` 豁免；面内 `../` 不算）。 */
-  "parent-import": 127,
+  /** 子入口面里**跨出面**的相对导入（`__tests__` 与 `src/testing/**` 豁免；面内 `../` 不算）。 */
+  "parent-import": 113,
 } as const;
 // ── 端点认领差集（`remote-claims.ts` 的规则面）
 //

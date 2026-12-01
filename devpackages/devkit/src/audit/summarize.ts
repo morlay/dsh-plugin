@@ -217,7 +217,7 @@ report(
 );
 
 reportAgainstBaseline(
-  "子入口面禁跨面相对导入（src/{ui,client,server,compat,testing} 里共享契约走包出口；面内 ../ 合法、__tests__ 豁免）",
+  "子入口面禁跨面相对导入（src/{ui,client,server,compat,testing} 里共享契约走包出口；面内 ../ 合法、__tests__ 与 src/testing 豁免）",
   subentryParentImports,
   {
     current: subentryParentImports.length,
