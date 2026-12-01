@@ -43,9 +43,14 @@ interface ClientConnectionFace {
   readonly start: (sinks: unknown) => { stop(): void };
 }
 
-// 服务名是派生的 `client-connection`：**不占** `connection`（那是宿主面契约的名字，混合装配会撞）。
-// 上游浏览器行按 `ctx.connection` 读，由装配用 `publishingTo(ClientConnection, "connection")` 显式给。
-@Injectable()
+// 显式对齐上游注册名 `connection`（`vendor/…/client/connection/src/client/index.ts:337` 的
+// `ctx.provide('connection', handle)`）：上游浏览器行按 `ctx.connection` 严格读它。
+//
+// 为什么与宿主面契约 `Connection`（`connection/contract.ts`）同名不冲突：**两侧是两个 `bootstrapApplication`、
+// 两个 ctx**（见 `testing/two-sided.ts` 的头注），cordis 的 `reflect.provide` 是 per-ctx 的，两份同名各自在
+// 自己的 store 里。真正会抛的是**同一个 ctx 里 `provide` 两次**（`reflect.ts:325-327`），所以实现行不再手工
+// `provide`——名字由装配器按 `@Injectable({ name })` 发布一次。
+@Injectable({ name: "connection" })
 export abstract class ClientConnection implements ClientConnectionFace {
   abstract readonly interactions: ClientConnectionFace["interactions"];
 

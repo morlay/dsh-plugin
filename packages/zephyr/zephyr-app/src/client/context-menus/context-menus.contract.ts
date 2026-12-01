@@ -11,6 +11,7 @@
 // 立一份契约，两边都 `inject` 它，顺序由装配器保证。
 import type { ContextMenus as UpstreamContextMenus } from "@deepseek-ai/dsh-client-ui-context-menu/client";
 import { Injectable } from "@morlay/zephyr";
+import type { AssertCoveredStrict, AssertTrue } from "../../contract-coverage.ts";
 
 /** 上游其余成员（本仓只用到注册与打开，但契约必须列全：少一条，上游用到时读到 `undefined`）。 */
 type Upstream = UpstreamContextMenus;
@@ -31,4 +32,16 @@ export abstract class ContextMenus {
 
   /** 当前打开菜单的目标（上游座位用它判断「菜单开着」）。 */
   abstract readonly active: Upstream["active"];
+
+  /** 有贡献者的对象类型清单（注册/撤销时同步刷新，不解析动作）。 */
+  abstract readonly registeredKinds: Upstream["registeredKinds"];
+
+  /** 不开共享弹窗、直接解析一个内嵌菜单。 */
+  abstract readonly resolve: Upstream["resolve"];
 }
+
+/** 方向①（上游有、我们缺）：缺的成员在这里报出来。 */
+export type ContextMenusCovered = AssertTrue<AssertCoveredStrict<Upstream, ContextMenus>>;
+
+/** 方向②（我们多、上游没有）：多出来的成员在这里报出来。 */
+export type ContextMenusNoExtra = AssertTrue<AssertCoveredStrict<ContextMenus, Upstream>>;

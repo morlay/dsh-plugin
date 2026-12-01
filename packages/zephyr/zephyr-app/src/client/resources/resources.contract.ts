@@ -4,6 +4,7 @@
 // `ResourceRegistry` 提供。
 import type { Resources as UpstreamResources } from "@deepseek-ai/dsh-client-resources/client";
 import { Injectable } from "@morlay/zephyr";
+import type { AssertCoveredStrict, AssertTrue } from "../../contract-coverage.ts";
 
 @Injectable({ name: "resources" })
 export abstract class Resources {
@@ -18,3 +19,9 @@ export abstract class Resources {
     address: Parameters<UpstreamResources["source"]>[0],
   ): ReturnType<UpstreamResources["source"]>;
 }
+
+/** 方向①（上游有、我们缺）：缺的成员在这里报出来。 */
+export type ResourcesCovered = AssertTrue<AssertCoveredStrict<UpstreamResources, Resources>>;
+
+/** 方向②（我们多、上游没有）：多出来的成员在这里报出来。 */
+export type ResourcesNoExtra = AssertTrue<AssertCoveredStrict<Resources, UpstreamResources>>;

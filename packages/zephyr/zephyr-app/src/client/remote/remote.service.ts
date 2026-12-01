@@ -337,7 +337,7 @@ export class RemoteDefault extends Remote {
    * @returns 客户端作用域，或 `undefined`。
    */
   private clientScopeOf(id: string): object | undefined {
-    const resolver = this.rowCtx?.get("client-scope-resolver", false) as
+    const resolver = this.rowCtx?.get("zephyr-client-scope-resolver", false) as
       | { resolve?(id: string): object | undefined }
       | undefined;
     return resolver?.resolve?.(id);

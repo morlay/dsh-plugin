@@ -3,6 +3,13 @@ import { Injectable } from "@morlay/zephyr";
 import type { AssertCoveredStrict, AssertTrue } from "@morlay/zephyr-app";
 import type RemoteAccessService from "@deepseek-ai/dsh-api-remote-access";
 
+// **不占上游名 `remoteAccess`**：派生名是 `zephyr-remote-access`。
+//
+// 上游 `api/remote-access/src/index.ts:135` 自己 `super(ctx, 'remoteAccess')`；而本仓有大量「上游行 + 我们的行
+// 同 ctx 装配」的测试（`publishingTo(RemoteAccess, "remoteAccess")` 就是这么给依赖的），我们再发布一次
+// 同一个名字会直接抛 `service "remoteAccess" has been registered`。
+// 上游行要这一面时**显式交 deps**（照 `dsh-conversation` 的 `publishingTo` 写法），与 `WebServer` / 宿主面
+// `Connection` 同一口径：不假扮上游名字，要就显式给。
 @Injectable()
 export abstract class RemoteAccess {
   abstract readonly decide: RemoteAccessService["decide"];

@@ -181,8 +181,7 @@ export class ClientConnectionDefault extends ClientConnection implements OnInit 
 
   onInit(ctx: Context): void {
     this.ctx = ctx;
-    // 浏览器进程里 `connection` 就该是这一面（上游浏览器行按这个名严格读）。混合装配里宿主面先在时
-    // 让位给它——那种装配不真实，本仓只有测试会这么拼。
-    if (ctx.get("connection", false) === undefined) ctx.provide("connection", this);
+    // `connection` 这个名字由**装配器**按契约的 `@Injectable({ name })` 发布，这里不再手工 `provide`：
+    // 同一个 ctx 里 provide 两次会直接抛 `service "connection" has been registered`（`reflect.ts:325-327`）。
   }
 }

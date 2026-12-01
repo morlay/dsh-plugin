@@ -1,5 +1,8 @@
 // **host 入口**（`@morlay/zephyr-app`）：宿主装配所需的契约与装配函数，仅此而已。
 export * from "./home-paths.ts";
+// TOML 的**通用**读写面（三处消费方共用一份编码规则：null 哨兵、多行、坏文本口径）。
+// 与 `home-paths` 同一形状：只做「文本 ↔ 对象」，不给路径、不读环境。
+export * from "./toml.ts";
 
 //
 // 三条边界：

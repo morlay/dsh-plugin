@@ -28,6 +28,13 @@ interface ConnectionFace {
   readonly browserPeer: PeerScope;
 }
 
+// **不占上游名 `connection`**：派生名是 `zephyr-connection`。理由不是「不该对齐」，而是
+// **两侧可能装进同一个 ctx**（本仓 40+ 处测试就是 `[FakeHostConnection, FakeConnection, …]` 单 ctx 装配），
+// 而同名 `provide` 两次会直接抛 `service "connection" has been registered`（`reflect.ts:325-327`）。
+// 浏览器面 `ClientConnection` 已经占了 `connection`（那是 dsh 形态必需的：宿主 ctx 只有浏览器面）。
+//
+// 上游宿主行要这一面时**显式交 deps**（`dsh-conversation/src/server/open-in-app.service.ts:39` 已经是这个写法），
+// 与 `WebServer` 去 name 同一口径：不假扮上游名字，要就显式给。
 @Injectable()
 export abstract class Connection implements ConnectionFace {
   abstract readonly rpc: ConnectionFace["rpc"];

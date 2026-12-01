@@ -39,6 +39,8 @@ export {
   type MockTransport,
 } from "./mock-host.ts";
 export { CredentialsInMemory } from "./credentials-in-memory.ts";
+// 最小装配的通用 absent scope（L1 不再静默兜底，见红线④）。
+export { AbsentScope, absentScopeAdapter, provideAbsentScope } from "./absent-scope.ts";
 export { FakeConnectionHost, type RegisteredFetchRoute } from "./connection-host.fake.ts";
 export { PublishBrowserConnectionName } from "./browser-connection-name.ts";
 export { RemoteDefault } from "../client/remote/remote.service.ts";

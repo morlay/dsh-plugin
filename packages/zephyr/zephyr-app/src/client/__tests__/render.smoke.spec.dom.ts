@@ -13,12 +13,14 @@ import { vi } from "vitest";
 import {
   ConfigFormsInMemory,
   Layout,
+  SlotScopes,
   Slots,
   UiRenderer,
   provideClientChain,
   provideLayout,
   provideTheme,
 } from "@morlay/zephyr-app/client";
+import { provideAbsentScope } from "@morlay/zephyr-app/testing";
 
 describe("渲染冒烟（happy-dom）", () => {
   test("官方链装配后 layout 注册 root slot，mount 出非空 #root", async () => {
@@ -35,6 +37,8 @@ describe("渲染冒烟（happy-dom）", () => {
         ...provideTheme(),
         ...provideLayout(),
         RootStandardFallback,
+        // `session` adapter：L1 不再静默兜底（红线④），最小装配显式装一行。
+        ...provideAbsentScope(),
       ],
       timeoutMs: 20_000,
     });
@@ -46,7 +50,10 @@ describe("渲染冒烟（happy-dom）", () => {
       // 框架链只装渲染面，所以这条测试把兜底行一起装上（等价于「没有业务 UI 的最小装配」）。
       expect(slots.entries("root").length).toBeGreaterThan(0);
       // 先验 `renderSlot` 本身能出东西（它是 `UiRenderer.mount` 的唯一数据来源）。
-      expect(slots.scope("session"), "session adapter 应已装（夹具的兜底行提供）").toBeDefined();
+      expect(
+        app.get(SlotScopes).scopeOf("session"),
+        "session adapter 应已装（provideAbsentScope 提供）",
+      ).toBeDefined();
       const node = slots.renderSlot("root" as never, {});
       expect(node, "renderSlot('root') 应返回 React 树").toBeDefined();
       unmount = app.get(UiRenderer).mount(container);
