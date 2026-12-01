@@ -1602,6 +1602,13 @@ importers:
       '@morlay/zephyr-app':
         specifier: workspace:^
         version: link:../../zephyr/zephyr-app
+    devDependencies:
+      '@morlay/dsh-session-persistence':
+        specifier: workspace:^
+        version: link:../dsh-session-persistence
+      '@morlay/dsh-setting':
+        specifier: workspace:^
+        version: link:../dsh-setting
 
   packages/agent/dsh-upload:
     dependencies:
@@ -1910,6 +1917,9 @@ importers:
       '@deepseek-ai/dsh-credentials':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/credentials/credentials
+      '@deepseek-ai/dsh-settings':
+        specifier: workspace:^
+        version: link:../../../vendor/deepseek-harness/packages/settings/settings
       '@deepseek-ai/dsh-typert-protocol':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/typert/protocol

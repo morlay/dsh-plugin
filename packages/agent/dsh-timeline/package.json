@@ -37,6 +37,10 @@
     "@morlay/zephyr": "workspace:^",
     "@morlay/zephyr-app": "workspace:^"
   },
+  "devDependencies": {
+    "@morlay/dsh-session-persistence": "workspace:^",
+    "@morlay/dsh-setting": "workspace:^"
+  },
   "engines": {
     "dsh": ">= 0.2.3-alpha.3 < 0.2.4"
   }
