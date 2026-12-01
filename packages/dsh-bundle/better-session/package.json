@@ -3,9 +3,12 @@
   "version": "0.2.0-alpha.0",
   "private": false,
   "description": "dsh 行入口（bundle 层）：把会话的 RDB 持久化与编辑面装成 dsh 的 bundle 行，宿主行与 client 半都在这里。",
+  "icon": "./icon.svg",
   "files": [
     "dist",
     "src",
+    "icon.svg",
+    "locale/*.json",
     "!**/__tests__"
   ],
   "type": "module",
@@ -19,7 +22,8 @@
       "./client": {
         "default": "./dist/client.cjs"
       },
-      "./cordis.patch.yml": "./dist/cordis.patch.yml"
+      "./cordis.patch.yml": "./dist/cordis.patch.yml",
+      "./locale/*.json": "./locale/*.json"
     }
   },
   "scripts": {

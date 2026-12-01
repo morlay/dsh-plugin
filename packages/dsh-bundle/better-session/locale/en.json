@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Session persistence",
+    "description": "Keeps sessions in an RDB instead of JSONL, and adds the branch data plane with in-place editing: rewind, retry, fork, edit, and undo."
+  }
+}

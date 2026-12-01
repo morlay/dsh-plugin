@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "会话持久化",
+    "description": "把会话存在 RDB 里而不是 JSONL，并补上分支数据面与就地编辑：rewind / retry / fork、编辑、撤回。"
+  }
+}

@@ -3,9 +3,12 @@
   "version": "0.2.0-alpha.0",
   "private": false,
   "description": "dsh 行入口（bundle 层）：把 @morlay/configurable-sandbox 装成 dsh 的 bundle 行。",
+  "icon": "./icon.svg",
   "files": [
     "dist",
     "src",
+    "icon.svg",
+    "locale/*.json",
     "!**/__tests__"
   ],
   "type": "module",
@@ -16,7 +19,8 @@
         "default": "./dist/index.mjs"
       },
       "./package.json": "./package.json",
-      "./cordis.patch.yml": "./dist/cordis.patch.yml"
+      "./cordis.patch.yml": "./dist/cordis.patch.yml",
+      "./locale/*.json": "./locale/*.json"
     }
   },
   "scripts": {

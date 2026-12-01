@@ -138,8 +138,15 @@
   `dsh-bundle.ts` 的产物。清单里 **`exports` 是空对象**（源码不被当库消费），构建按固定文件认出 bundle
   包并推导入口；发布态出口由 `devkit build` 写进 `publishConfig.exports`：`.` → `{ "default":
   "./dist/index.mjs" }`（**没有 `types`**：bundle 包不出 `.d.mts`）、`./package.json`、
-  `./cordis.patch.yml`，有浏览器半时再加 `./client` → `{ "default": "./dist/client.cjs" }`。
+  `./cordis.patch.yml`，有浏览器半时再加 `./client` → `{ "default": "./dist/client.cjs" }`，包根有
+  `locale/en.json` 时再加 `./locale/*.json`。
   开发态只走 `provideXxx()` 清单，不从 bundle 包的产物装配。
+- **发布给 dsh 的插件面随包走**（形状照[上游 terminal-bundle](../../vendor/deepseek-harness/packages/experimental/terminal-bundle/package.json)）：
+  顶层 `"icon": "./icon.svg"`，`locale/<lang>.json` 写 `meta.title` / `meta.description`（中文 `zh.json`、
+  英文 `en.json`），两样都进 `files`。`icon` 与 `files` 是**手写字段**（构建不写它们）；`./locale/*.json`
+  出口由构建按 `locale/en.json` 是否存在补。消费方是上游 [`readPluginMeta`](../../vendor/deepseek-harness/packages/boot/app-boot/src/package-meta.ts)：
+  `<包>/locale/en.json` 走 exports 解析后读同目录全部字典，`icon` 按清单相对路径直接读文件
+  （SVG / PNG / JPEG / WebP，≤256 KiB）。没有 `docs/` 就不写 `meta.detail`，也别造空目录。
 - **`dsh.bundle` 指产物里的 patch**：bundle 包写 `"dsh.bundle": { "patch": "./dist/cordis.patch.yml" }`——
   patch 是构建产物（实际发布物是 `dist/cordis.patch.yml`，发布态另有 `./cordis.patch.yml` 出口指同一文件），
   不是包根下的源文件；行清单声明在包的 `src/dsh-bundle.ts` 的 `rows`（首行「由 … 生成，请勿手工编辑」）。

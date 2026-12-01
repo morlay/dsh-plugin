@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Session modes",
+    "description": "Session modes with grouped tool descriptions and a prompt channel: a mode is data, scoped to one session, and PTC switches on when run_code is in the tool catalog."
+  }
+}

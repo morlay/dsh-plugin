@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Browser and desktop use",
+    "description": "Connects agent-browser and agent-desktop to the tool surface as an MCP client, so the agent can drive a browser and desktop applications."
+  }
+}

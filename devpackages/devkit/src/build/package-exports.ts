@@ -7,7 +7,8 @@
 //
 // **bundle 包（dsh 行入口）单独一档**：顶层 `exports` 是**空对象**（源码不被当库消费），发布态只写
 // `.` → `{ default: ./dist/index.mjs }`（没有 `types`：bundle 包不出 `.d.mts`）、`./package.json`、
-// `./cordis.patch.yml`，以及有浏览器半时的 `./client` → `{ default: ./dist/client.cjs }`。
+// `./cordis.patch.yml`，以及有浏览器半时的 `./client` → `{ default: ./dist/client.cjs }`；包根有
+// `locale/en.json` 时再加 `./locale/*.json`（dsh 按 exports 解析已装包的插件展示文本）。
 // 出口约定与理由见 `.agents/standards/how-to-write.md` 的「包出口」一节。
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";

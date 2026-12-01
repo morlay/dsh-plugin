@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "浏览器与桌面操作",
+    "description": "以 MCP 客户端把 agent-browser 与 agent-desktop 接到工具面，让智能体能操作浏览器与桌面应用。"
+  }
+}

@@ -111,6 +111,36 @@ describe("bundle 包的出口形态", () => {
     expect(published?.["./cordis.patch.yml"]).toBe("./dist/cordis.patch.yml");
     expect(JSON.stringify(published)).not.toContain("types");
   });
+
+  // dsh 读已装包的插件面（上游 app-boot/src/package-meta.ts:179）：`<包>/locale/en.json` 走 exports 解析。
+  // bundle 包顶层 exports 恒为空对象，locale 只进发布态——少写这一条，装在 dsh 里的包读不到展示文本。
+  test("包根有 locale/en.json 时发布态带上 ./locale/*.json，顶层 exports 仍是空对象", async () => {
+    const directory = await makePackage();
+    await mkdir(join(directory, "locale"), { recursive: true });
+    await writeFile(join(directory, "locale", "en.json"), "{}\n");
+    await writeBuildManifest(directory, {
+      entries: { index: "./src/dsh-bundle.ts" },
+      artifacts: { index: ["index.mjs"] },
+      bundle: { rows: [{ id: "session-store", disabled: true }] },
+    });
+    const manifest = await manifestOf(directory);
+    expect(manifest["exports"]).toEqual({});
+    const published = (manifest["publishConfig"] as { exports?: Record<string, unknown> }).exports;
+    expect(published?.["./locale/*.json"]).toBe("./locale/*.json");
+  });
+
+  test("只有空 locale 目录时不写这条", async () => {
+    const directory = await makePackage();
+    await mkdir(join(directory, "locale"), { recursive: true });
+    await writeBuildManifest(directory, {
+      entries: { index: "./src/dsh-bundle.ts" },
+      artifacts: { index: ["index.mjs"] },
+      bundle: { rows: [{ id: "session-store", disabled: true }] },
+    });
+    const manifest = await manifestOf(directory);
+    const published = (manifest["publishConfig"] as { exports?: Record<string, unknown> }).exports;
+    expect(published?.["./locale/*.json"]).toBeUndefined();
+  });
 });
 
 describe("没有产物形态的出口", () => {
