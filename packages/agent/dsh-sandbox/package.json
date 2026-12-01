@@ -56,5 +56,10 @@
   },
   "engines": {
     "dsh": ">= 0.2.3-alpha.3 < 0.2.4"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/morlay/zephyr.git",
+    "directory": "packages/agent/dsh-sandbox"
   }
 }

@@ -52,5 +52,10 @@
     "bundle": {
       "patch": "./dist/cordis.patch.yml"
     }
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/morlay/zephyr.git",
+    "directory": "packages/dsh-bundle/dsh-session-mode-profile"
   }
 }

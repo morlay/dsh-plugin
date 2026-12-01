@@ -11,7 +11,8 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/morlay/dsh-plugin.git"
+    "url": "https://github.com/morlay/zephyr.git",
+    "directory": "packages/zephyr/zephyr-rdb"
   },
   "files": [
     "dist",

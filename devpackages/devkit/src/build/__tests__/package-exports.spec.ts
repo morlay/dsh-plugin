@@ -262,6 +262,27 @@ describe("bundle patch 的 !!js 表达式", () => {
   });
 });
 
+// `repository` 三件套由调用方从根清单派生（`repository.ts`）：这里只判「发布包写、private 不写」。
+describe("repository 三件套", () => {
+  const repository = {
+    type: "git",
+    url: "https://github.com/morlay/zephyr.git",
+    directory: "packages/x/y",
+  };
+
+  test("发布包写 type / url / directory（url 一处真源，directory 是该包相对仓库根的路径）", async () => {
+    const directory = await makePackage();
+    await writeBuildManifest(directory, { entries: ENTRIES, artifacts: ARTIFACTS, repository });
+    expect((await manifestOf(directory))["repository"]).toEqual(repository);
+  });
+
+  test("private 包不写（不进 registry，是死字段）", async () => {
+    const directory = await makePackage({ private: true });
+    await writeBuildManifest(directory, { entries: ENTRIES, artifacts: ARTIFACTS, repository });
+    expect((await manifestOf(directory))["repository"]).toBeUndefined();
+  });
+});
+
 describe("writePackageManifest（数据包）", () => {
   test("固定面按文件存在性补，engines.dsh 照写", async () => {
     const directory = await makePackage({ dsh: { bundle: { patch: "./cordis.patch.yml" } } });

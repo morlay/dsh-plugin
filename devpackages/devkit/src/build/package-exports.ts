@@ -1,8 +1,9 @@
 // 包清单（`exports` / `publishConfig.exports`）由构建从产物推导并写回 `package.json`，不手写：
 // 顶层出口指源码（workspace 内直连 `src`），发布态指产物；client 半发布态只出一份 **CJS 工厂**——
 // 那是 `__ModuleLoader__.load` 的注册脚本，挂在该出口的 `default` 条件上（见 `pickFactory`）。
-// 分档：`private: true` 只写 `exports`（源码直连），不写 `publishConfig` / `engines.dsh`；发布包另写
-// 发布态清单与 `engines.dsh`。`./client` 与 `./cordis.patch.yml` 只进发布态。
+// 分档：`private: true` 只写 `exports`（源码直连），不写 `publishConfig` / `engines.dsh` / `repository`；
+// 发布包另写发布态清单、`engines.dsh` 与由根清单派生的 `repository`（见 `repository.ts`）。
+// `./client` 与 `./cordis.patch.yml` 只进发布态。
 //
 // **bundle 包（dsh 行入口）单独一档**：顶层 `exports` 是**空对象**（源码不被当库消费），发布态只写
 // `.` → `{ default: ./dist/index.mjs }`（没有 `types`：bundle 包不出 `.d.mts`）、`./package.json`、
@@ -12,6 +13,7 @@ import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 // 运行时才算得出的值以**表达式节点**声明（`!!js` 不是 `!js`），造与渲染都在 `patch-expr.ts`。
 import { renderPatchField, type JsExpr } from "./patch-expr.ts";
+import type { RepositoryField } from "./repository.ts";
 
 /** 一条 bundle 行声明：改现有行（id / disabled / config），或插入新行（insert）。 */
 export type BundleRow =
@@ -47,6 +49,10 @@ export interface PackageExportsOptions {
   // 声明文件名的来源。声明由 `buildPackage` 在构建里产出（`<入口>.d.mts`），所以由调用方按同一套命名规则给出；
   // 缺省时发布态出口不带 `types`。
   readonly declarationFiles?: (entry: string) => readonly string[];
+
+  // 发布包的 `repository`（由根清单派生，见 `repository.ts`）：调用方算，这里只写——本模块不向上找仓库根。
+  // private 包不写（不进 registry，是死字段）。
+  readonly repository?: RepositoryField;
 }
 
 const PACKAGE_JSON_EXPORT = "./package.json";
@@ -323,7 +329,12 @@ async function writeManifest(
     }
   }
 
+  // `repository` 三件套（type / url / directory）只在发布包上写：url 的真源是根清单，directory 是相对
+  // 仓库根的路径（见 `repository.ts`）。私有包不进 registry，这一位在那里没有任何消费方。
+  if (!isPrivate && options.repository !== undefined) manifest["repository"] = options.repository;
+
   const next = `${JSON.stringify(manifest, null, 2)}\n`;
+  // 值相同不写盘：否则每次 build 都把清单弄脏（与其它字段同一口径）。
   if (next !== source) await writeFile(path, next);
 }
 
@@ -338,6 +349,7 @@ export function writeBuildManifest(
     readonly hidden?: readonly string[];
     readonly bin?: Record<string, string>;
     readonly bundle?: { readonly rows: readonly BundleRow[] };
+    readonly repository?: RepositoryField;
   },
 ): Promise<void> {
   const entries = new Map<string, EntryArtifacts>();
@@ -359,6 +371,7 @@ export function writeBuildManifest(
       ...(options.hidden === undefined ? {} : { hidden: options.hidden }),
       ...(options.bin === undefined ? {} : { bin: options.bin }),
       ...(options.bundle === undefined ? {} : { bundle: options.bundle }),
+      ...(options.repository === undefined ? {} : { repository: options.repository }),
     },
     { entries, outDir: "dist" },
   );
