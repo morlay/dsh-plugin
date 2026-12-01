@@ -1,3 +1,15 @@
+// 本 bundle 的行入口（宿主半）：`rows` 就是 dsh 的行声明，`just build` 把它生成 `dist/cordis.patch.yml`；
+// 浏览器半在 `src/dsh-bundle.client.ts`（`dsh.client`），是独立出口，不进这里。
+//
+// **配置为什么是 `apply` 的第二参**：上游 Loader 把 profile 里这一行的 `config` 直接交给插件
+// （`vendor/deepseek-harness/vendor/loader/src/config/entry.ts` 的 `registry.plugin(plugin, options.config)`
+// → `vendor/deepseek-harness/vendor/cordis/src/fiber.ts` 的 `runtime.callback(this.ctx, config)`）。
+// 上游插件还可以导出 `Config`，但那个键是**校验 schema**（`runtime.Config['~standard'].validate`），
+// 不负责把配置交给行；本包导出的是 TypeScript 的 `type Config`（编译期擦除，运行期没有 `Config` 键），
+// 所以入口必须收第二参——不收，用户写的 `config` 静默不生效。
+//
+// **配置形状不在本包定义**：就是 `@morlay/session-rdb` 的 `RdbConfig`（sqlite / postgres 两个方言），
+// 本包的 `Config` 是它的转出（见下）。patch 里摆的默认值与行的默认值是同一份（`row-config.spec.ts` 钉住）。
 import { dshHomePath } from "@deepseek-ai/dsh-home-paths";
 import { SessionPersistenceRdb, type RdbConfig } from "@morlay/session-rdb";
 import { bootstrapApplication, configure, type Context, type ProviderEntry } from "@morlay/zephyr";
@@ -67,6 +79,8 @@ export const rows = [
   { id: "storage-domain", config: { backend: "rdb" } },
   // 默认值写在 patch 里、不留给 `SessionPersistenceRdb.static Config`：用户看得见这行可配、要配哪些键。
   // 用户层的覆盖是**整体替换**（上游 `include/src/patch.ts` 逐键赋值），所以这里摆的是完整形状。
+  // 这里不摆 `path`：省略时落点由运行时的 `AppEnv.dataDir`（本 bundle 用 `dshHomePath()` 给的）决定，
+  // 构建期不碰任何路径。
   {
     insert: [{ id: "better-session", name: "@morlay/better-session", config: { type: "sqlite" } }],
   },
