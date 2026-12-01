@@ -2,14 +2,15 @@
 // 官方列表默认不含已归档；没有全文索引时搜索是**显式失败**而不是空结果。
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { SessionId, type SessionEvent } from "@morlay/dsh-session/contract";
+import { Session, SessionId, type SessionEvent } from "@morlay/dsh-session/contract";
 import { SessionPersistence } from "@morlay/dsh-session-persistence";
 import { SessionQuery } from "@morlay/dsh-session";
 import { describe, expect, test } from "@morlay/session-rdb/testing";
 import { onTestFinished } from "vitest";
 import { SessionPersistenceRdb } from "@morlay/session-rdb";
 import { startHarness, type Harness } from "../../__tests__/support/host.ts";
-import { meta, oneTurnLogStepFirst, turnLog } from "@morlay/dsh-session/testing";
+import { createCtx, mountOnto } from "../../__tests__/support/base.ts";
+import { meta, oneTurnLog, oneTurnLogStepFirst, turnLog } from "@morlay/dsh-session/testing";
 
 async function start(): Promise<Harness> {
   const harness = await startHarness();
@@ -196,6 +197,50 @@ describe("观测缓存", () => {
     expect(String(reloaded.header.id)).toBe("query-pin-a");
 
     for (const lease of [other, again, reloaded]) lease[Symbol.dispose]();
+  });
+});
+
+// 列表元数据（`getListMetadata`）：读的是投影的**完整**值，不是「别人先算过的那份缓存」。
+//
+// 这两条钉住的是同一条判据的两端：没有投影定义时给 init 值（不抛、不假装非空白），
+// 定义在场时给折到当前 seq 的真值——**即使这份 cell 是本次读才第一次折的**（换掉
+// `cachedSnapshot` 正是为了这一半：它只回别人算过的 cell，第一次读一律 undefined）。
+describe("列表元数据", () => {
+  test("没有投影定义时给 init 值：空白、无提示词时间", async () => {
+    // 本包的行清单里没有 `SessionListMetadataProjection`（它在 `provideBetterSession` 里），
+    // 所以这一份装配就是「注册表在场、但没人注册这个键」——上游 `session-query-sqlite` 缺席的形态。
+    const ctx = createCtx();
+    const row = await mountOnto(ctx);
+    try {
+      const id = SessionId("meta-no-definition");
+      ctx.sessions.create(id, { meta: meta("meta-no-definition"), seed: oneTurnLog() });
+      const live = ctx.sessions.get(id)!;
+
+      expect(row.get(SessionQuery).getListMetadata(live)).toEqual({
+        blank: true,
+        lastPromptAt: null,
+      });
+    } finally {
+      await row.dispose();
+    }
+  });
+
+  test("投影定义在场时读到真值，即使这份 cell 是本次读才折的", async () => {
+    // `startHarness` 走的是生产清单（`provideBetterSession`），`SessionListMetadataProjection` 在里面。
+    const harness = await start();
+    // 注册是异步的（`register()` 交回句柄前先让一拍）：等它落地再读。
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    // 会话**不进 store**：没有写路径的检查点、也没有 `session/event` 驱动替它折过投影，
+    // 所以缓存里必然没有它的 cell——`cachedSnapshot` 在这里恒为 `undefined`（旧实现会退回 init 值），
+    // 而 `snapshot` 会替它把整段日志折叠出来。这正是上游那句「never use it to decide behavior」的场景。
+    const session = Session.create(SessionId("meta-detached"), oneTurnLog());
+
+    // `oneTurnLog()` 的 `turn/start` 在 seq 0（不再空白），`user/message` 在 seq 1、time 2、`source.kind === "user"`。
+    expect(harness.app.get(SessionQuery).getListMetadata(session)).toEqual({
+      blank: false,
+      lastPromptAt: 2,
+    });
   });
 });
 

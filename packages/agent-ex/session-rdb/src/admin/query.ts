@@ -407,15 +407,19 @@ export class SessionQueryRdb extends SessionQuery {
    * 列表用的元数据：是否还没有 turn，以及最近一条人工提示词的时间（上游 0.2.3 新增的成员，
    * 取代了已下线的 `inspectSession`）。
    *
-   * 上游用 `sessionListMetadata` 投影折叠——那是 `session-query-sqlite` 在自己 init 里注册的；RDB 装配
-   * 不注册它，所以这里读投影缓存，没有缓存时给上游的 init 值。本仓不挂上游 `tool-session-list`
-   * （唯一消费方），因此没有"读到默认值"的消费路径；将来挂它时得在这里注册那份投影定义。
+   * 与上游同一个口径：读 `snapshot(session, [key])` 折到当前 seq 的**完整**值，不用缓存提示
+   * （上游 `SessionQueryEngine.getListMetadata` 读的是 awaited handle 的 `stateOf`，那同样是
+   * `cellFor` 的惰性折叠，不是「别人算过的那份」）。
+   *
+   * 投影定义**不在本包注册**：上游 `session-query-sqlite` 在自己 init 里注册它，本包替代那条查询实现，
+   * 所以注册由装配面的 `SessionListMetadataProjection` 补。没装那一行（或注册表缺席）时这里读不到值，
+   * 退回投影定义的 `init`——「注册表里没有这个键」与「这个会话还没算过」是两件事，不能都当空白会话。
    * @param session - 实时或已准备的 Session。
    * @returns 空白标记与最近人工提示词时间（无则 `null`）。
    */
   getListMetadata(session: Session): SessionListMetadata {
-    const cached = this.projections?.cachedSnapshot(session)?.values["sessionListMetadata"];
-    return cached === undefined ? { blank: true, lastPromptAt: null } : cached;
+    const values = this.projections?.snapshot(session, ["sessionListMetadata"]).values;
+    return values?.sessionListMetadata ?? { blank: true, lastPromptAt: null };
   }
 
   searchSessions(): Promise<SessionSearchPage<SessionSearchHit>> {
