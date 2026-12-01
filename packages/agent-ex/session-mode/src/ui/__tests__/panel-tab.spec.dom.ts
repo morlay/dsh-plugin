@@ -34,7 +34,7 @@ describe("右栏 tab 的两段式注册", { timeout: 60_000 }, () => {
         "类型没注册上：SessionModePanelTab.onInit 没跑（它 inject 的 SidebarRightTabs 要先建出来）",
       ).toContain(PANEL_ID);
       expect(
-        tabs.face.guide().map((box) => box.providerId),
+        tabs.guide().map((box) => box.providerId),
         "guide 页没有入口：register 缺 guide 字段——上游 guideEntries 只来自 definition.guide（tab-registry.ts:409-411），省略即『不上 guide 页』",
       ).toContain(PANEL_ID);
     } finally {

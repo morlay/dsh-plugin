@@ -62,9 +62,9 @@ describe("electron-builder 配置推导", () => {
     const resolved = resolvedFor(false);
     expect(() =>
       electronBuilderConfigOf({ resolved, layout: resolved.layout, electronVersion: "45.2.3" }),
-    ).toThrowError(CliError);
+    ).toThrow(CliError);
     expect(() =>
       electronBuilderConfigOf({ resolved, layout: resolved.layout, electronVersion: "45.2.3" }),
-    ).toThrowError(/desktop 段/u);
+    ).toThrow(/desktop 段/u);
   });
 });

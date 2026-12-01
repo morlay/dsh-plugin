@@ -72,7 +72,7 @@ describe("桌面浏览器面板的注册", { timeout: 60_000 }, () => {
         "类型没注册上：DesktopPanelTab.onInit 没跑（或有桥时守卫误挡）",
       ).toContain(PANEL_ID);
       expect(
-        tabs.face.guide().map((box) => box.providerId),
+        tabs.guide().map((box) => box.providerId),
         "没有打开路径：guide 缺这一项，而全仓没有 openTab(PANEL_ID)——这一页永远打不开",
       ).toContain(PANEL_ID);
     } finally {

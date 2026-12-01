@@ -1,5 +1,6 @@
 // 文件系统契约：令牌按服务语义命名（上游注册名 `fs`）。
 import { Injectable } from "@morlay/zephyr";
+import type { AssertCoveredStrict, AssertTrue } from "@morlay/zephyr-app/client";
 import { FileSystem as FileSystemService } from "@deepseek-ai/dsh-fs";
 
 // 能力词汇：文件面的失败类型与那一行的配置形状。消费方要 `instanceof FsError` 分派、要按 Config
@@ -11,7 +12,7 @@ export type { Config as FileSystemConfig } from "@deepseek-ai/dsh-fs-local";
 
 // 令牌只承载语义，成员由上面那份 `Pick` 合并进来（同一组签名只写一遍）。
 @Injectable({ name: "fs" })
-export abstract class FileSystem implements FileSystemService {
+export abstract class FileSystem {
   abstract readonly watch: FileSystemService["watch"];
 
   abstract readonly sandboxMode: FileSystemService["sandboxMode"];
@@ -51,3 +52,14 @@ export abstract class FileSystem implements FileSystemService {
 
   abstract readonly editText: FileSystemService["editText"];
 }
+
+/**
+ * 覆盖守卫（严格）：上游 `FileSystem` 的每个成员都要有同名、同签名的对应项。
+ *
+ * 为什么不是 `implements`：上游那份是 cordis `Service` **类**（带私有成员），`implements` 会报
+ * TS2720（"Did you mean to extend … and inherit its members as a subclass?"）。也不能真 `extends`：
+ * 它的构造函数 `super(ctx, 'fs')` 会当场 `ctx.reflect.provide` 注册自己——契约是**抽象面**，
+ * 一被 new 就变成第二个 `fs` 服务；且 `sandboxMode` 在上游是 accessor、契约里是属性，`extends` 报 TS2610。
+ * 签名守卫在这里等价：漏成员或签名对不上，编译期都会报出成员名（诊断的第二行）。
+ */
+export type FileSystemCovered = AssertTrue<AssertCoveredStrict<FileSystemService, FileSystem>>;
