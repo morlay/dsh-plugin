@@ -73,20 +73,14 @@ export class DesktopDevCommand extends Command {
     process.once("SIGTERM", () => shutdown(143));
     await this.waitForServer(port);
     this.logger.info("[desktop dev] 起壳：%s", shellMain);
-    // Electron 会继承父进程的环境，其中三个必须摘掉（否则壳根本起不来，或者起来也读不到自己的产物）：
-    // · `ELECTRON_NO_ASAR=1`：宿主的 env 可能已经被第三方插件投过毒（issue #13），壳一旦带上它就没有
-    //   asar 支持——打包形态连自己的 `app.asar` 都读不出来（症状是「找不到模块」）；
-    // · `ELECTRON_RUN_AS_NODE=1`：让它以 Node 身份跑（没有 `protocol`、没有窗口）；
-    // · `NODE_OPTIONS`：pnpm 的 `nodeOptions`（`--import @oxc-node/core/register`）会被 Electron 主进程继承，
-    //   而那个注册器初始化要 `new Worker()`——Electron 的 V8 平台不支持，直接
-    //   `Failed to construct 'Worker'` 崩在启动前。壳不需要 TS loader（它只当浏览器）。
-    // Electron 会继承父进程的环境：
-    // · `ELECTRON_NO_ASAR=1` 必须摘掉（壳自己不能替插件留下的毒买单，见上）；
-    // · `ELECTRON_RUN_AS_NODE=1` 必须摘掉（否则以 Node 身份跑，没有窗口）；
+    // Electron 会继承父进程的环境，其中三项要处理（否则壳根本起不来，或者起来也读不到自己的产物）：
+    // · `ELECTRON_NO_ASAR=1` 必须摘掉：宿主的 env 可能已经被第三方插件投过毒（issue #13），壳一旦带上它
+    //   就没有 asar 支持——打包形态连自己的 `app.asar` 都读不出来（症状是「找不到模块」）；
+    // · `ELECTRON_RUN_AS_NODE=1` 必须摘掉：否则它以 Node 身份跑（没有 `protocol`、没有窗口）；
     // · `NODE_OPTIONS` **不是摘掉，是换成我们自己的 loader**——壳里要照旧能 `import` 到 `.ts`
     //   （宿主源码面、cordis 的参数属性都靠它转译）。pnpm 那份是 `@oxc-node/core/register`，它初始化
-    //   要 `new Worker()`，Electron 的 V8 平台不支持，所以必须换成本仓库的 `@morlay/dsh-oxc-node`
-    //   （同步 hooks，不建 Worker）。
+    //   要 `new Worker()`——Electron 的 V8 平台不支持，直接 `Failed to construct 'Worker'` 崩在启动前；
+    //   所以换成本仓库的 `@morlay/dsh-oxc-node`（同步 hooks，不建 Worker）。
     const {
       ELECTRON_NO_ASAR: _noAsarEnv,
       ELECTRON_RUN_AS_NODE: _runAsNode,
