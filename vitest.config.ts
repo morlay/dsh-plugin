@@ -23,7 +23,12 @@ import { defineConfig } from "vitest/config";
 // （federation / bundle 这类用例会复制一整个包树），不能被当成测试收进来。
 // `target/**` 用 `**/` 前缀：各 app 自己的 `target/` 里也会落部署副本（`apps/zephyr-custom/target/Zephyr Custom`、
 // `apps/zephyr-custom/target/.zephyr-deploy-*`），那里面的 `*.spec.dom.ts` 会在下一轮被当成测试收进来（0 test / 直接失败）。
-const EXCLUDE = ["**/node_modules/**", "**/target/**", ".scratch/**", ".tmp/**"];
+const EXCLUDE = [
+  "**/node_modules/**",
+  "**/target/**",
+  ".scratch/**",
+  ".tmp/**",
+];
 
 // 用例的临时目录落在**项目本地**的 `.tmp/<project>/`，而不是机器共享的 tmp 根。
 //
@@ -75,7 +80,10 @@ const SUITES = [
     environment: "happy-dom",
     pool: "threads",
     isolate: false,
-    include: ["**/__tests__/**/*.spec.dom.ts", "**/__tests__/**/*.spec.dom.tsx"],
+    include: [
+      "**/__tests__/**/*.spec.dom.ts",
+      "**/__tests__/**/*.spec.dom.tsx",
+    ],
     setupFiles: [UI_SETUP],
   },
   {
@@ -83,7 +91,10 @@ const SUITES = [
     environment: "happy-dom",
     isolate: true,
     pool: "forks",
-    include: ["**/__tests__/**/*.spec.dom.isolate.ts", "**/__tests__/**/*.spec.dom.isolate.tsx"],
+    include: [
+      "**/__tests__/**/*.spec.dom.isolate.ts",
+      "**/__tests__/**/*.spec.dom.isolate.tsx",
+    ],
     setupFiles: [UI_SETUP],
   },
 ] as const;
@@ -95,10 +106,22 @@ function tmpdirOf(name: string): string {
 
 export default defineConfig(async () => {
   await Promise.all(
-    SUITES.map(async (suite) => await mkdir(tmpdirOf(suite.name), { recursive: true })),
+    SUITES.map(
+      async (suite) => await mkdir(tmpdirOf(suite.name), { recursive: true }),
+    ),
   );
   return {
     oxc: { decorator: { legacy: true } },
+    server: {
+      watch: {
+        ignored: [
+          "**/.git/**",
+          "**/node_modules/**",
+          "**/dist/**",
+          "**/coverage/**",
+        ],
+      },
+    },
     test: {
       // **`pool` 只在 project 上写，不写在根上**：根上的 `pool` 会盖掉每个 project 自己的选择
       // （实测：根写 `threads` 时，标了 `.isolate` 的 `forks` 层也被拉回 threads，原生崩溃照样把进程带走）。
