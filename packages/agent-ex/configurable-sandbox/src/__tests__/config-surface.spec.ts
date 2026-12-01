@@ -91,4 +91,20 @@ describe("sandbox.toml", () => {
       await dispose();
     }
   });
+
+  // 用户自己写的模板缺变量时**整份退化**，不是「悄悄少一条」：少一条的沙箱边界比没有边界更难查。
+  // 默认文件按本机路径生成（`defaults.ts`），所以这条只咬用户手写的模板。
+  test("条目里的变量未设：整份退到没有规则，恰好一条 warn", async () => {
+    const { rules, warns, dispose } = await loadRules(
+      ["access = ['rw {{ env.DSH_SANDBOX_TEST_UNSET }}', 'rw /cache']"].join("\n"),
+    );
+    try {
+      expect(rules.source()).toEqual({ allowWrite: [], readOnly: [], deny: [] });
+      expect(warns).toHaveLength(1);
+      expect(warns[0]).toContain("unusable access entry");
+      expect(warns[0]).toContain("DSH_SANDBOX_TEST_UNSET");
+    } finally {
+      await dispose();
+    }
+  });
 });

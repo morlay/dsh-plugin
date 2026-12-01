@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { AppEnv } from "@morlay/zephyr-app";
 import { inject, Injectable, Logger } from "@morlay/zephyr";
 import { SandboxFile } from "./contract/sandbox-file.contract.ts";
-import { DEFAULT_SANDBOX_TOML } from "./defaults.ts";
+import { defaultSandboxToml } from "./defaults.ts";
 
 @Injectable()
 export class SandboxFileDefault extends SandboxFile {
@@ -54,16 +54,28 @@ export class SandboxFileDefault extends SandboxFile {
 
   /** 首次启动：把默认规则落盘；写不进去就只在内存里用它，并记一条警告。 */
   private async createDefault(): Promise<string> {
+    // 默认文本按**本机**的用户目录现算（`{{ env.* }}` 模板会在规则层展开时整份退化，见 `defaults.ts`）。
+    const { text, skipped } = defaultSandboxToml(process.env);
+    if (skipped.length > 0) {
+      // 不给空规则、也不留依赖未设变量的模板：缺哪几条说清，剩下的照旧可用。
+      this.log(
+        "warn",
+        "默认沙箱规则有 %d 条写不出来（环境变量未设：%s），这份文件会缺那几条：%s",
+        skipped.length,
+        skipped.join(" / "),
+        this.path,
+      );
+    }
     try {
-      await writeFile(this.path, DEFAULT_SANDBOX_TOML, { encoding: "utf8", flag: "wx" });
+      await writeFile(this.path, text, { encoding: "utf8", flag: "wx" });
       this.log("info", "已创建默认沙箱规则：%s", this.path);
     } catch (error) {
       // `EEXIST`：并发启动时别人先写了，读回来用他的那份。其它错误：内置那份照样生效。
       if ((error as NodeJS.ErrnoException).code === "EEXIST") {
-        return await readFile(this.path, "utf8").catch(() => DEFAULT_SANDBOX_TOML);
+        return await readFile(this.path, "utf8").catch(() => text);
       }
       this.log("warn", "默认沙箱规则写不进去（%s），本次用内置那份：%s", this.path, String(error));
     }
-    return DEFAULT_SANDBOX_TOML;
+    return text;
   }
 }

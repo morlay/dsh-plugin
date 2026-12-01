@@ -3,9 +3,10 @@
 // 内容在**构造时**快照到实例上（工厂闭包），装配期构造完就与任何静态字段脱钩：同一条用例里
 // 先后装两个 app（各带不同规则）也互不干扰。`text` 为 `undefined` 模拟文件不存在。
 import { SandboxFile, SandboxRules, SandboxRulesDefault } from "@morlay/configurable-sandbox";
-import { bootstrapApplication, Injectable } from "@morlay/zephyr";
+import { bootstrapApplication, Injectable, Logger } from "@morlay/zephyr";
 import { AppEnv } from "@morlay/zephyr-app";
 import { createTestingAppEnv, type TestingAppEnv } from "@morlay/zephyr-app/testing";
+import { RecordingLogger } from "./recording-logger.ts";
 
 /**
  * 造一个"配置文件替身"的行类（内容闭包在类里，不再有静态字段）。
@@ -32,7 +33,7 @@ export function fakeSandboxFileOf(text: string | undefined) {
  * 调用方要给别的运行环境就从第二个参数传进来——**不存模块级变量**。
  * @param text - `sandbox.toml` 的文本；`undefined` 表示文件不存在。
  * @param appEnv - 运行环境（缺省造一个指向 `/sandbox-default-cwd` 的替身）。
- * @returns 规则面与卸载函数。
+ * @returns 规则面、warn 留痕与卸载函数。
  */
 export async function loadRules(
   text: string | undefined,
@@ -41,10 +42,15 @@ export async function loadRules(
   const app = await bootstrapApplication({
     providers: [
       { provide: AppEnv, useValue: appEnv },
+      { provide: Logger, useFactory: () => new RecordingLogger() },
       fakeSandboxFileOf(text),
       SandboxRulesDefault,
     ],
     timeoutMs: 5_000,
   } as never);
-  return { rules: app.get(SandboxRules), dispose: () => app.dispose() };
+  return {
+    rules: app.get(SandboxRules),
+    warns: (app.get(Logger) as RecordingLogger).warns,
+    dispose: () => app.dispose(),
+  };
 }

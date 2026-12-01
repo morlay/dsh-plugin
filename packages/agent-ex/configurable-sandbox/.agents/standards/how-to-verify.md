@@ -8,18 +8,18 @@
 
 ## 常规落点（`src/__tests__/`）
 
-| 接缝                        | 守护 spec                                    | 判据                                                                                                                                              |
-| --------------------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `sandbox.toml` 的读取与退化 | `config-surface.spec.ts`                     | 合法文件六个字段都读到、规则源按前缀分桶；坏 TOML / 未知字段 / 类型不对 / 条目语法不对都退到没有规则且不阻断启动；读面给 `undefined` 时全用默认值 |
-| 首次启动写默认文件          | `default-config.spec.ts`                     | 文件不存在时创建并解析出那八条默认规则；已存在时不动                                                                                              |
-| 规则语义与命中优先级        | `rules.spec.ts`                              | `--` > `r-` > 可写根；glob 与 `{{ env }}` 展开；`rw` 不收 glob；相对路径相对会话工作区                                                            |
-| 平台方言的 argv 生成        | `dialects.spec.ts`                           | 四种方言的识别、追加位置与形状；空规则原样返回；认不出的 runner 在有规则时抛错；能力表与实现一致                                                  |
-| 路径包含判定                | `containment.spec.ts`                        | 字面包含、后代算、同前缀兄弟不算；符号链接指到同一对象算包含；root 不存在给 `false`                                                               |
-| 两段运行时策略文本          | `policy-text.spec.ts`                        | 三种 mode 的中文语义、规则尾巴的顺序、两条上下文与上游同名、审批 `ask` / `never` 两段                                                             |
-| 运行时文本的接管时机        | `runtime-contexts.spec.ts`                   | agent 创建时注册同名 context、第一次装配即本包文本；无审批服务时 `approval:policy` 为空串                                                         |
-| `FileSystem` 的规则端到端   | `file-system.spec.ts`                        | `--` 读入口即拒；`r-` 读放行、写拒；`rw` 在 workspace-write 下可写；拒绝一律 `FS_SANDBOX_DENIED`                                                  |
-| 装配面（替换官方两行）      | `assembly.spec.ts`                           | 对照组官方兑现；剔两行后本包兑现；只剔一个时另一个仍官方；不带 feature 也起得来；本包每行可被 `without` 定位                                      |
-| 测试替身                    | `src/__tests__/support/fake-sandbox-file.ts` | `SandboxFile` 的假件：用例不碰真实 `$DSH_HOME`；`support/fake-policy.ts` 是 `SandboxPolicy` 的假件（不装会话投影）                                |
+| 接缝                        | 守护 spec                                    | 判据                                                                                                                                                                                      |
+| --------------------------- | -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sandbox.toml` 的读取与退化 | `config-surface.spec.ts`                     | 合法文件六个字段都读到、规则源按前缀分桶；坏 TOML / 未知字段 / 类型不对 / 条目语法不对 / 模板变量未设都退到没有规则且不阻断启动（最后一种恰好一条 warn）；读面给 `undefined` 时全用默认值 |
+| 首次启动写默认文件          | `default-config.spec.ts`                     | 文件不存在时创建、内容是**本机具体路径**（无模板）且解析出那八条规则、零 warn；`XDG_*` 未设按惯例回退；`HOME` 也未设时跳过并 warn 一条（不是空规则）；已存在时不动                        |
+| 规则语义与命中优先级        | `rules.spec.ts`                              | `--` > `r-` > 可写根；glob 与 `{{ env }}` 展开；`rw` 不收 glob；相对路径相对会话工作区                                                                                                    |
+| 平台方言的 argv 生成        | `dialects.spec.ts`                           | 四种方言的识别、追加位置与形状；空规则原样返回；认不出的 runner 在有规则时抛错；能力表与实现一致                                                                                          |
+| 路径包含判定                | `containment.spec.ts`                        | 字面包含、后代算、同前缀兄弟不算；符号链接指到同一对象算包含；root 不存在给 `false`                                                                                                       |
+| 两段运行时策略文本          | `policy-text.spec.ts`                        | 三种 mode 的中文语义、规则尾巴的顺序、两条上下文与上游同名、审批 `ask` / `never` 两段                                                                                                     |
+| 运行时文本的接管时机        | `runtime-contexts.spec.ts`                   | agent 创建时注册同名 context、第一次装配即本包文本；无审批服务时 `approval:policy` 为空串                                                                                                 |
+| `FileSystem` 的规则端到端   | `file-system.spec.ts`                        | `--` 读入口即拒；`r-` 读放行、写拒；`rw` 在 workspace-write 下可写；拒绝一律 `FS_SANDBOX_DENIED`                                                                                          |
+| 装配面（替换官方两行）      | `assembly.spec.ts`                           | 对照组官方兑现；剔两行后本包兑现；只剔一个时另一个仍官方；不带 feature 也起得来；本包每行可被 `without` 定位                                                                              |
+| 测试替身                    | `src/__tests__/support/fake-sandbox-file.ts` | `SandboxFile` 的假件：用例不碰真实 `$DSH_HOME`；`support/fake-policy.ts` 是 `SandboxPolicy` 的假件（不装会话投影）                                                                        |
 
 ## 装配面的判据在包级 spec（不在 apps）
 
