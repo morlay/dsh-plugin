@@ -6,7 +6,7 @@
 //
 // 全走真的 `RemoteHandlers.invoke`：目录读 `permissionPresets/catalog`，默认档位的写走设置域的
 // `settings/mutate`（上游 client 行的设置行正是这条路径），落盘由真 `SettingLoader` 写到
-// `<dataDir>/settings.json`。
+// `<dataDir>/settings.toml`。
 import { createTestingAppEnv } from "@morlay/zephyr-app/testing";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -18,7 +18,7 @@ import { provideSession, provideSessionProjection } from "@morlay/dsh-session/se
 import { provideSetting } from "@morlay/dsh-setting/server";
 import { SubprocessDefault } from "@morlay/dsh-shell";
 import { bootstrapApplication, type App } from "@morlay/zephyr";
-import { AppEnv, RemoteHandlers } from "@morlay/zephyr-app";
+import { AppEnv, RemoteHandlers, parseToml } from "@morlay/zephyr-app";
 import { RemoteHandlersDefault } from "@morlay/zephyr-app";
 import { LocalRemote } from "@morlay/zephyr-app/testing";
 import { describe, expect, test } from "@morlay/zephyr/testing";
@@ -78,9 +78,9 @@ async function catalogDefaultOf(app: App): Promise<unknown> {
   return catalog.defaultPreset;
 }
 
-/** 数据根下 `settings.json` 的原文；文件不存在时 `undefined`。 */
+/** 数据根下 `settings.toml` 的原文；文件不存在时 `undefined`。 */
 async function settingsDocumentOf(root: string): Promise<string | undefined> {
-  return await readFile(join(root, "settings.json"), "utf8").catch(() => undefined);
+  return await readFile(join(root, "settings.toml"), "utf8").catch(() => undefined);
 }
 
 describe("默认权限档位", () => {
@@ -97,7 +97,7 @@ describe("默认权限档位", () => {
     },
   );
 
-  test("判据②：首次启动不写盘——卸载后数据根下没有 settings.json", { timeout: 20_000 }, async () => {
+  test("判据②：首次启动不写盘——卸载后数据根下没有 settings.toml", { timeout: 20_000 }, async () => {
     const { app, root } = await boot();
     expect(await catalogDefaultOf(app)).toBe("workspace-write");
 
@@ -117,17 +117,14 @@ describe("默认权限档位", () => {
       });
       await first.app.dispose();
 
-      // 用户的动作：把文档里那一整段删掉（手改 `settings.json`）。
-      await writeFile(join(first.root, "settings.json"), "{}\n", "utf8");
+      // 用户的动作：把文档里那一整段删掉（手改 `settings.toml`）。
+      await writeFile(join(first.root, "settings.toml"), "\n", "utf8");
 
       const second = await boot({ root: first.root });
       expect(await catalogDefaultOf(second.app), "删掉之后按装配值走").toBe("workspace-write");
       // 关键：删掉的那条**不许被原地写回**。写回时文件里会重新出现 `permission`，用户看起来就是「删不掉」。
       await second.app.dispose();
-      const document = JSON.parse((await settingsDocumentOf(second.root)) ?? "{}") as Record<
-        string,
-        unknown
-      >;
+      const document = parseToml((await settingsDocumentOf(second.root)) ?? "");
       expect(document, "用户删掉的东西不该自己长回来").not.toHaveProperty("permission");
     },
   );
@@ -185,7 +182,7 @@ describe("默认权限档位", () => {
 
       // 卸载时 `SettingLoader` 等写盘队列清空：此时文件里应已是新值。
       await first.app.dispose();
-      const document = JSON.parse((await settingsDocumentOf(first.root)) ?? "{}") as {
+      const document = parseToml((await settingsDocumentOf(first.root)) ?? "") as {
         permission?: Record<string, unknown>;
       };
       // 落盘只有用户改过的那一个叶子：装配层的 `presets` 在 base 里，被求差减掉（否则那份表会压住未来的装配值）。

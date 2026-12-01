@@ -2,10 +2,14 @@
 //
 // `SettingDefault` 只管内存文档；落盘的并发、失败可见与退出 flush 都在这里。写盘失败不再被吞掉
 // （`void writeFile(...).catch(() => undefined)` 是「重启后丢了」最难查的形态）：串行队列 + `console.error`。
+//
+// **载体是 `<dataDir>/settings.toml`**：编码（`null` 哨兵、多行字符串）全在 `@morlay/zephyr-app` 的
+// `parseToml` / `stringifyToml` 那一份里，本包不再持有第二份规则。
+// 旧 `settings.json` **不迁、不读、不删**：那是用户本地数据，我们只认 toml。
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { inject, Injectable, type OnDispose, type OnInit } from "@morlay/zephyr";
-import { AppEnv } from "@morlay/zephyr-app";
+import { AppEnv, parseToml, stringifyToml } from "@morlay/zephyr-app";
 import type { SettingDocument } from "@morlay/zephyr-app";
 
 @Injectable()
@@ -20,7 +24,7 @@ export class SettingLoader implements OnInit, OnDispose {
 
   async onInit(): Promise<void> {
     const text = await readFile(this.path, "utf8").catch(() => undefined);
-    this.loaded = text === undefined ? undefined : (JSON.parse(text) as SettingDocument);
+    this.loaded = text === undefined ? undefined : documentOf(text);
   }
 
   /**
@@ -32,12 +36,11 @@ export class SettingLoader implements OnInit, OnDispose {
   }
 
   /**
-   * 把整份文档排进写盘队列（2 空格缩进 + 末尾换行，人可读、可手改）。
+   * 把整份文档排进写盘队列（TOML，末尾带换行；人可读、可手改）。
    * @param document - 要落盘的文档快照。
    */
   save(document: SettingDocument): void {
-    const text = `${JSON.stringify(document, null, 2)}
-`;
+    const text = stringifyToml(document);
     this.queue = this.queue
       .then(async () => {
         await mkdir(dirname(this.path), { recursive: true });
@@ -54,8 +57,27 @@ export class SettingLoader implements OnInit, OnDispose {
     await this.queue;
   }
 
-  /** 文档路径：数据根下的 `settings.json`（与 sessions / credentials 同一层）。 */
+  /** 文档路径：数据根下的 `settings.toml`（与 sessions / credentials 同一层）。 */
   private get path(): string {
-    return join(this.env.values.dataDir, "settings.json");
+    return join(this.env.values.dataDir, "settings.toml");
+  }
+}
+
+/**
+ * 一段 TOML 文本 → 配置文档。
+ *
+ * **坏文件故意吞**，退到空文档 —— 不是漏处理：配置读不懂时让人起不来，比退到默认更糟。
+ * 这与本仓既有口径同一条：`configurable-sandbox` 的坏 toml「退到默认、仍起得来」、
+ * `session-mode` 的坏文件「按没有处理、模板继续生效」。
+ * @param text - 磁盘上的文件内容。
+ * @returns 文档；解析失败时 `{}`（调用方按空文档处理）。
+ */
+function documentOf(text: string): SettingDocument {
+  try {
+    return parseToml(text);
+  } catch (error: unknown) {
+    // 事实型观测：坏文件本身要留痕（谁写坏的、坏在哪），但不阻断启动。
+    console.error(`[settings] 文档解析失败，按空文档继续：`, error);
+    return {};
   }
 }

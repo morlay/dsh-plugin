@@ -21,7 +21,13 @@ import { AppEnv } from "@morlay/zephyr-app";
 import { RemoteHandlers, RemoteHandlersDefault } from "@morlay/zephyr-app";
 import { describe, expect, test } from "@morlay/zephyr/testing";
 import { onTestFinished } from "vitest";
-import { Setting, SettingSchema, UiSettingsPreferences, UiThemeSchema } from "@morlay/zephyr-app";
+import {
+  Setting,
+  SettingSchema,
+  UiSettingsPreferences,
+  UiThemeSchema,
+  parseToml,
+} from "@morlay/zephyr-app";
 import { provideSetting } from "../server/setting.provide.ts";
 
 /** 假的注册行：只往 `SettingSchema` 里登记一个 namespace（证明枚举来源是注册表）。 */
@@ -38,7 +44,7 @@ class FakeRegisteredSetting {
   }
 }
 
-/** 只给数据根的运行环境（配置文档落在 `<dataDir>/settings.json`）。 */
+/** 只给数据根的运行环境（配置文档落在 `<dataDir>/settings.toml`）。 */
 async function boot(
   existing?: string,
   extra: readonly ProviderEntry[] = [],
@@ -147,7 +153,7 @@ describe("配置面", () => {
     expect(setting.update("llm-deepseek", { a: 4 }).value).toEqual({ a: 4 });
   });
 
-  test("`replace` 后 `snapshot` 读得回，落盘是格式化的 JSON", async () => {
+  test("`replace` 后 `snapshot` 读得回，落盘是 TOML（人可读、可手改）", async () => {
     const { app, root } = await boot();
     app.get(Setting).replace("llm-deepseek", { apiKey: "sk-1", model: "deepseek-flash" });
 
@@ -157,8 +163,13 @@ describe("配置面", () => {
 
     // 落盘是异步的：给它一拍再读。
     await new Promise((resolve) => setTimeout(resolve, 50));
-    const text = await readFile(join(root, "settings.json"), "utf8");
-    expect(text).toContain('  "llm-deepseek": {');
+    const text = await readFile(join(root, "settings.toml"), "utf8");
+    // **按结构比，不按字符串比整份**：`smol-toml` 把表写在标量键之前，键序与 JSON 那套不同，
+    // 字符串相等会红、语义却没错（框架层 TOML 的 ADR 里同一条）。
+    expect(parseToml(text)).toEqual({
+      "llm-deepseek": { apiKey: "sk-1", model: "deepseek-flash" },
+    });
+    // 末尾换行是人的手改体验（append 一行不会挤在同一行里）。
     expect(text.endsWith("\n")).toBe(true);
   });
 
@@ -171,7 +182,7 @@ describe("配置面", () => {
 
       const empty = unwrap<unknown>(await handlers.invoke("settings/describe", {}));
       if (!isDescribeValue(empty)) throw new Error("settings/describe 的返回值不是 describe 值");
-      // 核心：枚举源头是 **schema 注册表**，不是 `settings.json` 里的键——空文档时也必须在。
+      // 核心：枚举源头是 **schema 注册表**，不是配置文档里已有的键——空文档时也必须在。
       // 这里用假注册行注册的 `fake-provider` 验证该行为；真的 LLM provider 在 `dsh-agent` 的用例里。
       expect(empty.namespaces.map((view) => view.ns)).toEqual(
         expect.arrayContaining(["fake-provider"]),

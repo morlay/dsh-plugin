@@ -12,7 +12,7 @@ import { mergeTree } from "./setting.service.ts";
 
 /** 一个设置项的声明。 */
 export interface SettingOptions {
-  /** 上游命名空间：`settings.json` 的键，也是 `listConfigurableProviders()` 的 `settingsNs`。 */
+  /** 上游命名空间：配置文档的键（`<dataDir>/settings.toml`），也是 `listConfigurableProviders()` 的 `settingsNs`。 */
   readonly ns: string;
   /** 该行的上游 `Config`（schemastery）：设置页用它重建表单。 */
   readonly config?: { toJSON(): unknown };
@@ -75,7 +75,7 @@ export function settingRow<T extends new (...args: any[]) => object>(Base: T): T
 
     async onInit(ctx: Context): Promise<void> {
       const options = settingOptionsOf(this.constructor);
-      // 先应用**持久化**的配置：`settings.json` 里的值在启动时就该生效。
+      // 先应用**持久化**的配置：`settings.toml` 里的值在启动时就该生效。
       // 它是**用户层（diff）**，只含相对「schema 默认 ⊕ 装配层」的差异，所以下面要深合并进 `rowConfig`。
       const persisted = options === undefined ? undefined : this.setting?.snapshot()[options.ns];
       const rowConfig = ((this as unknown as SettingRowBase).rowConfig ?? {}) as Record<

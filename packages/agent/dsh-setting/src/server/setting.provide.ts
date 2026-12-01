@@ -15,7 +15,7 @@ export const provideSetting = provide([
   // IO（读一次 / 串行落盘）与各 namespace 的配置 schema 注册表。
   SettingLoader,
   SettingSchema,
-  // 配置文档（`<dataDir>/settings.json`）。
+  // 配置文档（`<dataDir>/settings.toml`）。
   SettingDefault,
   // 配置文档的 wire 面。
   SettingEndpointDefault,

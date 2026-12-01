@@ -8,9 +8,7 @@
 // UI 靠它渲染「已设置 / 未设置」，读回的永远是抹掉之后的树。
 import { RemoteHandlers } from "@morlay/zephyr-app";
 import { inject, Injectable, type OnInit } from "@morlay/zephyr";
-import {
-  registerRemoteGroup,
-} from "@morlay/zephyr-app/remote";
+import { registerRemoteGroup } from "@morlay/zephyr-app/remote";
 import { Setting, type SettingDocument } from "@morlay/zephyr-app";
 import { SettingSchema, type ConfigSchema } from "@morlay/zephyr-app";
 import { redactSecrets, type RedactedSecret } from "@deepseek-ai/dsh-settings";
@@ -47,7 +45,7 @@ export class SettingEndpointDefault extends SettingsEndpoint implements OnInit {
    *
    * 枚举的源头有两条：**已注册的 configurable provider 目录**（`llm.listConfigurableProviders()`）与
    * **已注册 schema 的命名空间**（`ui-theme` 这类不是 provider、但有 durable schema 的命名空间）。
-   * 不是 `settings.json` 里已有的键：设置页按命名空间查视图（
+   * 不是配置文档里已有的键：设置页按命名空间查视图（
    * `ui-settings-models/src/client/store.ts:250`），文件为空时也必须给出每一条（`value` 只有默认层）。
    * 与文件里多出来的键取并集，用户手写过的配置不会因为目录里没有 provider 而消失。
    */
@@ -185,7 +183,10 @@ function redactOf(
 ): { value: JsonValue; secrets: readonly RedactedSecret[] } {
   // 视图字段要求可序列化值（`JsonValue`）；抹密钥不改变可序列化性，所以在边界收口一次。
   if (schema === undefined) return { value: value as JsonValue, secrets: [] };
-  return redactSecrets(schema as never, value) as { value: JsonValue; secrets: readonly RedactedSecret[] };
+  return redactSecrets(schema as never, value) as {
+    value: JsonValue;
+    secrets: readonly RedactedSecret[];
+  };
 }
 
 /**

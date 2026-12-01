@@ -1,4 +1,4 @@
-// setting 的**数据面**：`settings.json` 的读写与端点。
+// setting 的**数据面**：`settings.toml` 的读写与端点。
 //
 // 这里**不装任何 LLM provider**：那是 `@morlay/dsh-agent` 的装配。设置机制（schema 注册表、
 // 配置文档）在 `@morlay/zephyr-app`；各域自己注册自己的设置项（主题、开发者工具偏好、LLM 行）。
