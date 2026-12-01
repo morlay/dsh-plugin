@@ -83,12 +83,12 @@ export class RemoteHandlersDefault extends RemoteHandlers implements OnInit, OnD
     if (this.handlers.has(endpoint)) {
       throw new Error(`[remote] ${endpoint} 已经注册过：一个 endpoint 只能有一个实现`);
     }
-    // **装配期不许静默**：载体一直没就位时，端点会全部 404，而装配一切正常——
-    // 这次的 404 就是这么查远的。注册第一个端点时点一次名。
+    // **装配期不许静默**：载体没就位时，能被认领的只剩「挂了上游 SRC 标记」的那些端点——
+    // 这次的 404 就是这么查远的（那时还没有 SRC 标记，等于全 404）。注册第一个端点时点一次名。
     if (this.connection === undefined && !this.warnedNoCarrier) {
       this.warnedNoCarrier = true;
       this.logger.warn(
-        "[remote] 自研端点没有 wire 载体（装配里没有 Connection 行）：/api/%s 会 404",
+        "[remote] %s 没有 wire 载体（装配里没有 Connection 行）：只能靠上游 SRC 标记被认领",
         endpoint,
       );
     }

@@ -159,8 +159,8 @@ describe("表的 wire 入口（实例级）", () => {
     handlers.register("sessionAdmin/other", async () => ({ rows: [] }));
 
     expect(warnings, "每个端点各报一次就是噪声：只报第一条").toHaveLength(1);
-    expect(String(warnings[0]?.[0]), "文案要点出「没有 wire 载体」与后果").toMatch(
-      /wire 载体.*404/u,
+    expect(String(warnings[0]?.[0]), "文案要点出「没有 wire 载体」与唯一还能走的路").toMatch(
+      /wire 载体.*SRC 标记/u,
     );
     expect(warnings[0], "点名具体端点才知道从哪查").toContain("sessionAdmin/rows");
   });
