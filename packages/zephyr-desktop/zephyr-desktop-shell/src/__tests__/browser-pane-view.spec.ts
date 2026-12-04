@@ -1,17 +1,80 @@
 import { describe, expect, test } from "@morlay/zephyr/testing";
 import type { PaneRect } from "../browser-pane.ts";
+import { isObjectLike, propertyOf } from "../shape.ts";
 import {
   BROWSER_PANE_PARTITION,
+  type BrowserPaneWebPreferences,
   panePermissionCheckHandlerOf,
   panePermissionRequestHandlerOf,
   webContentsPaneViewOf,
   type BrowserPaneElectronLike,
 } from "../browser-pane-view.ts";
 
+/**
+ * 判据：值能不能当假 view 用（本 spec 的替身自带 `record` 与 `listeners`）。
+ * @param value - 候选值。
+ * @returns 能不能当 `FakeView` 用。
+ */
+function isFakeView(value: unknown): value is FakeView {
+  return isObjectLike(value) && propertyOf(value, "record") !== undefined;
+}
+
+/**
+ * 把 `View` 实例登记进假件的清单（运行期它就是 `FakeView`：同一个 `class View`）。
+ * @param value - 刚构造出来的实例。
+ * @returns 同一个实例。
+ * @throws 它不是本 spec 的 view 替身。
+ */
+function fakeViewOf(value: unknown): FakeView {
+  if (!isFakeView(value)) throw new TypeError("[spec] View 实例不是 FakeView");
+  return value;
+}
+
+/**
+ * 取事件监听（`handlers` 里存的是 `unknown`）。
+ * @param value - 存下来的处理器。
+ * @returns 调用口。
+ * @throws 它不是一个函数。
+ */
+function handlerOf(value: unknown): (...args: readonly unknown[]) => void {
+  if (typeof value !== "function") throw new TypeError("[spec] 事件处理器不是函数");
+  return (...args: readonly unknown[]): void => {
+    Reflect.apply(value, undefined, args);
+  };
+}
+
+/**
+ * 判据：值能不能当 `WebContentsView` 的构造面（`new` 出假 view 的那个类）。
+ * @param value - 候选值。
+ * @returns 是不是构造面。
+ */
+function isViewConstructor(
+  value: unknown,
+): value is new (options: { readonly webPreferences: BrowserPaneWebPreferences }) => FakeView {
+  return typeof value === "function";
+}
+
+/**
+ * 把假 view 的类交给 `BrowserPaneElectronLike["WebContentsView"]`（那个面要 Electron 的构造签名）。
+ * @param value - 假 view 的类。
+ * @returns 那个面。
+ * @throws 它不是构造面。
+ */
+function viewConstructorOf(
+  value: unknown,
+): BrowserPaneElectronLike["WebContentsView"] {
+  if (!isViewConstructor(value)) throw new TypeError("[spec] WebContentsView 不是构造面");
+  return value;
+}
+
 const RECT: PaneRect = { x: 10, y: 20, width: 400, height: 300 };
 
 /** 假 view：记下被调了什么，不碰真 Electron（真件由真机验）。 */
 interface FakeView {
+  /** 假 webContents（真 Electron 上的同名面）。 */
+  readonly webContents: BrowserPaneElectronLike extends { readonly WebContentsView: new (...args: never[]) => infer V } ? V extends { readonly webContents: infer W } ? W : never : never;
+  /** 摆位置（`BrowserPaneViewLike` 的成员）。 */
+  setBounds(bounds: PaneRect): void;
   readonly webPreferences: Record<string, unknown>;
   readonly record: { url: string; bounds: PaneRect; closed: boolean };
   title: string;
@@ -20,7 +83,7 @@ interface FakeView {
   forward: boolean;
   windowOpen?: (details: { readonly url: string }) => { readonly action: string };
   /** 每个事件挂的监听（真 Electron 允许一条事件挂多个监听，这里也照做）。 */
-  readonly listeners: Map<string, ((...args: never[]) => void)[]>;
+  readonly listeners: Map<string, Array<(...args: unknown[]) => void>>;
   /** 触发一次事件（把参数原样递给所有监听）。 */
   readonly emit: (event: string, ...args: unknown[]) => void;
 }
@@ -56,7 +119,7 @@ function fakeElectron(): BrowserPaneElectronLike & {
       canGoBack: (): boolean => this.back,
       canGoForward: (): boolean => this.forward,
       isLoading: (): boolean => this.loading,
-      on: (event: string, listener: (...args: never[]) => void): void => {
+      on: (event: string, listener: (...args: unknown[]) => void): void => {
         const list = this.listeners.get(event) ?? [];
         list.push(listener);
         this.listeners.set(event, list);
@@ -70,7 +133,7 @@ function fakeElectron(): BrowserPaneElectronLike & {
 
     constructor(options: { readonly webPreferences: Record<string, unknown> }) {
       this.webPreferences = options.webPreferences;
-      views.push(this as unknown as FakeView);
+      views.push(fakeViewOf(this));
     }
 
     setBounds(bounds: PaneRect): void {
@@ -78,14 +141,14 @@ function fakeElectron(): BrowserPaneElectronLike & {
     }
 
     emit(event: string, ...args: unknown[]): void {
-      for (const listener of this.listeners.get(event) ?? []) listener(...(args as never[]));
+      for (const listener of this.listeners.get(event) ?? []) Reflect.apply(listener, undefined, args);
     }
   }
   return {
     views,
     handlers,
     partitions,
-    WebContentsView: View as unknown as BrowserPaneElectronLike["WebContentsView"],
+    WebContentsView: viewConstructorOf(View),
     session: {
       fromPartition: (partition: string) => {
         partitions.push(partition);
@@ -151,8 +214,8 @@ describe("面板的 session 钩子", () => {
     const electron = fakeElectron();
     webContentsPaneViewOf({ electron, host: { add: () => undefined, remove: () => undefined } });
     const prevented: boolean[] = [];
-    const handler = electron.handlers.download as (...args: never[]) => void;
-    handler({ preventDefault: () => prevented.push(true) } as never);
+    const handler = handlerOf(electron.handlers.download);
+    handler({ preventDefault: () => prevented.push(true) });
     expect(prevented).toEqual([true]);
   });
 });

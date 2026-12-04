@@ -3,6 +3,7 @@ import { userInfo } from "node:os";
 import { promisify } from "node:util";
 import { describe, expect, test } from "@morlay/zephyr/testing";
 import { vi } from "vitest";
+import { propertyOf } from "../shape.ts";
 import {
   defaultShellPath,
   guardHostEnv,
@@ -24,6 +25,30 @@ interface ProbeResult {
 }
 
 /**
+ * 子进程打印的那行 JSON → `ProbeResult`（两格都是「字符串或 null」）。
+ * @param value - `JSON.parse` 的结果。
+ * @returns 结果。
+ * @throws 形状不对（探针脚本改了）。
+ */
+function probeResultOf(value: unknown): ProbeResult {
+  const noAsar = propertyOf(value, "noAsar");
+  const runAsNode = propertyOf(value, "runAsNode");
+  if (!isNullableString(noAsar) || !isNullableString(runAsNode)) {
+    throw new TypeError("[spec] 探针输出缺 noAsar / runAsNode");
+  }
+  return { noAsar, runAsNode };
+}
+
+/**
+ * 判据：值是字符串或 `null`。
+ * @param value - 候选值。
+ * @returns 成立与否。
+ */
+function isNullableString(value: unknown): value is string | null {
+  return value === null || typeof value === "string";
+}
+
+/**
  * 起一个真子进程读它的 env。
  * @param env - 显式递下去的 env；不给就让它继承本进程的真环境（宿主派生进程走的就是这条路）。
  * @returns 子进程看到的两个键。
@@ -31,7 +56,7 @@ interface ProbeResult {
 async function probe(env?: NodeJS.ProcessEnv): Promise<ProbeResult> {
   const options = env === undefined ? {} : { env };
   const { stdout } = await execFileAsync(process.execPath, ["-e", PROBE], options);
-  return JSON.parse(stdout) as ProbeResult;
+  return probeResultOf(JSON.parse(stdout));
 }
 
 /** 这些用例会写到的名字：跑完逐个复原。 */

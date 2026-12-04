@@ -60,10 +60,12 @@
   },
   "devDependencies": {
     "@morlay/zephyr-cli": "workspace:^",
-    "@types/node": "^26.5.0"
+    "@types/node": "^26.5.0",
+    "vitest": "5.x"
   },
   "peerDependencies": {
     "@deepseek-ai/dsh-client-shortcuts": "workspace:^",
+    "@morlay/zephyr-cli": "workspace:^",
     "electron": "catalog:"
   },
   "peerDependenciesMeta": {

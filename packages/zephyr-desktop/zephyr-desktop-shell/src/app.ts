@@ -36,6 +36,14 @@ import {
 } from "./browser-pane-view.ts";
 import { DESKTOP_IPC } from "./ipc.ts";
 import { senderIdOf, type InvokeEventLike } from "./ipc-owner.ts";
+import {
+  callableOf,
+  messageOf,
+  numberOf,
+  propertyOf,
+  stringArgOf,
+  stringOf,
+} from "./shape.ts";
 import { menuTemplateOf } from "./menu.ts";
 import { navigationPlanOf } from "./navigation.ts";
 import { inheritShellEnv, loginShellEnv } from "./shell-env.ts";
@@ -49,8 +57,165 @@ import {
   type WindowState,
 } from "./window-state.ts";
 
-const electron = electronBuiltin as unknown as ElectronLike;
+const electron = electronOf(electronBuiltin);
 
+/**
+ * 判据：值是不是桌面身份（`id` 与 `name` 必备，其余可选）。
+ * @param value - 候选值。
+ * @returns 能不能当 `ZephyrDesktopConfig` 用。
+ */
+function isDesktopConfig(value: unknown): value is ZephyrDesktopConfig {
+  return stringOf(value, "id") !== undefined && stringOf(value, "name") !== undefined;
+}
+
+/**
+ * 取桌面身份（环境变量或 `Resources/desktop.json` 里的 JSON）。
+ * @param value - `JSON.parse` 的结果。
+ * @returns 身份。
+ * @throws 缺 `id` / `name`。
+ */
+function desktopConfigOf(value: unknown): ZephyrDesktopConfig {
+  if (!isDesktopConfig(value)) throw new TypeError("[shell] desktop 配置缺 id / name");
+  return value;
+}
+/**
+ * 判据：值能当 Electron 主进程模块用（本包读的几面都在）。
+ *
+ * `electron` 在打包形态由宿主 `require` 拿到、在 dev 形态由 `electronBuiltin` 给：两边都是
+ * 那个模块对象，静态上没有类型（壳不依赖 electron 的类型包）。
+ * @param value - 候选值。
+ * @returns 能不能当 `ElectronLike` 用。
+ */
+function isElectronLike(value: unknown): value is ElectronLike {
+  return ["app", "BrowserWindow", "ipcMain", "nativeTheme"].every(
+    (name) => propertyOf(value, name) !== undefined,
+  );
+}
+
+/**
+ * 取 Electron 主进程模块面。
+ * @param value - `electronBuiltin`（`require("electron")` 的结果）。
+ * @returns 模块面。
+ * @throws 它不是 electron 模块。
+ */
+function electronOf(value: unknown): ElectronLike {
+  if (!isElectronLike(value)) throw new TypeError("[shell] require(\"electron\") 不是主进程模块");
+  return value;
+}
+
+/**
+ * 判据：值能当面板视图侧的 electron 面用（`WebContentsView` 与 `session` 在）。
+ * @param value - 主进程模块面。
+ * @returns 能不能当 `BrowserPaneElectronLike` 用。
+ */
+function isBrowserPaneElectronLike(value: unknown): value is BrowserPaneElectronLike {
+  return propertyOf(value, "WebContentsView") !== undefined && propertyOf(value, "session") !== undefined;
+}
+
+/**
+ * 取面板视图侧需要的 electron 面。
+ * @param value - 主进程模块面。
+ * @returns 那个面。
+ * @throws 它没有 `WebContentsView` / `session`。
+ */
+function browserPaneElectronOf(value: unknown): BrowserPaneElectronLike {
+  if (!isBrowserPaneElectronLike(value))
+    throw new TypeError("[shell] electron 缺 WebContentsView / session（面板视图装不起来）");
+  return value;
+}
+
+/**
+ * 判据：值是不是一个矩形（四格数字）。
+ * @param value - 候选值。
+ * @returns 能不能当 `PaneRect` 用。
+ */
+function isPaneRect(value: unknown): value is PaneRect {
+  return ["x", "y", "width", "height"].every((key) => numberOf(value, key) !== undefined);
+}
+
+/**
+ * 取一个矩形（IPC 入参）。
+ * @param value - IPC 参数。
+ * @returns 矩形。
+ * @throws 四格不齐。
+ */
+function paneRectOf(value: unknown): PaneRect {
+  if (!isPaneRect(value)) throw new TypeError("[shell] setBounds 的矩形缺数字字段");
+  return value;
+}
+
+/**
+ * 判据：值是不是 `open` 的入参（`id` 与 `bounds` 必填，`url` 可选）。
+ * @param value - 候选值。
+ * @returns 能不能当 `PaneOpenInput` 用。
+ */
+function isPaneOpenInput(value: unknown): value is PaneOpenInput {
+  if (stringOf(value, "id") === undefined) return false;
+  const url = propertyOf(value, "url");
+  if (url !== undefined && typeof url !== "string") return false;
+  return isPaneRect(propertyOf(value, "bounds"));
+}
+
+/**
+ * 取 `open` 的入参（IPC 入参）。
+ * @param value - IPC 参数。
+ * @returns 入参。
+ * @throws 形状不对。
+ */
+function paneOpenInputOf(value: unknown): PaneOpenInput {
+  if (!isPaneOpenInput(value))
+    throw new TypeError("[shell] browserOpen 的入参缺 id / bounds（或 url 不是字符串）");
+  return value;
+}
+
+/**
+ * 判据：值是不是 `will-navigate` 的事件参数（能拦就行）。
+ * @param value - 候选值。
+ * @returns 能不能当 `NavigationEvent` 用。
+ */
+function isNavigationEvent(value: unknown): value is NavigationEvent {
+  return typeof callableOf(value, "preventDefault") === "function";
+}
+
+/**
+ * 取 `will-navigate` 的事件参数。
+ * @param value - 回调的第一个参数。
+ * @returns 事件。
+ * @throws 它没有 `preventDefault`。
+ */
+function navigationEventOf(value: unknown): NavigationEvent {
+  if (!isNavigationEvent(value)) throw new TypeError("[shell] will-navigate 事件没有 preventDefault");
+  return value;
+}
+
+/**
+ * `console-message` 的正文：新版是 `(event, level, message, …)`，旧版把 message 放在 event 上。
+ * @param args - 回调参数。
+ * @returns 正文。
+ */
+function consoleTextOf(args: readonly unknown[]): string {
+  const message = stringOf(args[2], "message") ?? stringOf(args[2], "value");
+  if (message !== undefined) return message;
+  const fromEvent = stringOf(args[0], "message") ?? stringOf(args[0], "value");
+  return fromEvent ?? "";
+}
+
+/**
+ * 宿主装配函数的返回值（`{ dispose }`）。
+ * @param value - `boot(mode)` 的结果（可能是 Promise）。
+ * @returns 卸载面。
+ * @throws 它没有 `dispose`。
+ */
+async function bootAppOf(value: unknown): Promise<{ dispose(): Promise<void> }> {
+  const resolved = await value;
+  const dispose = callableOf(resolved, "dispose");
+  if (dispose === undefined) throw new TypeError("[shell] 宿主装配函数没有返回 dispose");
+  return {
+    dispose: async () => {
+      await dispose();
+    },
+  };
+}
 /** 一个窗口实例（类型从 `ElectronLike` 的构造面派生，壳不静态依赖 electron 的类型包）。 */
 type ShellWindow = InstanceType<ElectronLike["BrowserWindow"]>;
 
@@ -279,7 +444,7 @@ function initialSize(): { readonly width: number; readonly height: number } {
  */
 function installBrowserPane(window: ShellWindow): void {
   const port = webContentsPaneViewOf({
-    electron: electron as unknown as BrowserPaneElectronLike,
+    electron: browserPaneElectronOf(electron),
     host: {
       add: (view) => {
         window.contentView.addChildView(view);
@@ -313,23 +478,28 @@ function installBrowserPane(window: ShellWindow): void {
   };
   electron.ipcMain.handle(DESKTOP_IPC.browserOpen, async (event, ...args: unknown[]) =>
     owned(event)
-      ? routes.open(args[0] as PaneOpenInput)
+      ? routes.open(paneOpenInputOf(args[0]))
       : { ok: false, reason: "不是本窗口的请求" },
   );
   electron.ipcMain.handle(DESKTOP_IPC.browserBounds, async (event, ...args: unknown[]) =>
-    owned(event) ? routes.setBounds(args[0] as string, args[1] as PaneRect) : false,
+    owned(event)
+      ? routes.setBounds(stringArgOf(args, 0, "setBounds"), paneRectOf(args[1]))
+      : false,
   );
   electron.ipcMain.handle(DESKTOP_IPC.browserNavigate, async (event, ...args: unknown[]) =>
     owned(event)
-      ? routes.navigate(args[0] as string, args[1] as string)
+      ? routes.navigate(
+          stringArgOf(args, 0, "navigate"),
+          stringArgOf(args, 1, "navigate"),
+        )
       : { ok: false, reason: "不是本窗口的请求" },
   );
   electron.ipcMain.handle(DESKTOP_IPC.browserClose, async (event, ...args: unknown[]) => {
     if (!owned(event)) return;
-    await routes.close(args[0] as string);
+    await routes.close(stringArgOf(args, 0, "close"));
   });
   electron.ipcMain.handle(DESKTOP_IPC.browserState, async (event, ...args: unknown[]) =>
-    owned(event) ? routes.state(args[0] as string) : undefined,
+    owned(event) ? routes.state(stringArgOf(args, 0, "state")) : undefined,
   );
 }
 
@@ -423,15 +593,15 @@ async function openWindow(desktop: ZephyrDesktopConfig | undefined, url: string)
   // preload **在**但没跑起来（语法 / 顶层 await / 依赖解析）：与「文件不存在」同样致命，
   // 而现场同样只有渲染进程控制台那一句——这条落文件（`reportFailure` 不受开发者模式开关影响）。
   window.webContents.on("preload-error", (...args: never[]) => {
-    const [path, error] = args as unknown as [string, { message?: string }];
-    void reportFailure("执行 preload", new Error(`${path}: ${error.message ?? ""}`));
+    const path = stringArgOf(args, 0, "preload-error");
+    const error = args[1];
+    void reportFailure("执行 preload", new Error(`${path}: ${messageOf(error)}`));
   });
   // 渲染进程的 console：白屏的唯一现场（模块 404 / 语法错 / CSP 都只在这里说）。
   // **同时落 `shell-entry.log`**：打包形态的 stderr 没人看得到，而白屏正是「双击没反应」的那一类。
   if (debug.enabled) {
     window.webContents.on("console-message", (...args: never[]) => {
-      const detail = args as unknown as [{ message?: string }, number, string];
-      const text = String(detail[2] ?? detail[0]?.message ?? "");
+      const text = consoleTextOf(args);
       debug.renderer(text);
       void reportEvent("renderer", text);
     });
@@ -471,8 +641,8 @@ function installNavigationGuards(window: ElectronWindow, origin: string): void {
   });
   // 窗口内的导航（点链接、`location.assign`）：本源放行（vite 自己的换页与 reload 都在这条上）。
   window.webContents.on("will-navigate", (...args: never[]) => {
-    const [event, target] = args as unknown as [NavigationEvent, string];
-    const plan = navigationPlanOf(target, origin);
+    const event = navigationEventOf(args[0]);
+    const plan = navigationPlanOf(stringArgOf(args, 1, "will-navigate"), origin);
     if (plan.kind === "allow") return;
     event.preventDefault();
     if (plan.kind === "external") openExternal(plan.url);
@@ -487,7 +657,7 @@ function installNavigationGuards(window: ElectronWindow, origin: string): void {
 function resourcesPath(): string {
   const fromEnv = process.env.ZEPHYR_DESKTOP_RESOURCES_ROOT;
   if (fromEnv !== undefined && fromEnv !== "") return fromEnv;
-  return (process as unknown as { resourcesPath?: string }).resourcesPath ?? "";
+  return stringOf(process, "resourcesPath") ?? "";
 }
 
 /**
@@ -588,12 +758,12 @@ async function bootHost(
 ): Promise<{ dispose(): Promise<void> }> {
   // 宿主入口在 **asar 之外**的 `Resources/runtime`（闭包根，与壳的工作目录同一处）。
   const entry = process.env.ZEPHYR_DESKTOP_HOST_ENTRY ?? join(runtimeDir, "bootstrap.mjs");
-  const module = (await import(pathToFileURL(entry).href)) as { default?: unknown };
-  const boot = module.default;
-  if (typeof boot !== "function") {
+  const loaded = await import(pathToFileURL(entry).href);
+  const boot = callableOf(loaded, "default");
+  if (boot === undefined) {
     throw new Error(`${entry} 没有导出装配函数（应当是 zephyr build 生成的 (mode) => App）。`);
   }
-  return (boot as (mode: CliModeValues) => Promise<{ dispose(): Promise<void> }>)(mode);
+  return bootAppOf(boot(mode));
 }
 
 /**
@@ -647,11 +817,9 @@ function shellMode(): CliModeValues {
  */
 async function readDesktop(): Promise<ZephyrDesktopConfig | undefined> {
   const fromEnv = process.env.ZEPHYR_DESKTOP_DESKTOP;
-  if (fromEnv !== undefined) return JSON.parse(fromEnv) as ZephyrDesktopConfig;
+  if (fromEnv !== undefined) return desktopConfigOf(JSON.parse(fromEnv));
   try {
-    return JSON.parse(
-      await readFile(join(resourcesPath(), "desktop.json"), "utf8"),
-    ) as ZephyrDesktopConfig;
+    return desktopConfigOf(JSON.parse(await readFile(join(resourcesPath(), "desktop.json"), "utf8")));
   } catch {
     return undefined;
   }

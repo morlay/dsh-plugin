@@ -14,7 +14,52 @@ import type {
 import { DESKTOP_IPC } from "./ipc.ts";
 import { senderIdOf } from "./ipc-owner.ts";
 import type { ElectronLike } from "./electron-like.ts";
+import { isRecord } from "./shape.ts";
 
+/**
+ * `ShortcutPersistence.edit` 的入参面（上游的类型，从实例上取）。
+ */
+type ShortcutEdit = Parameters<InstanceType<typeof ShortcutPersistence>["edit"]>[0];
+
+/**
+ * 判据：值能不能当快捷键编辑用（上游认的是那几档 op 的表）。
+ * @param value - IPC 入参。
+ * @returns 是不是表。
+ */
+function isShortcutEdit(value: unknown): value is ShortcutEdit {
+  return isRecord(value);
+}
+
+/**
+ * 取快捷键编辑（IPC 入参）。
+ * @param value - IPC 入参。
+ * @returns 编辑。
+ * @throws 它不是表。
+ */
+function editOf(value: unknown): ShortcutEdit {
+  if (!isShortcutEdit(value)) throw new TypeError("[shell] shortcutsEdit 的编辑不是对象");
+  return value;
+}
+
+/**
+ * 判据：值是修订号（运行期就是字符串）。
+ * @param value - 候选值。
+ * @returns 是不是字符串。
+ */
+function isShortcutRevision(value: unknown): value is ShortcutRevision {
+  return typeof value === "string";
+}
+
+/**
+ * 取修订号（调用方已判过是字符串，这里只做类型收口）。
+ * @param value - IPC 入参。
+ * @returns 修订号。
+ * @throws 它不是字符串。
+ */
+function revisionOf(value: unknown): ShortcutRevision {
+  if (!isShortcutRevision(value)) throw new TypeError("[shell] shortcutsEdit 的修订号不是字符串");
+  return value;
+}
 /** 一个窗口实例（类型从 `ElectronLike` 派生）。 */
 export type ShellWindow = InstanceType<ElectronLike["BrowserWindow"]>;
 
@@ -85,7 +130,7 @@ export function installShortcuts(options: ShortcutsHostOptions): ShortcutsHost {
   });
   ipcMain.handle(DESKTOP_IPC.shortcutsEdit, async (_event, edit: unknown, revision: unknown) => {
     if (typeof revision !== "string") throw new Error("shortcuts: invalid revision");
-    return persistence.edit(edit as never, revision as ShortcutRevision);
+    return persistence.edit(editOf(edit), revisionOf(revision));
   });
   ipcMain.handle(DESKTOP_IPC.shortcutsRecording, async (_event, active: unknown) => {
     recording = active === true;

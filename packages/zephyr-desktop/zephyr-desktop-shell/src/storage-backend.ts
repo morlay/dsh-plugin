@@ -12,6 +12,7 @@
 // 框架的模块图），一致性由装配处的赋值检查钉住。
 import type { StorageStore } from "./ipc.ts";
 import type { StorageBridge } from "./storage-bridge.ts";
+import { callableOf, isObjectLike, propertyOf } from "./shape.ts";
 
 /** 本文件只看宿主上的这一个属性（不引 DOM lib：壳的 tsconfig 只带 node 的类型面）。 */
 export interface DesktopStorageHost {
@@ -19,19 +20,54 @@ export interface DesktopStorageHost {
 }
 
 /**
+ * 判据：值能当 `StorageBridge` 用（preload 暴露的桥：`read` / `write` 都在）。
+ * @param value - `globalThis` 或替身宿主。
+ * @returns 能不能当桥用。
+ */
+function isStorageBridge(value: unknown): value is StorageBridge {
+  return (
+    typeof callableOf(value, "read") === "function" &&
+    typeof callableOf(value, "write") === "function"
+  );
+}
+
+/**
+ * 判据：值能不能当取桥的宿主（有 `__DSH_STORAGE__` 这一格）。
+ * @param value - 候选值。
+ * @returns 能不能当宿主。
+ */
+function isStorageHost(value: unknown): value is DesktopStorageHost {
+  return isObjectLike(value) && propertyOf(value, "__DSH_STORAGE__") !== undefined;
+}
+
+/**
+ * 取桥宿主（页面侧是 `globalThis`，测试里是替身）。
+ * @param value - `globalThis` 或替身。
+ * @returns 宿主面。
+ * @throws 它没有 `__DSH_STORAGE__`。
+ */
+function storageHostOf(value: unknown): DesktopStorageHost {
+  if (!isStorageHost(value)) {
+    // `globalThis` 是**页面侧**的宿主：没有桥说明 preload 没装（`installed: false` 的那条路）。
+    return {};
+  }
+  return value;
+}
+/**
  * 主进程后端（给 `installStorageShim()` 当参数）。
  * @param host - 取桥的宿主；缺省 `globalThis`（preload 把它 expose 在页面上）。
  * @returns 后端；**没有桥时 `read` 会拒**，`installStorageShim` 据此返回 `installed: false` 并回落原生。
  */
 export function desktopStorageBackend(
-  host: DesktopStorageHost = globalThis as DesktopStorageHost,
+  host: DesktopStorageHost = storageHostOf(globalThis),
 ): {
   read(store: StorageStore): Promise<Map<string, string>>;
   write(store: StorageStore, key: string, value: string | null): void;
 } {
   const bridge = (): StorageBridge => {
-    const found = host.__DSH_STORAGE__;
-    if (found === undefined) throw new Error("[dsh] 没有 __DSH_STORAGE__：这不是桌面壳的页面");
+    const found = propertyOf(host, "__DSH_STORAGE__");
+    if (!isStorageBridge(found))
+      throw new Error("[dsh] 没有 __DSH_STORAGE__：这不是桌面壳的页面");
     return found;
   };
   return {

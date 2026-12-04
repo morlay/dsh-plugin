@@ -64,7 +64,7 @@ export async function loginShellEnv(
 
 // 宿主 env 里不许出现的名字：Electron 读到它就不再支持 asar，而它会被宿主派生的**每个**子进程继承。
 // 只钉这一个名字，**不是所有 `ELECTRON_*`**：`ELECTRON_RUN_AS_NODE` 是桌面部署故意透传的（`main.ts`
-// 的 `DSH_PTC_ELECTRON_RUN_AS_NODE` 与 `vendor/patches/source-loader.patch`），摘了 PTC 立刻坏。
+// 的 `DSH_PTC_ELECTRON_RUN_AS_NODE` 与 `vendor/patches/build-adaptation/source-loader.patch`），摘了 PTC 立刻坏。
 const HOST_FORBIDDEN_ENV_NAMES: readonly string[] = ["ELECTRON_NO_ASAR"];
 
 /** 已经装过守卫的那层 `process.env`：连调两次不再套一层 Proxy。 */

@@ -10,6 +10,26 @@ import type {
   PaneState,
 } from "./browser-pane.ts";
 import { browserUrlAllowed } from "./browser-url.ts";
+import { numberOf, stringOf } from "./shape.ts";
+
+/**
+ * `did-fail-load` 的参数（`(event, code, description, url, isMainFrame)`）：只取本文件用到的四格。
+ * @param args - 回调参数。
+ * @returns `[event, code, description, url, isMainFrame]`。
+ * @throws 参数缺 `code` / `description`（Electron 的签名固定，走到这里说明接线错了）。
+ */
+function failureArgsOf(
+  args: readonly unknown[],
+): readonly [unknown, number, string, string, boolean] {
+  const code = numberOf(args, 1);
+  const description = stringOf(args, 2);
+  if (code === undefined || description === undefined) {
+    throw new TypeError("[shell] did-fail-load 的参数缺 code / description");
+  }
+  const isMainFrame = typeof args[4] === "boolean" ? args[4] : true;
+  return [args[0], code, description, stringOf(args, 3) ?? "", isMainFrame];
+}
+
 
 /** `did-fail-load` 里「被我们自己的导航打断」的错误码：不是失败，不画错误条。 */
 const ERR_ABORTED = -3;
@@ -162,14 +182,8 @@ export function webContentsPaneViewOf(input: {
       // 只记**主框架**的失败，并跳过 ERR_ABORTED（-3）：那是我们自己换地址、页面还没加载完就被打断，
       // 不是加载失败——把它画成错误条就成了「每次导航都闪一下失败」。
       view.webContents.on("did-fail-load", (...args: never[]) => {
-        const [, code, description, , isMainFrame] = args as unknown as [
-          unknown,
-          number,
-          string,
-          string,
-          boolean,
-        ];
-        if (isMainFrame === false || code === ERR_ABORTED) return;
+        const [, code, description, , isMainFrame] = failureArgsOf(args);
+        if (!isMainFrame || code === ERR_ABORTED) return;
         failures.set(request.id, { code, description });
       });
       // 页面要开新窗口：http(s) 交**系统浏览器**（与主窗口同一条处置），然后一律拒——面板只有一块。

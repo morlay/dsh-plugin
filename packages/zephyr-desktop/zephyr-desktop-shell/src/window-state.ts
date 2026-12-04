@@ -4,6 +4,7 @@
 // 就会在运行期被改写——部署数据变成可变文件。
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { propertyOf, recordOf } from "./shape.ts";
 
 /** 窗口矩形（Electron `Rectangle` 的子集）。 */
 export interface WindowBounds {
@@ -82,9 +83,9 @@ export async function saveWindowState(userData: string, state: WindowState): Pro
  */
 function boundsOf(saved: unknown): WindowBounds | undefined {
   if (typeof saved !== "object" || saved === null) return undefined;
-  const bounds = (saved as { readonly bounds?: unknown }).bounds;
+  const bounds = propertyOf(saved, "bounds");
   if (typeof bounds !== "object" || bounds === null) return undefined;
-  const { x, y, width, height } = bounds as Record<string, unknown>;
+  const { x, y, width, height } = recordOf(bounds, "窗口状态的 bounds");
   if (!isNumber(x) || !isNumber(y) || !isNumber(width) || !isNumber(height)) return undefined;
   if (width <= 0 || height <= 0) return undefined;
   return { x, y, width, height };

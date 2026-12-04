@@ -13,7 +13,7 @@ function fakeIpc(): BrowserPaneIpcLike & {
   const listeners = new Map<string, (...args: unknown[]) => void>();
   return {
     calls,
-    push: (payload) => listeners.get(DESKTOP_IPC.browserChanged)?.({} as never, payload),
+    push: (payload) => listeners.get(DESKTOP_IPC.browserChanged)?.(undefined, payload),
     invoke: async (channel: string, ...args: unknown[]): Promise<unknown> => {
       calls.push(`${channel}:${JSON.stringify(args)}`);
       return { ok: true };

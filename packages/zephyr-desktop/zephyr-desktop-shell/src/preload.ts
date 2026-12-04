@@ -5,8 +5,19 @@ import { markDocument } from "./document-marks.ts";
 import { DESKTOP_IPC } from "./ipc.ts";
 import { storageBridgeOf } from "./storage-bridge.ts";
 
+/**
+ * 目录选择器的返回值（IPC 回来的是 `unknown`：取消时是 `null`）。
+ * @param value - `ipcRenderer.invoke` 的结果。
+ * @returns 路径，或 `null`。
+ * @throws 既不是字符串也不是 `null`（主进程回的形态变了）。
+ */
+function pickedPathOf(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value === "string") return value;
+  throw new TypeError(`[shell] directoryPick 回的不是路径（拿到 ${typeof value}）`);
+}
 contextBridge.exposeInMainWorld("__DSH_DIRECTORY_PICKER__", {
-  pick: () => ipcRenderer.invoke(DESKTOP_IPC.directoryPick) as Promise<string | null>,
+  pick: async (): Promise<string | null> => pickedPathOf(await ipcRenderer.invoke(DESKTOP_IPC.directoryPick)),
 });
 
 // `__DSH_BROWSER_PANE__`：内嵌浏览器面板的五个意图（开 / 摆位置 / 导航 / 关 / 读状态）与唯一一条 state 订阅。

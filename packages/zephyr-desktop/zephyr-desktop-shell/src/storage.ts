@@ -85,6 +85,7 @@ export async function installStorage(options: StorageHostOptions): Promise<Stora
         // 只报错、不回滚：内存仍是真源，下一次写会把这份也带上。
         console.error(`[desktop-shell] ${STORAGE_FILE} 落盘失败（内存真源保留）：`, error);
       }
+      return undefined;
     });
     return writing;
   };

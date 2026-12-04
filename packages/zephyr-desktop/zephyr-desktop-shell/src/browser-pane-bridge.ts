@@ -4,6 +4,7 @@
 // `browser-pane-view.ts` 的适配器）。桥只要「照发、照收」，将来渲染侧的实现换了也不用动判据。
 import type { PaneOpenInput, PaneRect, PaneState } from "./browser-pane.ts";
 import { DESKTOP_IPC } from "./ipc.ts";
+import { stringOf } from "./shape.ts";
 
 /** 一次 `state` 推送（主进程 → 渲染进程）。 */
 export interface BrowserPaneChange {
@@ -11,6 +12,25 @@ export interface BrowserPaneChange {
   readonly state: PaneState | undefined;
 }
 
+/**
+ * 判据：值能不能当一次 `state` 推送用（`id` 在即可，`state` 可以没有）。
+ * @param value - IPC 负载。
+ * @returns 能不能当 `BrowserPaneChange` 用。
+ */
+function isChange(value: unknown): value is BrowserPaneChange {
+  return stringOf(value, "id") !== undefined;
+}
+
+/**
+ * 取一次 `state` 推送（主进程发过来的负载）。
+ * @param value - IPC 负载。
+ * @returns 推送。
+ * @throws 它没有 `id`。
+ */
+function changeOf(value: unknown): BrowserPaneChange {
+  if (!isChange(value)) throw new TypeError("[shell] browserChanged 的负载没有 id");
+  return value;
+}
 /** 桥需要的 ipcRenderer 面（窄到只够转发：假件也好写）。 */
 export interface BrowserPaneIpcLike {
   invoke(channel: string, ...args: unknown[]): Promise<unknown>;
@@ -47,7 +67,7 @@ export function browserPaneBridgeOf(ipc: BrowserPaneIpcLike): BrowserPaneBridge 
     state: async (id) => ipc.invoke(DESKTOP_IPC.browserState, id),
     subscribe: (listener) => {
       // ipcRenderer 的监听第一个参数是 IPC event：这里剥掉，页面侧只看到业务负载。
-      const handler = (...args: unknown[]): void => listener(args[1] as BrowserPaneChange);
+      const handler = (...args: unknown[]): void => listener(changeOf(args[1]));
       ipc.on(DESKTOP_IPC.browserChanged, handler);
       return () => {
         ipc.off(DESKTOP_IPC.browserChanged, handler);

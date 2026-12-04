@@ -9,6 +9,7 @@ import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "@morlay/zephyr/testing";
+import { isRecord, jsonRecordOf, propertyOf } from "../shape.ts";
 
 /** 包目录（本用例在 `src/__tests__/` 下两层）。 */
 const PACKAGE_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -18,9 +19,16 @@ async function manifestOf(): Promise<{
   readonly exports?: Record<string, unknown>;
   readonly publishConfig?: { readonly exports?: Record<string, unknown> };
 }> {
-  return JSON.parse(await readFile(join(PACKAGE_DIR, "package.json"), "utf8")) as {
-    readonly exports?: Record<string, unknown>;
-    readonly publishConfig?: { readonly exports?: Record<string, unknown> };
+  const manifest = jsonRecordOf(
+    await readFile(join(PACKAGE_DIR, "package.json"), "utf8"),
+    "package.json",
+  );
+  const exports = propertyOf(manifest, "exports");
+  const publishConfig = propertyOf(manifest, "publishConfig");
+  const publishExports = propertyOf(publishConfig, "exports");
+  return {
+    ...(isRecord(exports) ? { exports } : {}),
+    ...(isRecord(publishExports) ? { publishConfig: { exports: publishExports } } : {}),
   };
 }
 
