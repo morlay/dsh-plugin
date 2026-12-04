@@ -21,7 +21,7 @@ export const inject: readonly string[] = ["typert", "remoteAccess", "sandboxPoli
 export async function apply(ctx: Context): Promise<() => Promise<void>> {
   // 多行装配：行与行之间的服务互相可见（令牌表 + 依赖序），并且挂在宿主传入的 ctx 上——
   // dispose 只拆本次装配，不销毁宿主的 ctx。
-  const app = await bootstrapApplication({ providers: providers(), ctx: ctx as never });
+  const app = await bootstrapApplication({ providers: providers(), ctx });
   return async () => {
     await app.dispose();
   };
