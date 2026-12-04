@@ -12,7 +12,45 @@ import {
   provide,
   without,
   type Context,
+  type ProviderEntry,
 } from "../index.ts";
+import { callableOf, isObjectLike } from "../compat/shape.ts";
+
+/**
+ * 上游插件收到的 ctx 上的 `provide`（cordis 面：本 spec 只用到这一格）。
+ * @param ctx - 上游插件拿到的 ctx。
+ * @returns `provide` 口。
+ * @throws 它不是 cordis ctx。
+ */
+function provideOf(ctx: unknown): { provide(name: string, value: unknown): void } {
+  const provideFn = isObjectLike(ctx) ? callableOf(ctx, "provide") : undefined;
+  if (provideFn === undefined) throw new TypeError("[spec] 上游 ctx 没有 provide");
+  return { provide: (name: string, value: unknown): void => { provideFn(name, value); } };
+}
+
+/**
+ * 把一个**不是清单条目**的外来值喂进装配。
+ *
+ * 这条用例验证的就是「运行期拒绝不是条目的东西」，所以它必须绕过清单的类型检查：判据只能查
+ * 「是不是对象」（其余靠运行期），这是本 spec 唯一一处「故意不按清单类型写」的地方。
+ * @param value - 外来值。
+ * @returns 同一个值（按条目看）。
+ * @throws 它不是对象。
+ */
+function uncheckedEntryOf(value: unknown): ProviderEntry {
+  if (!isObjectLike(value)) throw new TypeError("[spec] 外来值不是对象");
+  if (!isEntryLike(value)) throw new TypeError("[spec] 外来值不是对象");
+  return value;
+}
+
+/**
+ * 判据：值看起来像清单条目（对象即可——类型层面到这里已经不再可信）。
+ * @param value - 外来值。
+ * @returns 是不是对象。
+ */
+function isEntryLike(value: object): value is ProviderEntry {
+  return value !== null;
+}
 
 /** 契约：唯一的注入目标。 */
 @Injectable()
@@ -72,9 +110,11 @@ describe("装配的最小闭环", () => {
       constructor(readonly options: Record<string, unknown> = {}) {}
     }
 
-    /** 一个要被剔除的行。 */
+    /** 一个要被剔除的行（有真实生命周期：剔除与否不能用「空行」来验）。 */
     @Injectable()
-    class Removed {}
+    class Removed {
+      onInit(): void {}
+    }
 
     const list = provide([Configured, Removed])(
       configure(Configured, { retry: { times: 5 }, tags: ["b"] }),
@@ -102,7 +142,7 @@ describe("装配的最小闭环", () => {
     const upstream = {
       name: "sidebar-tabs-upstream",
       apply: (ctx: unknown) => {
-        (ctx as { provide(name: string, value: unknown): void }).provide("sidebar-tabs", {
+        provideOf(ctx).provide("sidebar-tabs", {
           tabs: ["chat"],
         });
       },
@@ -131,7 +171,9 @@ describe("装配的最小闭环", () => {
     /** 没转换的上游插件。 */
     const raw = { name: "raw-upstream", apply: () => {} };
 
-    await expect(bootstrapApplication({ providers: [raw as never] })).rejects.toThrow(/fromCordis/);
+    await expect(
+      bootstrapApplication({ providers: [uncheckedEntryOf(raw)] }),
+    ).rejects.toThrow(/fromCordis/);
   });
 
   test("`inject.optional` 缺失给 undefined，`inject.all` 按清单顺序聚合", async () => {
@@ -268,7 +310,7 @@ describe("装配的最小闭环", () => {
 
   test("`InjectionToken`：纯值配置按令牌注入", async () => {
     /** 用 `InjectionToken` 声明的配置。 */
-    const Config = new InjectionTokenFromIndex<{ port: number }>("app-config");
+    const Config = InjectionTokenFromIndex<{ port: number }>("app-config");
 
     /** 读配置的行。 */
     @Injectable()
@@ -376,7 +418,8 @@ describe("装配的最小闭环", () => {
       constructor(readonly value: readonly string[] = []) {}
     }
 
-    const list = provide([ListConfig])(configure(ListConfig, ["a", "b"] as never));
+    // `ListConfig` 的构造参数就是数组：`configure` 的 patch 面按 `DeepPartial` 收，数组原样给。
+    const list = provide([ListConfig])(configure(ListConfig, ["a", "b"]));
     const app = await bootstrapApplication({ providers: list });
     try {
       expect(app.get<ListConfig>(ListConfig).value, "数组原样传给构造").toEqual(["a", "b"]);

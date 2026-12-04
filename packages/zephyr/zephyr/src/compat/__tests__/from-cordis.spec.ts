@@ -5,9 +5,38 @@ import {
   inject,
   rootContextKey,
   type Context,
-  type TokenClass,
 } from "../../index.ts";
 import { fromCordis } from "../index.ts";
+import { callableOf, isObjectLike, propertyOf } from "../shape.ts";
+
+/** cordis ctx 在用例里的那三个口（`get` / `provide` / `inject`）。 */
+interface CordisFace {
+  get(name: string, fallback?: unknown): unknown;
+  provide(name: string, value: unknown): void;
+  inject(names: readonly string[], callback: (scoped: unknown) => unknown): unknown;
+}
+
+/**
+ * 把上游插件收到的 `ctx` 当 cordis 面用（判据：三个口都是函数）。
+ * @param ctx - 上游插件拿到的 ctx（`unknown`）。
+ * @returns 三个口。
+ * @throws 不是 cordis 的 ctx 面。
+ */
+function cordisOf(ctx: unknown): CordisFace {
+  const get = callableOf(ctx, "get");
+  const provide = callableOf(ctx, "provide");
+  const injectFn = callableOf(ctx, "inject");
+  if (get === undefined || provide === undefined || injectFn === undefined)
+    throw new TypeError("[spec] 上游 ctx 缺 get / provide / inject");
+  return {
+    get: (name: string, fallback?: unknown): unknown => get(name, fallback),
+    provide: (name: string, value: unknown): void => {
+      provide(name, value);
+    },
+    inject: (names: readonly string[], callback: (scoped: unknown) => unknown): unknown =>
+      injectFn(names, callback),
+  };
+}
 
 /** 契约：上游服务的类型面。 */
 @Injectable()
@@ -40,12 +69,9 @@ describe("fromCordis", () => {
       name: "upstream-greeter",
       inject: ["locale"],
       apply: (ctx: unknown) => {
-        const cordis = ctx as {
-          get(name: string): unknown;
-          provide(name: string, value: unknown): void;
-        };
-        const locale = cordis.get("locale") as { hello: string };
-        cordis.provide("greeter", { greet: () => locale.hello });
+        const cordis = cordisOf(ctx);
+        const locale = propertyOf(cordis.get("locale"), "hello");
+        cordis.provide("greeter", { greet: () => locale });
       },
     };
 
@@ -76,13 +102,11 @@ describe("fromCordis", () => {
       name: "upstream-injecting",
       inject: ["locale"],
       apply: (ctx: unknown) => {
-        const cordis = ctx as {
-          inject(names: readonly string[], callback: (scoped: unknown) => void): void;
-        };
+        const cordis = cordisOf(ctx);
         cordis.inject(["locale"], (scoped) => {
-          const locale = (scoped as { locale: { hello: string } }).locale;
-          (scoped as { provide(name: string, value: unknown): void }).provide("greeter", {
-            greet: () => locale.hello,
+          const locale = propertyOf(scoped, "locale");
+          cordisOf(scoped).provide("greeter", {
+            greet: () => propertyOf(locale, "hello"),
           });
         });
       },
@@ -111,7 +135,7 @@ describe("fromCordis", () => {
     const upstream = {
       name: "session-store-upstream",
       apply: (ctx: unknown) => {
-        (ctx as { provide(name: string, value: unknown): void }).provide("sessions", {
+        cordisOf(ctx).provide("sessions", {
           list: () => ["s1"],
         });
       },
@@ -144,7 +168,7 @@ describe("fromCordis", () => {
     const upstream = {
       name: "plain-upstream",
       apply: (ctx: unknown) => {
-        (ctx as { provide(name: string, value: unknown): void }).provide("plain-upstream", {
+        cordisOf(ctx).provide("plain-upstream", {
           value: 7,
         });
       },
@@ -163,8 +187,8 @@ describe("fromCordis", () => {
 
     const app = await bootstrapApplication({ providers: [PlainRow] });
     try {
-      const face = app.get(Adapted.token as unknown as TokenClass<{ value: number }>);
-      expect(face.value, "契约面就是上游发布的服务").toBe(7);
+      const face = app.get(Adapted.token);
+      expect(propertyOf(face, "value"), "契约面就是上游发布的服务").toBe(7);
     } finally {
       await app.dispose();
     }
@@ -230,7 +254,7 @@ describe("fromCordis", () => {
     const upstream = {
       name: "foo-upstream",
       apply: (ctx: unknown) => {
-        (ctx as { provide(name: string, value: unknown): void }).provide("foo", { hi: () => "hi" });
+        cordisOf(ctx).provide("foo", { hi: () => "hi" });
       },
     };
 
@@ -303,9 +327,10 @@ describe("fromCordis", () => {
     const upstream = {
       name: "reflect-publishing",
       apply: (ctx: unknown) => {
-        const reflect = (ctx as { reflect: { provide(name: string, value: unknown): void } })
-          .reflect;
-        reflect.provide("reflect-published", { ok: true });
+        const reflect = propertyOf(ctx, "reflect");
+        const provide = isObjectLike(reflect) ? callableOf(reflect, "provide") : undefined;
+        if (provide === undefined) throw new Error("[spec] 上游 ctx 没有 reflect.provide");
+        provide("reflect-published", { ok: true });
       },
     };
 
@@ -344,8 +369,8 @@ describe("fromCordis", () => {
       }
 
       greetFromChild(): string {
-        const locale = (this.child as { locale: { hello: string } }).locale;
-        return locale.hello;
+        const hello = propertyOf(propertyOf(this.child, "locale"), "hello");
+        return typeof hello === "string" ? hello : String(hello);
       }
     }
 
@@ -380,15 +405,18 @@ describe("fromCordis", () => {
 
       constructor(ctx: never) {
         super(ctx, "scoping-service");
-        const plugin = (
-          ctx as unknown as {
-            plugin(sub: unknown): { ctx: { extend(meta: unknown): unknown } };
-          }
-        ).plugin({ name: "scope-holder", apply: () => {} });
-        const scoped = plugin.ctx.extend({ name: "scope" });
+        const plugin = callableOf(ctx, "plugin");
+        if (plugin === undefined) throw new Error("[spec] ctx 没有 plugin");
+        const fiber = plugin({ name: "scope-holder", apply: () => {} });
+        const scopedCtx = propertyOf(fiber, "ctx");
+        const extend = isObjectLike(scopedCtx) ? callableOf(scopedCtx, "extend") : undefined;
+        if (extend === undefined) throw new Error("[spec] fiber.ctx 没有 extend");
+        const scoped = extend({ name: "scope" });
         // plugin 的 apply 是异步的，读 deps 放在下一拍。
         void Promise.resolve().then(() => {
-          this.seen = (scoped as { locale?: { hello?: string } }).locale?.hello;
+          const hello = propertyOf(propertyOf(scoped, "locale"), "hello");
+          this.seen = typeof hello === "string" ? hello : undefined;
+          return this.seen;
         });
       }
     }
@@ -426,11 +454,12 @@ describe("fromCordis", () => {
     const upstream = {
       name: "child-provider",
       apply: (ctx: unknown) => {
-        const cordis = ctx as { plugin(sub: unknown): unknown };
-        cordis.plugin({
+        const plugin = callableOf(ctx, "plugin");
+        if (plugin === undefined) throw new Error("[spec] ctx 没有 plugin");
+        plugin({
           name: "child",
           apply: (child: unknown) => {
-            (child as { provide(name: string, value: unknown): void }).provide("child-service", {
+            cordisOf(child).provide("child-service", {
               value: "from-child",
             });
           },
@@ -500,9 +529,10 @@ describe("fromCordis", () => {
       name: string | undefined;
 
       onInit(ctx: Context): void {
-        this.name = (
-          ctx[rootContextKey].get("root-visible", false) as { hi(): string } | undefined
-        )?.hi();
+        const visible = ctx[rootContextKey].get("root-visible", false);
+        const hi = callableOf(visible, "hi");
+        const greeted = hi?.();
+        this.name = typeof greeted === "string" ? greeted : undefined;
       }
     }
 
@@ -520,9 +550,7 @@ describe("fromCordis", () => {
     const upstream = {
       name: "inject-shortcut",
       apply: (ctx: unknown) => {
-        const cordis = ctx as {
-          inject(names: readonly string[], cb: (scoped: unknown) => unknown): unknown;
-        };
+        const cordis = cordisOf(ctx);
         cordis.inject(["locale"], (scoped) => {
           fromInject = scoped;
         });
@@ -551,9 +579,7 @@ describe("fromCordis", () => {
       // 第二个 agent 就撞名）。派生 ctx 与行 ctx 不是同一个对象，且能看到 deps。
       expect(fromInject, "回调必须有 ctx").toBeDefined();
       expect(fromInject, "不能是行代理本身").not.toBe(app.ctx);
-      expect((fromInject as { locale?: { hello: string } }).locale?.hello, "deps 仍可读").toBe(
-        "你好",
-      );
+      expect(propertyOf(propertyOf(fromInject, "locale"), "hello"), "deps 仍可读").toBe("你好");
     } finally {
       await app.dispose();
     }
@@ -768,7 +794,7 @@ describe("fromCordis", () => {
     const upstream = {
       name: "unmounted-upstream",
       apply: (ctx: unknown) => {
-        (ctx as { provide(name: string, value: unknown): void }).provide("greeter", {
+        cordisOf(ctx).provide("greeter", {
           greet: () => "hi",
         });
       },
@@ -806,7 +832,9 @@ describe("fromCordis", () => {
   test("上游 inject 声明的名字在 store 里已就位：装配通过（顺序保证，不算缺）", async () => {
     // 一个以 `locale` 为名的行（`@Injectable({ name })` 会按上游名再发布一份）。
     @Injectable({ name: "locale" })
-    class LocaleNameRow {}
+    class LocaleNameRow {
+      onInit(): void {}
+    }
 
     const upstream = {
       name: "needs-present",
@@ -838,9 +866,10 @@ describe("fromCordis", () => {
       readonly seen: string;
 
       constructor(ctx: never) {
-        const cordis = ctx as unknown as { parent: { child: { value: string } } };
         super(ctx, "reader");
-        this.seen = cordis.parent.child.value;
+        const child = propertyOf(propertyOf(ctx, "parent"), "child");
+        const seen = propertyOf(child, "value");
+        this.seen = typeof seen === "string" ? seen : String(seen);
       }
     }
 

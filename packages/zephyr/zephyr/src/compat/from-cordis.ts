@@ -15,6 +15,95 @@ import {
   rootContextKey,
   tokenMetaOf,
 } from "@morlay/zephyr";
+import {
+  callableOf,
+  isObjectLike,
+  isPromiseLike,
+  isRecord,
+  isStringList,
+  propertyOf,
+} from "./shape.ts";
+
+// ---------------------------------------------------------------------------------------------------
+// cordis 面的读口：本文件整篇在桥接**两份 cordis 的声明**（上游插件按它自己那份写，我们的 program 里
+// `reflect` / `fiber` / `isolate` / `extend` 常常没有声明），所以取值一律经下面这几个判据，不写断言。
+// ---------------------------------------------------------------------------------------------------
+
+/**
+ * 值能不能当 cordis ctx 用（`get` / `provide` 是它对外必需的两个口）。
+ * @param value - 候选值。
+ * @returns 是不是 cordis ctx。
+ */
+function isContextLike(value: unknown): value is CordisContext {
+  return (
+    isObjectLike(value) &&
+    typeof Reflect.get(value, "get") === "function" &&
+    typeof Reflect.get(value, "provide") === "function"
+  );
+}
+
+/**
+ * 把一个值当 cordis ctx 用。
+ * @param value - 候选值。
+ * @param what - 出错文案里的「这是什么」。
+ * @returns 同一个值。
+ * @throws 它没有 cordis ctx 的两个读口。
+ */
+function asContext(value: unknown, what: string): CordisContext {
+  if (!isContextLike(value)) throw new TypeError(`[compat] ${what} 不是 cordis ctx（缺 get / provide）`);
+  return value;
+}
+
+/**
+ * 取一个对象上的方法（`this` 绑回它）。
+ * @param holder - 方法所在的对象。
+ * @param name - 方法名。
+ * @returns 调用口。
+ * @throws 该成员不是函数。
+ */
+function methodOf(holder: object, name: string): (...args: readonly unknown[]) => unknown {
+  const method = callableOf(holder, name);
+  if (method === undefined) throw new TypeError(`[compat] 上游面没有方法 ${name}`);
+  return method;
+}
+
+/**
+ * cordis 的 store 读口（`ctx.get(name, fallback?)`）。
+ * @param ctx - cordis ctx。
+ * @returns 读口。
+ */
+function getOf(ctx: object): (name: string, fallback?: unknown) => unknown {
+  return methodOf(ctx, "get");
+}
+
+/**
+ * 值能不能当令牌类（契约类或 `InjectionToken` 的产物：可构造的类）。
+ * @param value - 候选值。
+ * @returns 是不是令牌类。
+ */
+function isTokenClass(value: unknown): value is TokenClass<unknown> {
+  return typeof value === "function";
+}
+
+/**
+ * 令牌类 → 可继承的构造面（`extends` 要求实例类型是 `object`）。
+ * @param token - 令牌类。
+ * @returns 同一个构造面。
+ * @throws 它不是可构造的类。
+ */
+function baseOf(token: TokenClass<unknown>): abstract new () => object {
+  if (!isObjectBase(token)) throw new TypeError("[compat] 令牌不是可继承的类");
+  return token;
+}
+
+/**
+ * 判据：构造出来的实例是对象（运行期的类都满足；静态上把 `unknown` 收到 `object`）。
+ * @param value - 令牌类。
+ * @returns 能不能当基类。
+ */
+function isObjectBase(value: TokenClass<unknown>): value is abstract new () => object {
+  return typeof value === "function";
+}
 
 /**
  * 给上游一个 ctx 代理：deps 里的名字在**读取时**替换，其余原样转发。
@@ -39,10 +128,9 @@ function withDeps(
 
   /** 读面按 deps 替换；`provide` 顺手把上游发布的名字记下来。 */
   function buildProxy(): CordisContext {
+    const get = getOf(ctx);
     const read = (name: string, fallback?: unknown): unknown =>
-      Object.hasOwn(deps ?? {}, name)
-        ? (deps ?? {})[name]
-        : (ctx as unknown as { get(name: string, f?: unknown): unknown }).get(name, fallback);
+      Object.hasOwn(deps ?? {}, name) ? (deps ?? {})[name] : get(name, fallback);
     const inject = (names: readonly string[], callback?: (scoped: unknown) => unknown): unknown => {
       // 两个"已经齐了"的判据都当场执行回调，不排队：
       // - deps 里有（本仓清单给的替换值）；
@@ -54,28 +142,19 @@ function withDeps(
       // 消费方（gateway / 上传 / 交付物）于是拿不到宿主面的 `rpc` / `fetch`。
       const ready =
         names.every((name) => Object.hasOwn(deps ?? {}, name)) ||
-        names.every(
-          (name) =>
-            Object.hasOwn(deps ?? {}, name) ||
-            (ctx as unknown as { get(name: string, f?: unknown): unknown }).get(name, false) !==
-              undefined,
-        );
+        names.every((name) => Object.hasOwn(deps ?? {}, name) || get(name, false) !== undefined);
       if (ready) {
         // 回调必须拿到**真子 ctx**，不能直接给本代理：上游按 `scopeOf(ctx)` 分层
         // （`ScopedLayers` 读 ctx 上的 `kScope` 标记），行代理没有那个标记，注册会掉进 global 层
         // ——`context:file-reference` 这类 per-agent 段落于是第二个 agent 就撞名。
         // `isolate()` 派生一个新 ctx（继承 `kScope`），只给一个不存在的服务名换 key，不影响别的解析。
-        const scoped = (ctx as unknown as { isolate(name: string): CordisContext }).isolate(
-          "_zephyr_deps",
-        );
+        const scoped = asContext(methodOf(ctx, "isolate")("_zephyr_deps"), "ctx.isolate() 的产物");
         const result = callback?.(withDeps(scoped, deps, onProvide));
         return Object.assign(Promise.resolve(result), { dispose: () => {} });
       }
       // 转发给 cordis 时也要包一层：回调拿到的 ctx 同样要能读 deps
       // （上游常见 `ctx.inject(['x'], (scoped) => …在回调里读别的服务)`）。
-      const fiber = (
-        ctx as unknown as { inject(names: readonly string[], cb?: unknown): unknown }
-      ).inject(
+      const fiber = methodOf(ctx, "inject")(
         names,
         callback === undefined
           ? undefined
@@ -84,9 +163,7 @@ function withDeps(
       // `ctx.inject` 的回调也是子 fiber：上游 0.2.3 起把服务**建在回调里**（例如
       // `connection` 的 `HostConnectionService` 在建在 `inject(['connection.authentication'])` 里），
       // 不把它记进待等清单，`mount` 返回时那个服务还没注册，契约面就会绑到先注册的另一个服务上。
-      if (fiber !== undefined && typeof (fiber as { then?: unknown }).then === "function") {
-        onPlugin?.(fiber as PromiseLike<unknown>);
-      }
+      if (isPromiseLike(fiber)) onPlugin?.(fiber);
       return fiber;
     };
     /**
@@ -99,22 +176,20 @@ function withDeps(
      */
     const provide = (name: string, value: unknown, check?: unknown): unknown => {
       onProvide(name, value);
-      const target = ctx as unknown as {
-        reflect: { provide(name: string, value: unknown, check?: unknown): unknown };
-      };
+      const reflect = propertyOf(ctx, "reflect");
+      if (!isObjectLike(reflect)) throw new TypeError("[compat] 上游 ctx 上没有 reflect");
       // **check 要透传**：`Service` 构造里是 `reflect.provide(name, self, this[Service.check])`，
       // 丢掉它会让 cordis 把该名字判成"不可用"，属性读（`ctx.a` / `ctx.a.b`）直接抛
       // `cannot get property "…" without inject`。
-      return target.reflect.provide(name, value, check);
+      return methodOf(reflect, "provide")(name, value, check);
     };
-    const reflect = (ctx as unknown as { reflect: object }).reflect;
-    const reflectShell = new Proxy(reflect, {
+    const reflectFace = propertyOf(ctx, "reflect");
+    if (!isObjectLike(reflectFace)) throw new TypeError("[compat] 上游 ctx 上没有 reflect");
+    const reflectShell = new Proxy(reflectFace, {
       get: (target, property) => {
         if (property === "provide") return provide;
-        const value = Reflect.get(target, property, target) as unknown;
-        return typeof value === "function"
-          ? (value as (...args: never[]) => unknown).bind(target)
-          : value;
+        const value = Reflect.get(target, property, target);
+        return typeof value === "function" ? value.bind(target) : value;
       },
     });
     const proxy = new Proxy(ctx, {
@@ -135,9 +210,7 @@ function withDeps(
             );
           }
         }
-        if (property === "fiber" && fiberOf !== undefined) {
-          return (fiberOf as unknown as { fiber: unknown }).fiber;
-        }
+        if (property === "fiber" && fiberOf !== undefined) return propertyOf(fiberOf, "fiber");
         if (property === "get") return read;
         if (property === "inject") return inject;
         if (property === "provide") return provide;
@@ -146,21 +219,18 @@ function withDeps(
           // 上游用 `ctx.plugin(...)` 拿 fiber、再从 `fiber.ctx` 往下建 scope（`createScope` 就是这样）：
           // 那条链绕开了本代理，所以 `fiber.ctx` 也要包一层。
           return (plugin: unknown, config?: unknown): unknown => {
-            const fiber = (
-              ctx as unknown as { plugin(plugin: unknown, config?: unknown): object }
-            ).plugin(plugin, config);
+            const fiber = methodOf(ctx, "plugin")(plugin, config);
+            if (!isObjectLike(fiber)) throw new TypeError("[compat] ctx.plugin() 没有返回 fiber");
             // 上游会把服务放在子插件里（`ctx.plugin(ServiceClass)` 才 `provide`）：收集起来等它们落定。
-            onPlugin?.(fiber as PromiseLike<unknown>);
+            if (isPromiseLike(fiber)) onPlugin?.(fiber);
             return new Proxy(fiber, {
-              get: (target, prop) => {
+              get: (fiberTarget, prop) => {
                 if (prop === "ctx") {
-                  return withDeps((target as { ctx: CordisContext }).ctx, deps, onProvide);
+                  return withDeps(asContext(propertyOf(fiberTarget, "ctx"), "fiber.ctx"), deps, onProvide);
                 }
-                const value = Reflect.get(target, prop, target) as unknown;
+                const value = Reflect.get(fiberTarget, prop, fiberTarget);
                 // `fiber` 是 thenable：`then` 要绑回去，`await fiber` 才成立。
-                return typeof value === "function"
-                  ? (value as (...args: never[]) => unknown).bind(target)
-                  : value;
+                return typeof value === "function" ? value.bind(fiberTarget) : value;
               },
             });
           };
@@ -169,11 +239,7 @@ function withDeps(
           // 上游会拿 `ctx.extend(...)` 建子 ctx（`agent.ctx` 这类）：子 ctx 也要带 deps 替换，
           // 否则它在严格读时会撞 cordis 的 inject 声明检查。
           return (meta?: unknown): unknown =>
-            withDeps(
-              (ctx as unknown as { extend(meta?: unknown): CordisContext }).extend(meta),
-              deps,
-              onProvide,
-            );
+            withDeps(asContext(methodOf(ctx, "extend")(meta), "ctx.extend() 的产物"), deps, onProvide);
         }
         if (typeof property === "string" && Object.hasOwn(deps ?? {}, property)) {
           // **原样返回**：不包 `getTraceable`。上游服务实例里有 `#private` 字段，包成 Proxy 之后
@@ -185,7 +251,7 @@ function withDeps(
         // `Reflect.get(ctx, "a.b")`——它要求该名字在**这个 ctx** 的可见面里。deps 没交时按名字
         // 宽松读一次（`ctx.get(name, false)` 与 `ctx.a.b` 的 store 是同一个），读不到再走原分支。
         if (typeof property === "string" && property.includes(".")) {
-          const byName = read(property) as unknown;
+          const byName = read(property);
           if (byName !== undefined) return byName;
         }
         // 上游 0.2.3 的子服务（`a.b`，注册名带点）是**全局**的（root store 的同一个 symbol），
@@ -195,13 +261,10 @@ function withDeps(
         // （`read` 就是 `ctx.get(name, false)` 的口径），读不到再把原错抛出去。
         let value: unknown;
         try {
-          value = Reflect.get(target, property, target) as unknown;
+          value = Reflect.get(target, property, target);
           if (process.env["ZEPHYR_DEBUG_TRACE"] === "1" && property === "uiSession") {
-            const tracked = value as Record<symbol, { ctx?: unknown }> | undefined;
-            console.error(
-              "[dbg] 读 uiSession（回落真 ctx）| 值的 tracker.ctx === 代理 =",
-              tracked?.[symbols.tracker]?.ctx === proxy,
-            );
+            const tracked = propertyOf(propertyOf(value, symbols.tracker), "ctx");
+            console.error("[dbg] 读 uiSession（回落真 ctx）| 值的 tracker.ctx === 代理 =", tracked === proxy);
           }
         } catch (error) {
           if (typeof property !== "string") throw error;
@@ -210,15 +273,13 @@ function withDeps(
           return fallback;
         }
         // 方法绑定到原 ctx：调用方（上游插件）拿到的是真 ctx 的成员。
-        return typeof value === "function"
-          ? (value as (...args: never[]) => unknown).bind(target)
-          : value;
+        return typeof value === "function" ? value.bind(target) : value;
       },
       has: (target, property) =>
         (typeof property === "string" && Object.hasOwn(deps ?? {}, property)) ||
         Reflect.has(target, property),
-    }) as CordisContext;
-    return proxy;
+    });
+    return asContext(proxy, "deps 代理");
   }
 }
 
@@ -245,11 +306,11 @@ function mergeConfig(base: unknown, patch: unknown): Record<string, unknown> | u
  * @returns owner ctx。
  */
 function rowOwnerOf(ctx: CordisContext): CordisContext {
-  return (
-    (ctx as unknown as { [kRowOwner]?: CordisContext })[kRowOwner] ??
-    ((ctx as unknown as Context)[rootContextKey] as CordisContext | undefined) ??
-    ctx
-  );
+  const owner = propertyOf(ctx, kRowOwner);
+  if (isContextLike(owner)) return owner;
+  // 根 ctx 走符号键（上游 cordis 0.2.3 删了 `ctx.root` 属性，读它会抛 "cannot get property \"root\" without inject"）。
+  const root = propertyOf(ctx, rootContextKey);
+  return isContextLike(root) ? root : ctx;
 }
 
 /**
@@ -272,19 +333,17 @@ function scopedDeps(
   deps: Record<string, unknown> | undefined,
 ): Record<string, unknown> | undefined {
   if (deps === undefined) return undefined;
-  // 根 ctx 走符号键（上游 cordis 0.2.3 删了 `ctx.root` 属性，读它会抛 "cannot get property \"root\" without inject"）。
-  const root =
-    ((owner as unknown as Context)[rootContextKey] as CordisContext | undefined) ?? owner;
+  const root = rowOwnerOf(owner);
   // 应用根的行不需要这一层：那份实例的作用域本来就是根。
   if (owner === root) return deps;
   // `reflect` 是 cordis 的**模块增强**挂上去的（`vendor/…/cordis/src/events.ts` 里
-  // `interface Context { reflect }`）；我们的 `tsc` program 不加载那份增强，所以这里按单层断言读——
-  // 运行期它就在 `ctx` 上（`ctx.get` / `ctx.provide` 的底座）。
-  const reflect = (owner as { reflect?: { get(name: string, strict?: boolean): unknown } }).reflect;
-  if (reflect === undefined) return deps;
+  // `interface Context { reflect }`）；我们的 `tsc` program 不加载那份增强，所以这里按面读一次。
+  const reflect = propertyOf(owner, "reflect");
+  const get = isObjectLike(reflect) ? callableOf(reflect, "get") : undefined;
+  if (get === undefined) return deps;
   const traced: Record<string, unknown> = {};
   for (const [name, value] of Object.entries(deps)) {
-    const service = reflect.get(name, false);
+    const service = get(name, false);
     // **原样给，不包 `getTraceable`**：包出来的是 Proxy，而上游服务里有 `#private` 字段——在 Proxy 上
     // 访问它们抛 `Private element is not present on this object`（真机症状：skill 根目录 skipped、
     // 新建会话失败）。作用域收口改为换成**这一层 store 里注册的那个实例**。
@@ -300,7 +359,7 @@ function scopedDeps(
  */
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
-  const proto = Object.getPrototypeOf(value) as unknown;
+  const proto = Object.getPrototypeOf(value);
   return proto === Object.prototype || proto === null;
 }
 
@@ -323,16 +382,16 @@ function isServiceClass(
  * @returns 判断结果。
  */
 function hasServiceInit(ctor: unknown): ctor is { readonly init: symbol } {
-  return typeof ctor === "function" && typeof (ctor as { init?: unknown }).init === "symbol";
+  return typeof ctor === "function" && typeof propertyOf(ctor, "init") === "symbol";
 }
 
 /**
  * 按契约名（连字符或驼峰）从 cordis store 取面：上游把服务放在子插件里时，apply 期间拦不到。
- * @param ctx - 行 ctx。
+ * @param ctx - 行 ctx（只用到 `get`）。
  * @param contractName - 契约的连字符名。
  * @returns 契约面，或 `undefined`。
  */
-function faceFromStore(ctx: Context, contractName: string): unknown {
+function faceFromStore(ctx: object, contractName: string): unknown {
   const camelOf = (name: string): string =>
     name.replace(/-([a-z0-9])/g, (_match, char: string) => char.toUpperCase());
   const candidates = [contractName, camelOf(contractName)];
@@ -349,8 +408,9 @@ function faceFromStore(ctx: Context, contractName: string): unknown {
   }
   // 走 `ctx.get`（cordis 的**全局 store**）而不是 `ctx.reflect.get`（沿 fiber 链找）：上游 0.2.3 起
   // 有些服务在 `ctx.inject` 回调的子 fiber 上注册（例如 `connection`），沿链从行 ctx 找不到它。
+  const get = getOf(ctx);
   for (const name of candidates) {
-    const found = ctx.get(name, false);
+    const found = get(name, false);
     if (found !== undefined) return found;
   }
   return undefined;
@@ -394,14 +454,15 @@ function assertInjectedDepsSatisfied(
   ctx: CordisContext,
   deps: Record<string, unknown> | undefined,
 ): void {
-  const declared = (upstream as { inject?: readonly string[] }).inject;
-  if (declared === undefined || declared.length === 0) return;
-  const store = ctx as unknown as { get(name: string, strict?: boolean): unknown };
+  const declared = propertyOf(upstream, "inject");
+  if (!isStringList(declared) || declared.length === 0) return;
+  const get = getOf(ctx);
   const missing = declared.filter(
-    (name) => !Object.hasOwn(deps ?? {}, name) && store.get(name, false) === undefined,
+    (name) => !Object.hasOwn(deps ?? {}, name) && get(name, false) === undefined,
   );
   if (missing.length === 0) return;
-  const row = (ctx as unknown as { fiber?: { name?: string } }).fiber?.name ?? "?";
+  const rowName = propertyOf(propertyOf(ctx, "fiber"), "name");
+  const row = typeof rowName === "string" ? rowName : "?";
   throw new Error(
     `fromCordis：${row} 的上游 inject 声明里有既没交 deps、也不在 store 里的依赖：${missing.join(", ")}`,
   );
@@ -415,12 +476,11 @@ function assertInjectedDepsSatisfied(
  * @returns apply 返回的 disposer（如果有）。
  */
 async function callApply(upstream: unknown, ctx: CordisContext, config: unknown): Promise<unknown> {
-  const callable =
-    typeof upstream === "function" ? upstream : (upstream as { apply?: Function }).apply;
+  const callable = typeof upstream === "function" ? upstream : propertyOf(upstream, "apply");
   if (typeof callable !== "function") {
     throw new Error(`fromCordis：上游插件没有 apply（收到 ${typeof upstream}）`);
   }
-  return await callable.call(upstream, ctx, config);
+  return await Reflect.apply(callable, upstream, [ctx, config]);
 }
 
 /** `fromCordis` 的选项。 */
@@ -488,6 +548,15 @@ export type AdaptedClass<K extends TokenClass<unknown> = TokenClass<unknown>, U 
 };
 
 /**
+ * 值的形状判据：`fromCordis` 造出来的那条适配行（带着 `token` 静态成员）。
+ * @param value - 候选值。
+ * @returns 能不能当 `AdaptedClass` 用。
+ */
+function isAdaptedClass(value: unknown): value is AdaptedClass {
+  return typeof value === "function" && propertyOf(value, "token") !== undefined;
+}
+
+/**
  * 把上游插件包成 Provider。三种形态：
  *
  * - `fromCordis(contract, upstream)`：契约 + 上游，契约面取上游发布的服务；
@@ -512,18 +581,20 @@ export function fromCordis(
   options?: AdaptedOptions,
 ): AdaptedClass {
   const withContract = maybeUpstream !== undefined || hasTokenMeta(contractOrUpstream);
-  const contract = withContract ? (contractOrUpstream as TokenClass<unknown>) : undefined;
-  const upstream =
-    maybeUpstream !== undefined ? maybeUpstream : withContract ? undefined : contractOrUpstream;
+  const contract = withContract && isTokenClass(contractOrUpstream) ? contractOrUpstream : undefined;
+  if (withContract && contract === undefined) {
+    throw new TypeError(`[compat] 契约不是可构造的类（收到 ${typeof contractOrUpstream}）`);
+  }
+  // 无契约时单参就是上游插件本身；有契约时没给上游就是「纯实现行」。
+  const upstream = maybeUpstream !== undefined ? maybeUpstream : contract === undefined ? contractOrUpstream : undefined;
+  const upstreamName = propertyOf(upstream, "name");
   const token =
-    contract ?? InjectionToken((upstream as { name?: string } | undefined)?.name ?? "upstream");
+    contract ?? InjectionToken(typeof upstreamName === "string" ? upstreamName : "upstream");
   const adapted = upstream !== undefined;
 
   // 适配行**继承契约**（`extends` 是唯一写法）：令牌与名字都从继承的元数据来，不再手工指定。
   // `InjectionToken` 造出来的也是类，所以两条来源（契约类 / 纯令牌）走同一条路。
-  const ContractBase = token as unknown as abstract new () => object;
-
-  abstract class Adapted extends ContractBase implements AdaptedRow {
+  class Adapted extends baseOf(token) implements AdaptedRow {
     /**
      * @param rowConfig - 行配置（由装配清单的条目给）。适配行不必自己存，`mount` 缺省就用它。
      */
@@ -559,19 +630,13 @@ export function fromCordis(
       if (!adapted) return this[kFace];
       /** 本次 mount 交给上游的那层 deps 代理（探针用：比对上游实例的 `tracker.ctx` 是不是它）。 */
       let usedDeps: CordisContext | undefined;
-      const cordis = ctx as unknown as CordisContext & {
-        reflect: {
-          provide(name: string, value: unknown): void;
-          get(name: string, strict?: boolean): unknown;
-        };
-      };
+      const cordis: CordisContext = ctx;
       // 配置分三层：适配行的 `defaultConfig` → 行配置 → 上游 `static Config` 的 schema 默认值。
       // 前两层深合并，第三层由上游 schema 规范化时补齐；少任何一层，上游构造里都会读到 `undefined`。
-      const defaults = (this.constructor as { defaultConfig?: Record<string, unknown> })
-        .defaultConfig;
-      const merged = mergeConfig(defaults, config ?? this.rowConfig);
-      const normalizer = (upstream as { Config?: (input?: unknown) => unknown }).Config;
-      const effective = typeof normalizer === "function" ? normalizer(merged ?? {}) : merged;
+      const defaults = propertyOf(this.constructor, "defaultConfig");
+      const merged = mergeConfig(isRecord(defaults) ? defaults : undefined, config ?? this.rowConfig);
+      const normalizer = callableOf(upstream, "Config");
+      const effective = normalizer === undefined ? merged : normalizer(merged ?? {});
       // **上游 `inject` 声明是装配契约**：声明了却既没交 deps、也不在 store 里的名字，上游会在运行期
       // 按名字严格读时抛 `cannot get property "x" without inject`（症状是浏览器白屏，离装配点很远）。
       // 这里装配期就 fail loud，把缺的名字连同行名一起报出来。
@@ -580,9 +645,8 @@ export function fromCordis(
       // （`ctx.a` 与子服务 `ctx.a.b`）按"定义处 ctx"查那张表。行 ctx 各自一张时，A 行注册的名字
       // B 行按属性读不到（`uiSession.sessionStatus` 就是这样挂的），store 里明明有。
       // `@AgentScoped()` 的行仍用行 ctx（注册落点必须留在 agentCtx）。
-      const rootCtx = (ctx as unknown as Record<symbol, unknown>)[rootContextKey] as
-        | CordisContext
-        | undefined;
+      const rootValue = propertyOf(ctx, rootContextKey);
+      const rootCtx = isContextLike(rootValue) ? rootValue : undefined;
       const ownerForCtx = rowOwnerOf(cordis);
       const upstreamCtx = rootCtx !== undefined && ownerForCtx === rootCtx ? rootCtx : cordis;
       // deps **不注册**：上游读依赖时按名字替换（`ctx.get` / `ctx.<service>` / `ctx.inject`）。
@@ -595,15 +659,10 @@ export function fromCordis(
         // 让 `this.ctx` 冻在行 ctx 上，撤销就挂错 fiber。
         if (options?.callerCtx === true) {
           const instance = new upstream(upstreamCtx, effective);
-          const initSymbol = hasServiceInit(upstream) ? upstream.init : undefined;
-          const init =
-            initSymbol === undefined
-              ? undefined
-              : (instance as Record<symbol, (() => unknown) | undefined>)[initSymbol];
-          if (typeof init === "function") await init.call(instance);
+          await runServiceInit(upstream, instance);
           this[kFace] = instance;
-          (ctx as unknown as { effect(fn: () => unknown): void }).effect(() => () => {
-            void (instance as { dispose?: () => unknown }).dispose?.();
+          methodOf(ctx, "effect")(() => () => {
+            callableOf(instance, "dispose")?.();
           });
           return instance;
         }
@@ -628,16 +687,10 @@ export function fromCordis(
         );
         const instance = new upstream(usedDeps, effective);
         // 有的上游把注册放在 `[Service.init]()` 里（异步）：等它结束，`mount` 之后拿到的才是可用实例。
-        const initSymbol = hasServiceInit(upstream) ? upstream.init : undefined;
-        const init =
-          initSymbol === undefined
-            ? undefined
-            : (instance as Record<symbol, (() => unknown) | undefined>)[initSymbol];
-        if (typeof init === "function") await init.call(instance);
+        await runServiceInit(upstream, instance);
         this[kFace] = instance;
-        (ctx as unknown as { effect(fn: () => unknown): void }).effect(() => () => {
-          const disposable = instance as { dispose?: () => unknown };
-          void disposable.dispose?.();
+        methodOf(ctx, "effect")(() => () => {
+          callableOf(instance, "dispose")?.();
         });
         return instance;
       }
@@ -657,24 +710,22 @@ export function fromCordis(
       // 等上游自己的子插件加载完：它们的 `provide` 发生在 `apply` 返回之后。
       await Promise.all(childFibers.map((fiber) => Promise.resolve(fiber).catch(() => undefined)));
       if (typeof applied === "function") {
-        (ctx as unknown as { effect(fn: () => unknown): void }).effect(applied as () => unknown);
+        const dispose = (...args: readonly unknown[]): unknown => Reflect.apply(applied, ctx, args);
+        methodOf(ctx, "effect")(dispose);
       }
-      const contractName = tokenMetaOf(token as unknown as object).name;
+      const contractName = tokenMetaOf(token).name;
       // 契约面只按**已注册的服务**取：`faceFromStore`（全局 store）与精确同名（`pickFace`）。
       // 上游 0.2.3 起有些服务在上游自己的 `ctx.inject` 回调里才 `new`（例如 `connection` 的
       // `HostConnectionService`），`apply` 返回时它还没注册——那就**不绑**：装配末尾的
       // `adoptNamedServices` 会按名字把它补进令牌表。这里不猜、不等、不盲取 `provided[0]`。
-      this[kFace] =
-        faceFromStore(cordis as unknown as Context, contractName) ??
-        pickFace(provided, contractName);
+      this[kFace] = faceFromStore(cordis, contractName) ?? pickFace(provided, contractName);
       if (process.env["ZEPHYR_DEBUG_PROXY"] === "1") {
-        const face = this[kFace] as Record<symbol, { ctx?: unknown }> | undefined;
-        const trackedCtx = face?.[symbols.tracker]?.ctx;
+        const trackedCtx = propertyOf(propertyOf(this[kFace], symbols.tracker), "ctx");
         console.error(
           "[trace] %s：face.tracker.ctx === usedDeps? %s | === root? %s",
-          tokenMetaOf(token as unknown as object).name,
+          contractName,
           trackedCtx !== undefined && trackedCtx === usedDeps,
-          trackedCtx === (ctx as unknown as Record<symbol, unknown>)[rootContextKey],
+          trackedCtx === propertyOf(ctx, rootContextKey),
         );
       }
       // 适配行拿上游实例不要再读 `kFace`：`mount()` 的返回值就是它。
@@ -683,6 +734,21 @@ export function fromCordis(
   }
   // 令牌来自**继承**（`extends 契约`）：`@Injectable()` 无参时复用父类的元数据，不再手工指定 token。
   Injectable()(Adapted);
-  (Adapted as unknown as { token: TokenClass<unknown> }).token = token;
-  return Adapted as unknown as AdaptedClass;
+  Object.defineProperty(Adapted, "token", { value: token, configurable: true });
+  // `token` 是 `defineProperty` 挂上去的静态成员（类型上不可见）：判据在这里补，判过就是适配行。
+  const adaptedClass: unknown = Adapted;
+  if (!isAdaptedClass(adaptedClass)) throw new TypeError("[compat] 适配行没有拿到 token");
+  return adaptedClass;
+}
+
+/**
+ * 上游 `Service` 的静态 `init` 符号（异步注册用）：实例上那一格是函数时调一次。
+ * @param upstream - 上游 `Service` 子类。
+ * @param instance - 刚 `new` 出来的实例。
+ */
+async function runServiceInit(upstream: object, instance: object): Promise<void> {
+  const initSymbol = hasServiceInit(upstream) ? upstream.init : undefined;
+  if (initSymbol === undefined) return;
+  const init = propertyOf(instance, initSymbol);
+  if (typeof init === "function") await Reflect.apply(init, instance, []);
 }

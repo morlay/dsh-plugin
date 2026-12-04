@@ -43,14 +43,16 @@ interface EventBus {
   serial<R>(name: string, ...args: unknown[]): Promise<R>;
   bail<R>(name: string, ...args: unknown[]): R;
   waterfall<R>(name: string, ...args: unknown[]): R;
-  on<A extends unknown[], R>(
+  // 监听者的参数表由**订阅方**给（每个事件一份），这里只要求「是个函数」：`never[]` 是底类型，
+  // 任何监听者都能传进来，于是不必为"接任意监听者"再引入两个一次性类型参数。
+  on(
     name: string,
-    listener: (...args: A) => R,
+    listener: (...args: never[]) => unknown,
     options?: EventOptions,
   ): () => boolean;
-  once<A extends unknown[], R>(
+  once(
     name: string,
-    listener: (...args: A) => R,
+    listener: (...args: never[]) => unknown,
     options?: EventOptions,
   ): () => boolean;
 }
@@ -80,7 +82,7 @@ export abstract class EventEmitter<
    */
   onInit(ctx: Context): void {
     // 桥的边界：`ctx` 运行时就有这七个方法，类型上缺的是 cordis 的模块增强。
-    this.bus = ctx as EventBus;
+    this.bus = ctx;
   }
 
   private get target(): EventBus {

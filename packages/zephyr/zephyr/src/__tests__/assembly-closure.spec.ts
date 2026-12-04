@@ -7,8 +7,8 @@ import { bootstrapApplication, inject, Injectable, InjectionToken } from "@morla
 import { describe, expect, test } from "@morlay/zephyr/testing";
 import { onTestFinished } from "vitest";
 
-const Duplicated = new InjectionToken<{ readonly ok: boolean }>("contract.duplicated");
-const Missing = new InjectionToken<{ readonly ok: boolean }>("contract.missing");
+const Duplicated = InjectionToken<{ readonly ok: boolean }>("contract.duplicated");
+const Missing = InjectionToken<{ readonly ok: boolean }>("contract.missing");
 
 /** 依赖一个**没人提供**的令牌：装配期就该红，而不是运行期拿到 `undefined`。 */
 @Injectable()

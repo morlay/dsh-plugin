@@ -1,5 +1,6 @@
 // 令牌：契约类就是令牌，名字 = 类名连字符化（同时是 cordis 服务名与 dsh 行 id）。
 import type { TokenClass } from "./injection.ts";
+import { propertyOf } from "./compat/shape.ts";
 
 /** 令牌元数据：名字、是否多值、以及令牌本身。 */
 interface TokenMeta {
@@ -86,11 +87,36 @@ export function tokenNamed(name: string): Function | object | undefined {
  * （调用方才能直接 `this.foo.bar()`、`inject(Foo)` 才能推出 `Foo` 的实例类型）。
  * 类型系统表达不了「这个值稍后会被换成 `T`」，所以这一跳留在这里、只留一次；
  * 其余地方（`provider` / `bootstrap` / 适配行）一律用真类型，不许借它绕过检查。
- * @param value - 运行期替身（占位对象或空类）。
+ * 参数收 `object | T`：运行期替身是对象（占位 / 空类），也可能是**已经是契约面**的值——
+ * 两种都是合法输入，`T` 因此同时出现在参数与返回值上（不是"只用来标注返回"的空泛型）。
+ * @param value - 运行期替身（占位对象或空类），或已经是契约面的值。
  * @returns 同一个值，按契约面使用。
  */
-function asContractFace<T>(value: object): T {
-  return value as unknown as T;
+function asContractFace<T>(value: object | T): T {
+  return isContractFace<T>(value) ? value : rejectContractFace(value);
+}
+
+/**
+ * 判据：这个值可以按契约面用（类型由令牌给，运行期只能查「是对象」）。
+ *
+ * 与 {@link asContractFace} 是**同一件事的两半**：那一跳的类型由调用方的 `TokenClass<T>` 决定，
+ * 运行期没有类型可查——所以写成判据，让「这里按契约面用」在代码里是可见的一句话，而不是 `as`。
+ * @param value - 待判断的值。
+ * @returns 是不是对象。
+ */
+function isContractFace<T>(value: object | T): value is T {
+  // 占位值可能是对象（`{}` 替身）也可能是函数（`InjectionToken` 造的空类）：两者都算对象。
+  return typeof value === "function" || (typeof value === "object" && value !== null);
+}
+
+/**
+ * 契约面判据不成立时的唯一出口（占位值恒是对象，走到这里说明调用方传错了）。
+ * @param value - 待判断的值。
+ * @returns 永不返回。
+ * @throws 恒抛。
+ */
+function rejectContractFace(value: unknown): never {
+  throw new TypeError(`[zephyr] 契约面必须是对象（拿到 ${typeof value}）`);
 }
 
 /** 注入占位符（内部类型）。 */
@@ -131,8 +157,8 @@ export function Injectable(options: InjectableOptions = {}): ClassDecorator {
   return (target) => {
     // 没有"显式令牌"这一档：令牌只有两个来源——**继承契约**（`extends 契约`，含 `InjectionToken` 造的类）
     // 或本类自己（`@Injectable()` 声明一个契约）。适配行也是 `extends 契约`，不另立身份。
-    const inherited = metaOfClass(Object.getPrototypeOf(target) as object);
-    if (inherited !== undefined && !options.multi) {
+    const inherited = metaOfClass(Object.getPrototypeOf(target));
+    if (inherited !== undefined && options.multi !== true) {
       // 实现类继承契约：同一个令牌，不另立身份，也不重复登记名字。
       // scope 是**实现类自己**的装配位置，不写就沿用契约的（契约通常是 root）：所以带 scope 时复制
       // 一份，绝不就地改共享的元数据——那会让契约的 scope 跟着变。
@@ -171,25 +197,47 @@ function withScope(meta: TokenMeta, scope: symbol | undefined): TokenMeta {
   return { ...meta, scope };
 }
 
+
 /**
  * 纯值配置的令牌：没有服务类型的配置对象用它注入。
+ *
+ * 泛型写在函数上：调用方用 `InjectionToken<T>("name")` 指定服务类型（`new` 也成立，见
+ * {@link InjectionTokenFactory}）。
  * @param name - 服务名。
  * @param options - 多值标记。
  * @returns 令牌对象。
  */
-export const InjectionToken = function InjectionToken<T>(
+function injectionTokenOf<T>(
   name: string,
   options: { readonly multi?: boolean } = {},
 ): TokenClass<T> {
-  const token = asContractFace<TokenClass<T>>(class {});
+  // 令牌是**造出来的类**（`InjectionToken` 的约定：可 `new`、带元数据）：用函数面而不是空类体，
+  // 语义一样（`new` 出来的都是空实例），但不必为「一个没有成员的类」写一个类声明。
+  const token = asContractFace<TokenClass<T>>(function InjectionTokenRow() {});
   const meta: TokenMeta = { token, name, label: name, multi: options.multi === true, value: true };
   attachMeta(token, meta);
   if (!meta.multi) byName.set(name, token);
   return token;
-} as {
-  <T>(name: string, options?: { readonly multi?: boolean }): TokenClass<T>;
-  new <T>(name: string, options?: { readonly multi?: boolean }): TokenClass<T>;
-};
+}
+
+/**
+ * 令牌工厂（函数与 `new` 两面同一份实现：`new` 只是历史写法，运行期没有区别）。
+ */
+/**
+ * 令牌工厂：`InjectionToken<X>(name)`。
+ *
+ * 它是**函数**不是类：令牌是造出来的类（`class {}` + 元数据），`new` 在这里没有语义。
+ * 历史调用点写过 `new InjectionToken(...)`（运行期等价），都已改成直接调用。
+ * @param name - 服务名。
+ * @param options - 多值标记。
+ * @returns 令牌对象。
+ */
+export function InjectionToken<T>(
+  name: string,
+  options: { readonly multi?: boolean } = {},
+): TokenClass<T> {
+  return injectionTokenOf<T>(name, options);
+}
 
 /** 必需注入的品牌：类型层据此收集"这棵树需要哪些令牌"。 */
 declare const kRequired: unique symbol;
@@ -228,9 +276,9 @@ inject.all = function all<T>(token: TokenClass<T>): T[] {
  * @returns 类型上是完整契约，运行期就是 `partial`。
  */
 export function stub<T>(token: TokenClass<T>, partial: Partial<T>): T {
-  // 唯一一处断言：`Partial<T>` → `T` 是**收窄**（`T` 本来就可赋给 `Partial<T>`），不是双断言。
+  // 与 `asContractFace` 同一条口径：类型由令牌决定，运行期只保证「是对象」。
   void token;
-  return partial as T;
+  return asContractFace<T>(partial);
 }
 
 /**
@@ -273,7 +321,7 @@ export function isValueToken(token: object): boolean {
  */
 export function hasTokenMeta(token: unknown): boolean {
   return (typeof token === "function" || typeof token === "object") && token !== null
-    ? metaOfClass(token as object) !== undefined
+    ? metaOfClass(token) !== undefined
     : false;
 }
 
@@ -321,8 +369,8 @@ export const kRowOwner = Symbol.for("morlay.zephyr.row-owner");
  * @returns Provider 类，或 `undefined`。
  */
 export function providerOfPlugin(value: unknown): Function | undefined {
-  if (typeof value !== "object" || value === null) return undefined;
-  return (value as Record<symbol, Function | undefined>)[kProvider];
+  const found = propertyOf(value, kProvider);
+  return typeof found === "function" ? found : undefined;
 }
 
 /**
@@ -333,8 +381,10 @@ export function providerOfPlugin(value: unknown): Function | undefined {
  * @param impl - 实现类。
  * @returns 行名。
  */
-export function rowNameOf(impl: Function): string {
-  return hyphenate(impl.name);
+export function rowNameOf(impl: object): string {
+  // 构造面的 `name` 在静态类型上不是每个类都有（`abstract new` 就是），按名字读一次。
+  const name = propertyOf(impl, "name");
+  return hyphenate(typeof name === "string" ? name : "");
 }
 
 /** 派生服务名的前缀：区分「我们自己的服务」与「上游别名」。 */

@@ -45,7 +45,7 @@ export type ContextLogger = LoggerService;
  * 根上下文的键：上游 cordis 0.2.3 起 `ctx.root` 属性换成 `ctx[Context.root]`（`Symbol.for('cordis.root')`）。
  * 直接取上游那个符号（不是自己 `Symbol.for` 造一个）：键必须是同一个，读到的才是根 ctx。
  */
-export const rootContextKey: unique symbol = Symbol.for("cordis.root") as never;
+export const rootContextKey: unique symbol = Symbol.for("cordis.root");
 
 export interface Context extends CordisContext {
   /** 根 ctx：上游 0.2.3 起用符号键（`ctx[rootContextKey]`），服务注册在它上面才跨行可见。 */
@@ -109,14 +109,16 @@ export interface Context extends CordisContext {
    * @returns 最外层监听器的返回值。
    */
   waterfall<R>(thisArg: object, event: string, ...args: unknown[]): R;
-  on<A extends unknown[], R>(
+  // 监听者的参数表由**调用方**给（每个事件一份），这里只要求「是个函数」：`never[]` 是底类型，
+  // 任何监听者都能传进来，于是不需要为"接任意监听者"再引入两个一次性类型参数。
+  on(
     event: string,
-    listener: (...args: A) => R,
+    listener: (...args: never[]) => unknown,
     options?: boolean | { readonly prepend?: boolean },
   ): () => boolean;
-  once<A extends unknown[], R>(
+  once(
     event: string,
-    listener: (...args: A) => R,
+    listener: (...args: never[]) => unknown,
     options?: boolean | { readonly prepend?: boolean },
   ): () => boolean;
   /** 装子插件；返回 fiber（可 await，`ctx` 是子 ctx）。 */

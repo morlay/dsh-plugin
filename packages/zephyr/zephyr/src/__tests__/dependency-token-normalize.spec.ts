@@ -81,15 +81,15 @@ describe("依赖边的令牌归一", () => {
   test("三组身份：契约=meta.token，实现≠自己，实现≠契约", () => {
     // 这三条是上面那条依赖边成立的**前提**。它们若变（比如以后实现类也登记自己的令牌），
     // 归一那行要重新判——不该靠人记。
-    expect(tokenMetaOf(LazyFace as never).token).toBe(LazyFace);
-    expect(tokenMetaOf(LazyImpl as never).token).toBe(LazyFace);
-    expect((LazyImpl as object) === (LazyFace as object)).toBe(false);
+    expect(tokenMetaOf(LazyFace).token).toBe(LazyFace);
+    expect(tokenMetaOf(LazyImpl).token).toBe(LazyFace);
+    expect(LazyImpl === LazyFace).toBe(false);
   });
 
   test("值令牌（InjectionToken）归一后是自身——归一不误伤它", () => {
     const VALUE = InjectionToken<{ x: number }>("zephyr-spec-value-token");
-    expect(tokenMetaOf(VALUE as never).token).toBe(VALUE);
-    expect(tokenMetaOf(VALUE as never).value).toBe(true);
+    expect(tokenMetaOf(VALUE).token).toBe(VALUE);
+    expect(tokenMetaOf(VALUE).value).toBe(true);
   });
 
   test("多值令牌不进依赖边（排序另有语义），单值消费者照旧可排", async () => {

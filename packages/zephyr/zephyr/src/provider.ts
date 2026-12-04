@@ -1,6 +1,28 @@
 // 装配清单：`provide([...])` 是声明，`configure` / `without` 是 feature。
 import type { Newable } from "./injection.ts";
+import { isRecord, propertyOf } from "./compat/shape.ts";
 import { kProvider, providerOfPlugin, tokenMetaOf } from "./token.ts";
+
+/**
+ * 一份应用过 feature 的清单**就是**原来的那份清单：类型层按字面量 `L` 保守处理（编译期「缺提供者」
+ * 检查靠它认出每个条目的实例），运行期条目会增删——这条判据把「保守处理」写在代码里。
+ * @param value - 应用过 feature 的清单。
+ * @returns 同一份清单（按 `L` 看）。
+ */
+function appliedListOf<const L extends ProviderList>(value: ProviderList | L): L {
+  if (!isProviderListOf(value))
+    throw new TypeError("[zephyr] 应用 feature 之后清单不再是数组");
+  return value;
+}
+
+/**
+ * 判据：清单条目仍然是清单（数组即成立；类型层按 `L` 收口，见 {@link appliedListOf}）。
+ * @param value - 应用过 feature 的清单。
+ * @returns 是不是清单。
+ */
+function isProviderListOf<const L extends ProviderList>(value: ProviderList | L): value is L {
+  return Array.isArray(value);
+}
 
 /**
  * Provider 类声明的 Config 的输出类型。
@@ -30,8 +52,14 @@ export type DeepPartial<T> = T extends readonly unknown[]
     ? { [K in keyof T]?: DeepPartial<T[K]> }
     : T;
 
+/**
+ * 可构造的 Provider 面：**契约类允许 `abstract`**（它本身不实例化，装配器只 `new` 实现类，
+ * 但清单与令牌表里会出现契约本身——`ScopedRows` / `Debugger` 就是这一档）。
+ */
+export type ProviderImpl = abstract new (...args: never[]) => unknown;
+
 /** 一个 Provider 条目：默认按类构造；`configure` 之后带上 config。 */
-export interface ClassProvider<P extends Newable<unknown> = Newable<unknown>> {
+export interface ClassProvider<P extends ProviderImpl = ProviderImpl> {
   readonly provide: P;
   readonly config?: DeepPartial<ConfigOf<P>> | undefined;
 }
@@ -58,7 +86,7 @@ export interface PluginProviderEntry {
 
 /** 清单里可以写的东西。 */
 export type ProviderEntry =
-  | Newable<unknown>
+  | ProviderImpl
   | ClassProvider
   | FactoryProvider
   | ValueProvider
@@ -93,7 +121,7 @@ export function provide<const L extends ProviderList>(
     [...defaults, ...features].reduce<L>(
       // feature 会增删条目，运行期不再保证是 `L`——类型层按「清单字面量」保守处理（见上）。
       // 单断言是**收窄**（`L extends ProviderList`），不是「随便塞」。
-      (current, feature) => feature.apply(current) as L,
+      (current, feature) => appliedListOf<L>(feature.apply(current)),
       list,
     );
 }
@@ -104,7 +132,7 @@ export function provide<const L extends ProviderList>(
  * @param patch - 配置补丁。
  * @returns 清单 feature。
  */
-export function configure<P extends Newable<unknown>>(
+export function configure<P extends ProviderImpl>(
   impl: P,
   patch: DeepPartial<ConfigOf<P>>,
 ): ProviderFeature {
@@ -122,7 +150,7 @@ export function configure<P extends Newable<unknown>>(
  * @param impl - 实现类。
  * @returns 清单 feature。
  */
-export function without(impl: Newable<unknown>): ProviderFeature {
+export function without(impl: ProviderImpl): ProviderFeature {
   return { apply: (list) => list.filter((entry) => entryOf(entry) !== impl) };
 }
 
@@ -131,11 +159,64 @@ export function without(impl: Newable<unknown>): ProviderFeature {
  * @param entry - 清单条目。
  * @returns 实现的构造面。
  */
-export function entryOf(entry: ProviderEntry): Newable<unknown> {
-  if (typeof entry === "function") return entry;
+/**
+ * 条目的实现类；认不出形态时给 `undefined`（**不抛**）。
+ *
+ * 两处用途不同：装配主循环要 fail loud（用 `entryOf`），而「清单里已经提供了哪些令牌」这份预扫
+ * 必须容错——未转换的裸插件在那儿先被静默跳过，报错留给 `assertDslEntry` 的专门文案。
+ * @param entry - 清单条目。
+ * @returns 实现类，或 `undefined`。
+ */
+export function entryOfOrUndefined(entry: ProviderEntry): ProviderImpl | undefined {
+  if (isProviderImpl(entry)) return entry;
   const plugin = providerOfPlugin(entry);
-  if (plugin !== undefined) return plugin as Newable<unknown>;
-  return (entry as { provide: Newable<unknown> }).provide;
+  if (isProviderImpl(plugin)) return plugin;
+  const declared = propertyOf(entry, "provide");
+  return isProviderImpl(declared) ? declared : undefined;
+}
+
+export function entryOf(entry: ProviderEntry): ProviderImpl {
+  if (isProviderImpl(entry)) return entry;
+  const plugin = providerOfPlugin(entry);
+  if (isProviderImpl(plugin)) return plugin;
+  const declared = propertyOf(entry, "provide");
+  if (!isProviderImpl(declared)) {
+    throw new TypeError(`[zephyr] 清单条目没有可构造的实现（provide 是 ${typeof declared}）`);
+  }
+  return declared;
+}
+
+/**
+ * 判据：值能不能当 Provider 的实现（可构造的类 / 函数插件；`abstract` 在运行期没有痕迹）。
+ * @param value - 候选值。
+ * @returns 是不是可构造的。
+ */
+function isProviderImpl(value: unknown): value is ProviderImpl {
+  return typeof value === "function";
+}
+
+/**
+ * 把 Provider 实现按其**可构造**用（契约类本身是 `abstract`：装配只 `new` 实现类，
+ * 而运行期「抽象」没有痕迹——这一步是把静态标记放下的那一处）。
+ * @param impl - Provider 实现。
+ * @returns 可 `new` 的构造面。
+ * @throws 它不可构造。
+ */
+export function concreteOf(impl: ProviderImpl): Constructible {
+  if (!isConcrete(impl)) throw new TypeError("[zephyr] Provider 实现不可构造");
+  return impl;
+}
+
+/** 可 `new` 的构造面（配置可选：装配与单行装配都按这个形状建实例）。 */
+type Constructible = new (config?: unknown) => unknown;
+
+/**
+ * 判据：可 `new`（与 {@link concreteOf} 配对）。
+ * @param value - Provider 实现。
+ * @returns 能不能 `new`。
+ */
+function isConcrete(value: unknown): value is Constructible {
+  return typeof value === "function";
 }
 
 /**
@@ -144,8 +225,8 @@ export function entryOf(entry: ProviderEntry): Newable<unknown> {
  * @returns config，或 `undefined`。
  */
 export function configOf(entry: ProviderEntry): Record<string, unknown> | undefined {
-  if (typeof entry === "function") return undefined;
-  return "config" in entry ? (entry.config as Record<string, unknown> | undefined) : undefined;
+  const config = propertyOf(entry, "config");
+  return isRecord(config) ? config : undefined;
 }
 
 /**

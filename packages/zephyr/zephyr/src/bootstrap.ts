@@ -4,12 +4,164 @@
 // 生命周期走 `ctx.effect`。这里只做三件事：实例化、回填注入、按清单顺序挂 onInit。
 import { Context as CordisContext } from "@deepseek-ai/cordis/src/context.ts";
 import { ScopedRows } from "./scoped-rows.ts";
-import type { Context, Lifecycle, Newable, TokenClass } from "./injection.ts";
+import type { Context, Lifecycle, TokenClass } from "./injection.ts";
+import { callableOf, isObjectLike, isRecord, messageOf, propertyOf } from "./compat/shape.ts";
+
+/**
+ * cordis ctx 上的 `reflect` 面（模块增强挂的：我们的 program 不加载那份声明，经反射读并判一次）。
+ * @param ctx - cordis ctx。
+ * @returns reflect 面。
+ * @throws 它没有 reflect（不是 cordis 的 ctx）。
+ */
+function reflectOf(ctx: unknown): object {
+  const reflect = propertyOf(ctx, "reflect");
+  if (!isObjectLike(reflect)) throw new TypeError("[zephyr] cordis ctx 上没有 reflect");
+  return reflect;
+}
+
+/**
+ * 取一个对象上的方法（`this` 绑回它）。
+ * @param holder - 方法所在的对象。
+ * @param name - 方法名。
+ * @returns 调用口。
+ * @throws 该成员不是函数。
+ */
+function methodOn(holder: object, name: string): (...args: readonly unknown[]) => unknown {
+  const method = callableOf(holder, name);
+  if (method === undefined) throw new TypeError(`[zephyr] 上游面没有方法 ${name}`);
+  return method;
+}
+
+/**
+ * cordis store 的读口（`ctx.get(name, strict?)`）。
+ * @param ctx - cordis ctx。
+ * @returns 读口。
+ */
+function storeReaderOf(ctx: unknown): (name: string, strict?: boolean) => unknown {
+  if (!isObjectLike(ctx)) throw new TypeError("[zephyr] 装配入参不是 cordis ctx");
+  return methodOn(ctx, "get");
+}
+
+/**
+ * 值能不能当本包的 `Context` 用（cordis ctx 的加宽面：`get` / `provide` / `plugin` 都在）。
+ * @param value - 候选值。
+ * @returns 是不是本包的 ctx。
+ */
+function isAppContext(value: unknown): value is Context {
+  return (
+    isObjectLike(value) &&
+    typeof Reflect.get(value, "get") === "function" &&
+    typeof Reflect.get(value, "plugin") === "function"
+  );
+}
+
+/**
+ * 把 cordis 交给插件的子 ctx 当本包的 `Context` 用。
+ * @param value - 子 ctx。
+ * @returns 本包的 ctx。
+ * @throws 它不是 cordis ctx。
+ */
+function appContextOf(value: unknown): Context {
+  if (!isAppContext(value)) throw new TypeError("[zephyr] 行的 ctx 不是 cordis ctx");
+  return value;
+}
+
+/**
+ * fiber 的 `dispose()`（cordis 的 fiber 在类型面上没有声明它：按名字取、判过再调）。
+ * @param fiber - `ctx.plugin(...)` 的产物。
+ * @returns 卸载函数。
+ */
+function disposeOf(fiber: unknown): () => Promise<void> {
+  const dispose = callableOf(fiber, "dispose");
+  if (dispose === undefined) throw new TypeError("[zephyr] fiber 上没有 dispose");
+  return async () => {
+    await dispose();
+  };
+}
+
+/**
+ * 读 store 里的一个登记项（形状由 cordis 的 `ReflectService.store` 决定：按名字读再判）。
+ * @param value - store 的一格。
+ * @returns 登记项，或 `undefined`。
+ */
+function recordOrUndefined(value: unknown): { name?: string; value?: unknown } | undefined {
+  if (!isObjectLike(value)) return undefined;
+  const name = propertyOf(value, "name");
+  return {
+    ...(typeof name === "string" ? { name } : {}),
+    value: propertyOf(value, "value"),
+  };
+}
+
+/**
+ * 令牌 → 表里的那个对象（`Function | object`；运行期两者都是对象）。
+ * @param token - 令牌。
+ * @returns 表键。
+ * @throws 令牌不是对象。
+ */
+function tokenObjectOf(token: unknown): object {
+  if (!isObjectLike(token)) throw new TypeError(`[zephyr] 令牌不是对象（拿到 ${typeof token}）`);
+  return token;
+}
+
+/**
+ * 行实例的生命周期面（`Lifecycle` 的成员全可选：是对象即可）。
+ * @param instance - 行实例。
+ * @returns 生命周期面。
+ * @throws 实例不是对象。
+ */
+function lifecycleOf(instance: unknown): Lifecycle & object {
+  if (!isObjectLike(instance))
+    throw new TypeError(`[zephyr] 行实例不是对象（拿到 ${typeof instance}）`);
+  return instance;
+}
+
+/**
+ * 令牌表里的单值：按令牌取出的就是那个令牌的 `T`。
+ *
+ * 类型不落运行期，这一条由**写入方**保证（`instances` 的每个位置只在 provide 该令牌时写一次）；
+ * 这里能做的是把「值必须存在」写成运行期判据。
+ * @param value - 表里的值。
+ * @returns 同一个值（按 `T` 看）。
+ * @throws 值是 undefined。
+ */
+function tokenValueOf<T>(value: unknown, token: TokenClass<T>): T {
+  if (!isTokenValueOf(value, token)) throw new TypeError("[zephyr] 令牌表里没有这个值");
+  return value;
+}
+
+/**
+ * 令牌值的判据（见 {@link tokenValueOf}：类型的来源是令牌本身）。
+ * @param value - 表里的值。
+ * @returns 值不是 undefined。
+ */
+function isTokenValueOf<T>(value: unknown, token: TokenClass<T>): value is T {
+  // 令牌只用来定 `T`（类型不落运行期，运行期能查的只有「值在不在」）。
+  void token;
+  return value !== undefined;
+}
+
+/**
+ * 令牌表里的多值（每个都是那个令牌的 `T`，见 {@link tokenValueOf}）。
+ * @param values - 表里的值数组。
+ * @returns 同一个数组（按 `T[]` 看）。
+ */
+function tokenListOf<T>(values: readonly unknown[], token: TokenClass<T>): T[] {
+  return values.map((value) => tokenValueOf(value, token));
+}
 import type { ProvidersCoverage } from "./coverage.ts";
 import { Debugger, DebuggerDefault, type DebugSnapshot } from "./debugger.ts";
 import { EventEmitter } from "./event-emitter.ts";
 import { Logger } from "./logger.ts";
-import { configOf, entryOf, type ProviderEntry, type ProviderList } from "./provider.ts";
+import {
+  concreteOf,
+  configOf,
+  entryOf,
+  entryOfOrUndefined,
+  type ProviderEntry,
+  type ProviderImpl,
+  type ProviderList,
+} from "./provider.ts";
 import {
   injectPlaceholderOf,
   isValueToken,
@@ -24,6 +176,37 @@ import {
   tokenNamed,
 } from "./token.ts";
 
+/**
+ * 装配入口收的 ctx 面：本仓 `Context` 与 cordis 的 `Context` 是**两条 import 路径的两份声明**
+ * （`injection.ts` 从包根拿它的瘦面，本文件从 `cordis/src/context.ts` 拿带 `events` / `fiber` 增强的
+ * 完整面），运行期却是同一个对象。这里按装配真正用到的成员判一次，缺就抛——比在调用点 `as never`
+ * 诚实：真缺时在装配入口当场报，而不是装配中途读到 `undefined` 才炸。
+ * @param ctx - 调用方给的 ctx（本仓 `Context` 或 cordis 的）。
+ * @returns 装配内部用的 cordis ctx。
+ * @throws ctx 不是 cordis 的 ctx 面。
+ */
+function assemblyCtxOf(ctx: Context | CordisContext): CordisContext {
+  if (!isCordisContextFace(ctx)) {
+    throw new TypeError("[zephyr] 传入的 ctx 不是 cordis 的 ctx 面（缺 plugin / effect / get / provide / on / emit）");
+  }
+  return ctx;
+}
+
+/**
+ * 值是不是 cordis 的 ctx 面：装行、注册服务、派发事件用到的那些方法都在。
+ *
+ * 不逐个核 cordis 的内部成员（`set` / `accessor` / `mixin` 来自它的 registry mixin，`fiber` 是属性不是方法）：
+ * 判据落在「装配会不会在这份值上炸」上，与 `ctxOfApp` 同一口径。
+ * @param value - 待判的值。
+ * @returns 能不能当 `CordisContext` 用。
+ */
+function isCordisContextFace(value: unknown): value is CordisContext {
+  if (typeof value !== "object" || value === null) return false;
+  return ["plugin", "effect", "get", "provide", "on", "emit"].every(
+    (key) => typeof Reflect.get(value, key) === "function",
+  );
+}
+
 /** 装配选项。 */
 export interface BootstrapOptions {
   readonly providers: ProviderList;
@@ -34,8 +217,10 @@ export interface BootstrapOptions {
    *
    * 给「已经活在别人的 cordis 树里」的场景用（dsh 的行入口）：行挂到传入的 ctx 上，
    * `dispose()` 只拆装配、不销毁宿主 ctx。
+   *
+   * 收本仓 `Context` 也行（行入口拿到的就是它）：两者运行期同一个对象，身份差别见 `assemblyCtxOf`。
    */
-  readonly ctx?: CordisContext;
+  readonly ctx?: Context | CordisContext;
 }
 
 /** 装配结果。 */
@@ -73,13 +258,14 @@ export async function bootstrapApplication<const L extends ProviderList>(
   options: {
     readonly providers: L;
     readonly timeoutMs?: number;
-    readonly ctx?: CordisContext;
+    readonly ctx?: Context | CordisContext;
   } & ProvidersCoverage<L>,
 ): Promise<App> {
-  const ownsCtx = options.ctx === undefined;
-  const ctx = options.ctx ?? new CordisContext();
+  const hostCtx = options.ctx === undefined ? undefined : assemblyCtxOf(options.ctx);
+  const ownsCtx = hostCtx === undefined;
+  const ctx = hostCtx ?? new CordisContext();
   // 宿主树（ctx 是调用方传进来的）里已经发布的服务：装配只补自己拥有的行，依赖可以来自宿主。
-  const reader = ctx.reflect as unknown as { get(name: string, strict?: boolean): unknown };
+  const reader = { get: storeReaderOf(ctx) };
   const hostedValue = (meta: { readonly name: string }): unknown => {
     if (options.ctx === undefined) return undefined;
     return reader.get(meta.name, false);
@@ -90,7 +276,12 @@ export async function bootstrapApplication<const L extends ProviderList>(
   // 令牌表：单值 / 多值。per-agent 的装行能力要能在装每一行时读它（应用根的服务对它可见）。
   const instances = new Map<object, unknown>();
   const multi = new Map<object, unknown[]>();
-  const declared = options.providers.map((entry) => entryOf(entry));
+  // 预扫只用来判「这个令牌清单里有没有」：认不出的条目在这里跳过，报错留给 `assertDslEntry`
+  //（它的文案点名 fromCordis，比「没有可构造的实现」更能指路）。
+  const declared = options.providers.flatMap((entry) => {
+    const impl = entryOfOrUndefined(entry);
+    return impl === undefined ? [] : [impl];
+  });
   // 按 scope 分两份：带 scope 的行**不装应用根**，交给宿主在它指定的 ctx 上装（agent 域就是每个
   // agent 的 `agentCtx`）。清单顺序就是同一 scope 下的装配顺序。
   const scoped = options.providers.flatMap((entry) => {
@@ -102,29 +293,24 @@ export async function bootstrapApplication<const L extends ProviderList>(
   const entries: ProviderList = [
     ...options.providers.filter((entry) => scopeOfEntry(entry) === undefined),
     // 装行能力本身是装配器的产物，不在调用方的清单里：只有没显式给替身时才追加。
-    ...(declared.includes(ScopedRows as unknown as ReturnType<typeof entryOf>)
+    ...(declared.includes(ScopedRows)
       ? []
       : [
           {
-            provide: ScopedRows as unknown as object,
+            provide: ScopedRows,
             useValue: new ScopedRowsDefault(scoped, instances, multi),
           },
         ]),
     // 默认条目只在清单里**没有**该令牌时追加：装配面要替换（测试替身、`without`）时以清单为准。
-    ...(declared.includes(Debugger as unknown as ReturnType<typeof entryOf>)
+    ...(declared.includes(Debugger)
       ? []
       : [
-          { provide: Debugger as unknown as object, useValue: new DebuggerDefault(() => snapshot) },
+          { provide: Debugger, useValue: new DebuggerDefault(() => snapshot) },
         ]),
     // cordis 的 logger 是原生属性，不是可构造的上游类：直接把它接到契约上。
-    ...(declared.includes(Logger as unknown as ReturnType<typeof entryOf>)
+    ...(declared.includes(Logger)
       ? []
-      : [
-          {
-            provide: Logger as unknown as object,
-            useValue: (ctx as unknown as { logger: unknown }).logger,
-          },
-        ]),
+      : [{ provide: Logger, useValue: propertyOf(ctx, "logger") }]),
   ];
   const rowState: { name: string; state: "started" | "failed"; reason?: string }[] = [];
   const rows: Array<{
@@ -143,9 +329,8 @@ export async function bootstrapApplication<const L extends ProviderList>(
       );
     }
     assertDslEntry(entry);
-    const impl = (providerOfPlugin(entry) ?? entryOf(entry)) as typeof entryOf extends never
-      ? never
-      : ReturnType<typeof entryOf>;
+    // `entryOf` 内部先看插件标记、再看 `provide`：两条来源都在它一处收口。
+    const impl = entryOf(entry);
     // 令牌为空：条目形态不完整（常见于 `{ provide: undefined }` 或 `configure(X)` 的 X 为空）。
     if (impl === undefined || impl === null) {
       const keys =
@@ -154,7 +339,7 @@ export async function bootstrapApplication<const L extends ProviderList>(
         `装配清单第 ${index} 项没有令牌（条目形态：${keys}）：检查 provide / configure 的目标是否为空`,
       );
     }
-    const meta = tokenMetaOf(impl as unknown as object);
+    const meta = tokenMetaOf(impl);
     // 宿主已经提供了这一行（同一份服务已在 ctx 上）：不重复注册，直接用宿主那份。
     if (!meta.multi && hosted(meta)) continue;
     const instance = instantiate(entry, impl);
@@ -165,22 +350,19 @@ export async function bootstrapApplication<const L extends ProviderList>(
     } else {
       instances.set(meta.token, instance);
       // 适配行的契约面由上游插件发布（`mount` 之后才拿到），此刻不抢先注册。
-      const adapted = (instance as Record<symbol, unknown>)[kAdapted] === true;
+      const adapted = propertyOf(instance, kAdapted) === true;
       if (!adapted) {
         // 服务注册走 cordis 自己的 store：派生名 + （声明过的话）上游别名。
-        const store = ctx.reflect as unknown as {
-          provide(name: string, value: unknown): void;
-          get(name: string, strict?: boolean): unknown;
-        };
+        const store = reflectOf(ctx);
         // 服务名就是 `meta.name`：契约写 `@Injectable({ name })` 时它是上游名，不写时是 `zephyr-*` 派生名。
         // 上游按驼峰读（`ctx.sessionPersistence`）能拿到，是因为那些契约的 `name` 就是驼峰名——不再有第二份别名。
-        store.provide(meta.name, instance);
+        methodOn(store, "provide")(meta.name, instance);
       }
     }
     rows.push({
       name: rowNameOf(impl),
-      token: meta.token as object,
-      instance: instance as Lifecycle & object,
+      token: tokenObjectOf(meta.token),
+      instance: lifecycleOf(instance),
     });
   }
 
@@ -224,7 +406,7 @@ export async function bootstrapApplication<const L extends ProviderList>(
         if (error instanceof Error) state.reason = error.message;
         throw error;
       }
-      bindFace(ctx, row, instances);
+      bindFace(row, instances);
       // 这一行可能在 mount 里按名字发布了服务（`ctx.reflect.provide`）：立刻采纳，
       // 后面几行的注入才拿得到。
       adoptNamedServices(ctx, instances);
@@ -237,7 +419,7 @@ export async function bootstrapApplication<const L extends ProviderList>(
       names: [...instances.keys()].map(nameOf),
       tokens: [...instances.keys()].map(tokenNameOf),
     };
-    for (const fiber of fibers.reverse()) await fiber.dispose();
+    for (const fiber of [...fibers].toReversed()) await fiber.dispose();
     throw error;
   }
   // 上游行按名字发布的服务（没有对应行、只有令牌的，如 `sidebarRightTabs`）在这里补进令牌表。
@@ -253,21 +435,22 @@ export async function bootstrapApplication<const L extends ProviderList>(
     get<T>(token: TokenClass<T>): T {
       // 按**令牌的元数据**查：契约与实现类指向同一个 `meta.token`（显式 `InjectionToken` 时是那个
       // 令牌对象，不是契约类本身）。
-      const found = instances.get(tokenMetaOf(token as unknown as object).token);
+      const found = instances.get(tokenMetaOf(token).token);
       if (found === undefined) {
         throw new Error(`没有提供者：${tokenMetaOf(token).name}（装配清单里没有它）`);
       }
-      return found as T;
+      return tokenValueOf(found, token);
     },
     tryGet<T>(token: TokenClass<T>): T | undefined {
-      return instances.get(tokenMetaOf(token as unknown as object).token) as T | undefined;
+      const found = instances.get(tokenMetaOf(token).token);
+      return isTokenValueOf(found, token) ? found : undefined;
     },
     getAll<T>(token: TokenClass<T>): T[] {
-      return (multi.get(tokenMetaOf(token as unknown as object).token) ?? []) as T[];
+      return tokenListOf(multi.get(tokenMetaOf(token).token) ?? [], token);
     },
     async dispose(): Promise<void> {
       // 逆序卸载：cordis 按 fiber 的相反顺序收尾，onDispose 在依赖仍可读时执行。
-      for (const fiber of [...fibers].reverse()) await fiber.dispose();
+      for (const fiber of [...fibers].toReversed()) await fiber.dispose();
       // 只拆自己建的根：ctx 是调用方传进来的（宿主树）就留给宿主。
       if (ownsCtx) await ctx.fiber.dispose();
     },
@@ -287,25 +470,21 @@ export async function bootstrapApplication<const L extends ProviderList>(
  */
 export async function mountRow(
   ctx: Context,
-  provider: Newable<unknown>,
+  provider: ProviderImpl,
   config?: unknown,
 ): Promise<{ readonly instance: unknown; dispose(): Promise<void> }> {
   const instance = createRow(provider, config);
   const mounted = await mountInstance(
-    ctx as unknown as CordisContext,
+    ctx,
     rowNameOf(provider),
     instance,
     // 单行装配没有令牌表：依赖从**装它的那个 ctx** 上读（per-agent 时就是 agent 的 scope，
     // 读得到根上发布的服务，也读得到这个 agent 自己那层）。
     // 先按**上游别名**取（上游行按驼峰发布，如 `tools`），没有再回落到我们的派生名。
     (meta) => {
-      const reader = ctx as unknown as {
-        get(name: string, strict?: boolean): unknown;
-        logger: unknown;
-      };
       // cordis 的 logger 是原生属性、不是服务：与多行装配一样，直接把 ctx.logger 接到契约上。
-      if (meta.name === "logger") return reader.logger;
-      return reader.get(meta.name, false);
+      if (meta.name === "logger") return propertyOf(ctx, "logger");
+      return storeReaderOf(ctx)(meta.name, false);
     },
   );
   return { instance, dispose: () => mounted.dispose() };
@@ -319,10 +498,10 @@ export async function mountRow(
  * @param config - 行配置（`Config` 规范化后交给构造函数）。
  * @returns 实例。
  */
-function createRow(provider: Newable<unknown>, config?: unknown): unknown {
-  const normalizer = (provider as { Config?: (input?: unknown) => unknown }).Config;
-  const normalized = typeof normalizer === "function" ? normalizer(config) : config;
-  const ctor = provider as unknown as new (config?: unknown) => unknown;
+function createRow(provider: ProviderImpl, config?: unknown): unknown {
+  const normalizer = callableOf(provider, "Config");
+  const normalized = normalizer === undefined ? config : normalizer(config);
+  const ctor = concreteOf(provider);
   return normalized === undefined ? new ctor() : new ctor(normalized);
 }
 
@@ -350,20 +529,20 @@ type RowResolver = (
  * @returns 卸载面。
  */
 async function mountInstance(
-  parent: CordisContext,
+  parent: RowHost,
   name: string,
   instance: unknown,
   resolve: RowResolver,
 ): Promise<{ dispose(): Promise<void> }> {
   fillRow(instance, resolve);
-  const lifecycle = instance as Lifecycle;
+  const lifecycle = lifecycleOf(instance);
   // 每一行都包一个 fiber：即使没有 `onInit`，`onDispose` 也要由 cordis 的卸载顺序管。
   const fiber = parent.plugin({
     name,
     apply: async (child: CordisContext) => {
       // 行 ctx 顺手记下**装它的那个 ctx**：事件绑行 ctx（scope 精确到这一行），适配行注册服务时用父 ctx
       // 当 owner fiber（同 scope 的兄弟行才读得到，见 `kRowOwner`）。
-      const row = (child as unknown as Context).extend({ [kRowOwner]: parent });
+      const row = appContextOf(child).extend({ [kRowOwner]: parent });
       // 事件作为**字段**时也要拿到本行 ctx：`@Injectable()` 的类上写
       // `readonly flush$ = new SessionFlush()`，`onInit` 不会自己跑——在这里统一绑定。
       bindEvents(instance, row);
@@ -374,12 +553,15 @@ async function mountInstance(
   try {
     await fiber;
   } catch (error) {
-    await (fiber as unknown as { dispose(): Promise<void> }).dispose();
+    await disposeOf(fiber)();
     throw error;
   }
-  return {
-    dispose: async () => await (fiber as unknown as { dispose(): Promise<void> }).dispose(),
-  };
+  return { dispose: disposeOf(fiber) };
+}
+
+/** 装一行的那个 ctx（本文件只用到 `plugin`）。 */
+interface RowHost {
+  plugin(plugin: unknown): unknown;
 }
 
 /**
@@ -388,16 +570,16 @@ async function mountInstance(
  * @param resolve - 注入解析。
  */
 function fillRow(instance: unknown, resolve: RowResolver): void {
-  if (typeof instance !== "object" || instance === null) return;
+  if (!isRecord(instance)) return;
   for (const key of Object.keys(instance)) {
-    const placeholder = injectPlaceholderOf((instance as Record<string, unknown>)[key]);
+    const placeholder = injectPlaceholderOf(instance[key]);
     if (placeholder === undefined) continue;
     // 令牌为空/未声明时点名**哪个字段**：否则只看到「令牌没有声明」，还得回去猜实例。
     let meta: ReturnType<typeof tokenMetaOf>;
     try {
       meta = tokenMetaOf(placeholder.token);
     } catch (error) {
-      throw new Error(`${(error as Error).message}\n  字段：${instance.constructor.name}.${key}`, {
+      throw new Error(`${messageOf(error)}\n  字段：${instance.constructor.name}.${key}`, {
         cause: error,
       });
     }
@@ -415,7 +597,7 @@ function fillRow(instance: unknown, resolve: RowResolver): void {
       ];
       throw new Error(lines.join("\n"));
     }
-    (instance as Record<string, unknown>)[key] = resolved;
+    instance[key] = resolved;
   }
 }
 
@@ -425,9 +607,9 @@ function fillRow(instance: unknown, resolve: RowResolver): void {
  * @param ctx - 本行的 ctx（`ctx.plugin` 给的子 ctx）。
  */
 function bindEvents(instance: unknown, ctx: Context): void {
-  if (typeof instance !== "object" || instance === null) return;
+  if (!isRecord(instance)) return;
   for (const key of Object.keys(instance)) {
-    const value = (instance as Record<string, unknown>)[key];
+    const value = instance[key];
     if (value instanceof EventEmitter) value.onInit(ctx);
   }
 }
@@ -466,7 +648,7 @@ function orderByDependencies<Row extends { readonly token: object; readonly inst
     console.error(
       "[order] " +
         ordered
-          .map((row) => rowNameOf(row.instance.constructor as Function))
+          .map((row) => rowNameOf(row.instance.constructor))
           .filter((name) => /session|workspace|layout|status/i.test(name))
           .join(" → "),
     );
@@ -487,38 +669,38 @@ function orderByDependencies<Row extends { readonly token: object; readonly inst
 function requiredTokensOf(instance: object): object[] {
   const tokens: object[] = [];
   for (const key of Object.keys(instance)) {
-    const placeholder = injectPlaceholderOf((instance as Record<string, unknown>)[key]);
+    const placeholder = injectPlaceholderOf(propertyOf(instance, key));
     // `all`（多值）不进这里：它对应多行，\`byToken\` 是单值表，排序另有语义。
     if (placeholder === undefined || placeholder.mode === "all") continue;
     // **令牌要归一**：占位里存的是 `inject()` 收到的那个类，而实现类继承契约时两者不同一个对象
     // （`inject(XxxDefault)` 的令牌是构造函数，行表里记的是它继承来的契约令牌）。不归一时这条依赖边
     // 找不到，消费者会排到提供者之前——症状是「onInit 之前被调用」这种装配顺序错。
-    tokens.push(tokenMetaOf(placeholder.token as object).token);
+    tokens.push(tokenMetaOf(placeholder.token).token);
   }
   return tokens;
 }
 
 /**
  * 适配行的契约面在它 onInit 之后才拿到：把契约值换成上游发布的服务。
- * @param ctx - 根 ctx。
  * @param row - 刚挂完的那一行。
  * @param instances - 令牌值表。
  */
 function bindFace(
-  ctx: CordisContext,
   row: { readonly name: string; readonly token: object; readonly instance: Lifecycle & object },
   instances: Map<object, unknown>,
 ): void {
-  const markers = row.instance as Record<symbol, unknown>;
+  // 两个标记与契约面都挂在实例的 symbol 键上（`fromCordis` 写的）：按名字读，判过再用。
+  const adapted = propertyOf(row.instance, kAdapted);
+  const mounted = propertyOf(row.instance, kMounted);
   // 适配行忘了 `mount`：契约面一直是空壳，报错会漂到消费方（`undefined is not a function`）。
   // 与"上游本来就不发布服务"（副作用插件）区分开：后者 mount 过，只是 `kFace` 为空。
-  if (markers[kAdapted] === true && markers[kMounted] !== true) {
+  if (adapted === true && mounted !== true) {
     throw new Error(
       `适配行 ${row.name} 没有 mount 上游插件：契约面为空。` +
         "`onInit(ctx)` 里要 `await this.mount(ctx, config, deps)`",
     );
   }
-  const face = markers[kFace];
+  const face = propertyOf(row.instance, kFace);
   if (face === undefined) return;
   // 只更新令牌表，**不**按契约名补注册：上游已经用它自己的名字发布过这个服务，
   // 同一个实例挂两个名字会让按名字枚举的消费方（typert gateway）看到"不一致的绑定"。
@@ -534,14 +716,10 @@ function bindFace(
  * @param instances - 令牌值表。
  */
 function adoptNamedServices(ctx: CordisContext, instances: Map<object, unknown>): void {
-  const store = (
-    ctx.reflect as unknown as { store?: Record<symbol, { name?: string; value?: unknown }> }
-  ).store;
-  if (store === undefined) return;
+  const store = propertyOf(reflectOf(ctx), "store");
+  if (!isObjectLike(store)) return;
   // `ReflectService.store` 是 symbol-keyed：`Object.values` 只枚举字符串键，永远拿不到东西。
-  const entries = Reflect.ownKeys(store).map(
-    (key) => (store as Record<PropertyKey, { name?: string; value?: unknown }>)[key],
-  );
+  const entries = Reflect.ownKeys(store).map((key) => recordOrUndefined(propertyOf(store, key)));
   for (const impl of entries) {
     if (impl === undefined || typeof impl.name !== "string") continue;
     const token = tokenNamed(impl.name);
@@ -560,7 +738,7 @@ function adoptNamedServices(ctx: CordisContext, instances: Map<object, unknown>)
 function scopeOfEntry(entry: ProviderEntry): symbol | undefined {
   // 不是令牌的条目（事件字段、值条目以外的对象）没有 scope 概念：不取元数据，交给 `assertDslEntry` 报。
   if (typeof entry === "function") {
-    return hasTokenMeta(entry) ? tokenMetaOf(entry as object).scope : undefined;
+    return hasTokenMeta(entry) ? tokenMetaOf(entry).scope : undefined;
   }
   if (entry === null || typeof entry !== "object") return undefined;
   if (providerOfPlugin(entry) !== undefined) {
@@ -618,14 +796,14 @@ function tokenNameOf(token: object): string {
  * @param impl - 条目背后的 Provider 类（值 / 工厂条目用不到）。
  * @returns 实例。
  */
-function instantiate(entry: ProviderEntry, impl: Newable<unknown>): unknown {
+function instantiate(entry: ProviderEntry, impl: ProviderImpl): unknown {
   if (typeof entry === "object" && entry !== null && "useValue" in entry) return entry.useValue;
   if (typeof entry === "object" && entry !== null && "useFactory" in entry)
     return entry.useFactory(undefined);
-  const ctor = impl as unknown as new (config?: unknown) => unknown;
-  const normalizer = (impl as { Config?: (input?: unknown) => unknown }).Config;
+  const ctor = concreteOf(impl);
+  const normalizer = callableOf(impl, "Config");
   const raw = configOf(entry);
-  const normalized = typeof normalizer === "function" ? normalizer(raw ?? {}) : raw;
+  const normalized = normalizer === undefined ? raw : normalizer(raw ?? {});
   return normalized === undefined ? new ctor() : new ctor(normalized);
 }
 
@@ -640,16 +818,16 @@ function assertResolvable(
   instances: ReadonlyMap<object, unknown>,
   hosted: (meta: ReturnType<typeof tokenMetaOf>) => boolean = () => false,
 ): void {
-  if (typeof instance !== "object" || instance === null) return;
+  if (!isRecord(instance)) return;
   for (const key of Object.keys(instance)) {
-    const placeholder = injectPlaceholderOf((instance as Record<string, unknown>)[key]);
+    const placeholder = injectPlaceholderOf(instance[key]);
     if (placeholder === undefined) continue;
     // 令牌为空/未声明时点名**哪个字段**：否则只看到「令牌没有声明」，还得回去猜实例。
     let meta: ReturnType<typeof tokenMetaOf>;
     try {
       meta = tokenMetaOf(placeholder.token);
     } catch (error) {
-      throw new Error(`${(error as Error).message}\n  字段：${instance.constructor.name}.${key}`, {
+      throw new Error(`${messageOf(error)}\n  字段：${instance.constructor.name}.${key}`, {
         cause: error,
       });
     }
@@ -693,13 +871,13 @@ function assertShape(meta: ReturnType<typeof tokenMetaOf>, mode: string, instanc
 class ScopedRowsDefault extends ScopedRows {
   private readonly byScope = new Map<
     symbol,
-    Array<{ provider: Newable<unknown>; config?: unknown }>
+    Array<{ provider: ProviderImpl; config?: unknown }>
   >();
 
   constructor(
     rows: readonly {
       readonly scope: symbol;
-      readonly provider: Newable<unknown>;
+      readonly provider: ProviderImpl;
       readonly config?: unknown;
     }[],
     /** 应用根的令牌表（per-agent 行读得到根上的服务）。 */
@@ -723,7 +901,7 @@ class ScopedRowsDefault extends ScopedRows {
     const multi = new Map<object, unknown[]>(this.appMulti);
     for (const plan of this.byScope.get(scope) ?? []) {
       const instance = createRow(plan.provider, plan.config);
-      const meta = tokenMetaOf(plan.provider as unknown as object);
+      const meta = tokenMetaOf(plan.provider);
       if (meta.multi) {
         const list = multi.get(meta.token) ?? [];
         list.push(instance);
@@ -733,14 +911,14 @@ class ScopedRowsDefault extends ScopedRows {
       }
       const row = {
         name: rowNameOf(plan.provider),
-        token: meta.token as object,
-        instance: instance as Lifecycle & object,
+        token: tokenObjectOf(meta.token),
+        instance: lifecycleOf(instance),
       };
-      await mountInstance(ctx as unknown as CordisContext, row.name, instance, (target, mode) =>
+      await mountInstance(ctx, row.name, instance, (target, mode) =>
         mode === "all" ? (multi.get(target.token) ?? []) : instances.get(target.token),
       );
       // 适配行的契约面在 `onInit` 之后才有：立刻换进这一层的表，后面的行才拿得到。
-      bindFace(ctx as unknown as CordisContext, row, instances);
+      bindFace(row, instances);
     }
   }
 }

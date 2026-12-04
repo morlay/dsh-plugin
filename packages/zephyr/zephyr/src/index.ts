@@ -13,6 +13,13 @@ export type {
  * 用法：`ctx[rootContextKey]`——类型由 cordis 的 `Context` 继承面给出，不是辅助函数。
  */
 export { rootContextKey } from "./injection.ts";
+/**
+ * cordis 的**上下文类**（运行期值，不是上面那个加宽类型）：要自建一份真 ctx 的装配/夹具用它。
+ *
+ * 为什么从这里出而不是各域直连 `@deepseek-ai/cordis`：容器语义归框架层（上游 `cordis` 只该有一个
+ * 本地承载者），各域的 ctx 夹具走这个出口——「谁负责那个上游面」因此只有一处答案。
+ */
+export { Context as CordisContext } from "@deepseek-ai/cordis/src/context.ts";
 export {
   Injectable,
   InjectionToken,

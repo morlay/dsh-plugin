@@ -19,6 +19,45 @@ import {
 } from "@morlay/zephyr";
 import { describe, expect, test } from "@morlay/zephyr/testing";
 import { onTestFinished } from "vitest";
+import { callableOf, isObjectLike, propertyOf } from "../compat/shape.ts";
+
+/**
+ * 值能不能当本包的 `Context` 用（cordis ctx 的加宽面：`get` / `plugin` 都在）。
+ * @param value - 候选值。
+ * @returns 是不是本包的 ctx。
+ */
+function isAppContext(value: unknown): value is Context {
+  return (
+    isObjectLike(value) &&
+    typeof Reflect.get(value, "get") === "function" &&
+    typeof Reflect.get(value, "plugin") === "function"
+  );
+}
+
+/**
+ * 把 cordis 的 ctx 当本包的 `Context` 用（运行期本来就是同一个对象）。
+ * @param value - cordis ctx。
+ * @returns 本包的 ctx。
+ * @throws 它不是 cordis ctx。
+ */
+function appContextOf(value: unknown): Context {
+  if (!isAppContext(value)) throw new TypeError("[spec] 不是 cordis ctx");
+  return value;
+}
+
+/**
+ * ctx 上的 `emit`（cordis 的 `Events` 增强挂的：按名字取、判过再调）。
+ * @param ctx - 装配根或 scope 的 ctx。
+ * @returns `emit` 口。
+ * @throws 它没有 `emit`。
+ */
+function emitOf(ctx: object): (name: string) => void {
+  const emit = callableOf(ctx, "emit");
+  if (emit === undefined) throw new TypeError("[spec] ctx 上没有 emit");
+  return (name: string): void => {
+    emit(name);
+  };
+}
 
 /** 声明方定的分类键（装配器只认 symbol，不解释它的含义）。 */
 const ScopeDemo = Symbol.for("test.scope.demo");
@@ -79,7 +118,10 @@ function rootlessRowOf(installed: string[]) {
 
 /** 普通行：用来占住应用根，证明清单里两类行可以并存。 */
 @Injectable()
-class RootRow {}
+class RootRow {
+  /** 普通行的生命周期：这条行不需要做什么，装配器照常按顺序调它。 */
+  onInit(): void {}
+}
 
 /**
  * 造一个裸 ctx（模拟"某个宿主 scope"，本包不依赖任何具体宿主）。
@@ -88,8 +130,8 @@ class RootRow {}
 function freshContext(): Context {
   const ctx = new CordisContext();
   onTestFinished(() => ctx.fiber.dispose());
-  // 单断言收窄：我们的 `Context` 是 cordis ctx 的子类型（只补了运行时本来就有的成员）。
-  return ctx as unknown as Context;
+  // 我们的 `Context` 是 cordis ctx 的子类型（只补了运行时本来就有的成员）：按形状判一次。
+  return appContextOf(ctx);
 }
 
 describe("按 scope 装配", () => {
@@ -98,7 +140,10 @@ describe("按 scope 装配", () => {
     const row = await mountRow(ctx, PingRow);
     const seen: string[] = [];
     // 判据：这里不抛「装配完成前被使用」。
-    (row.instance as PingRow).ping$.on(() => seen.push("ping"));
+    const instance = row.instance;
+    const on = callableOf(propertyOf(instance, "ping$"), "on");
+    if (on === undefined) throw new Error("[spec] 行实例上没有 ping$ 的 on");
+    on(() => seen.push("ping"));
     ctx.emit("test/ping");
     expect(seen).toEqual(["ping"]);
   });
@@ -125,12 +170,12 @@ describe("按 scope 装配", () => {
     const scopedCtx = freshContext();
     await app.get(ScopedRows).install(ScopeDemo, scopedCtx);
 
-    (app.ctx as unknown as { emit(name: string): void }).emit("test/ping");
+    emitOf(app.ctx)("test/ping");
     expect(scopedSeen, "根上的派发不进这个 scope").toEqual([]);
 
     // 我们的 `Context` 类型面没加载 cordis 的 `Events` 增强，`emit` 的参数是 `never`；
     // 运行期它就是同一个对象——按「有 emit 的形状」收窄一次。
-    (scopedCtx as unknown as { emit(name: string): void }).emit("test/ping");
+    emitOf(scopedCtx)("test/ping");
     expect(scopedSeen, "本 scope 的派发收得到").toEqual(["scoped"]);
   });
 });
