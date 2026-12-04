@@ -1,0 +1,17 @@
+{
+  "name": "@local/contract-generator",
+  "version": "0.1.0",
+  "private": true,
+  "description": "契约生成器：从上游源码 + 包清单投影出本仓的 contract / endpoint 面（与 typert-generator 边界不同——它写 vendor，这里写 packages）",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./cli": "./src/cli.ts"
+  },
+  "dependencies": {
+    "oxc-parser": "^0.153.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.5"
+  }
+}
