@@ -4,7 +4,7 @@
 // 上游对应 `@deepseek-ai/dsh-api-job-controller/client` 与 `@deepseek-ai/dsh-client-ui-jobs/client`。
 // `ctx.jobs` 契约在 `./contract`（`@Injectable` 的服务面，不放 UI 层）。
 export { Jobs } from "../contract/index.ts";
-export { JobEndpointClient } from "./job-endpoint.client.ts";
+export { JobEndpointClient } from "./job.endpoint.client.ts";
 export { JobsClient } from "./jobs-client.service.ts";
 export { JobListSlots } from "./job-list.slots.ts";
 export { provideJobUi } from "./job.provide.ts";

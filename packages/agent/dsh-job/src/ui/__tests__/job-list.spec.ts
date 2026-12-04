@@ -28,9 +28,10 @@ import { provideApiGateway } from "@morlay/zephyr-app";
 import { bootTwoSided, clientWithTransport } from "@morlay/zephyr-app/testing";
 import { describe, expect, test } from "@morlay/zephyr/testing";
 import type { App } from "@morlay/zephyr";
+import { createElement } from "react";
 import { JobControllerRow, JobRegistryDefault } from "../../index.ts";
 import { JobEndpointDefault } from "../../server/index.ts";
-import { JobEndpointClient } from "../job-endpoint.client.ts";
+import { JobEndpointClient } from "../job.endpoint.client.ts";
 import { JobsClient } from "../jobs-client.service.ts";
 import { provideJobUi } from "../job.provide.ts";
 
@@ -74,10 +75,7 @@ async function boot(
 
 /** 某一位置上的注册项（只取判据要的 `id`）。 */
 function idsAt(slots: Slots, name: string): readonly (string | undefined)[] {
-  const entries = slots.entries(name as never) as readonly {
-    readonly options?: { readonly id?: string };
-  }[];
-  return entries.map((entry) => entry.options?.id);
+  return slots.entries(name).map((entry) => entry.options.id);
 }
 
 /**
@@ -85,8 +83,9 @@ function idsAt(slots: Slots, name: string): readonly (string | undefined)[] {
  * @param slots - client 的 `Slots`。
  */
 function declarePositions(slots: Slots): void {
-  // 上游 SlotRegistry 没有 `registerDynamic` 这个词：声明 key 只有运行时才知道，
-  // 按 `slot.decorator.ts:131` 同一写法用 `as never` 收窄。
+  // 照上游那两行 `SlotMap` 声明写：`root` 的注册要带 `inject` 面，而「声明了子位置」在类型上要求
+  // 组件真的渲染它们（`children declared but the component consumes no renderSlot`），所以要给出
+  // 每个位置自己的 owner 值。这段只在装配里跑，判据读的是 `entries` / `spec`，不渲染。
   slots.register(
     {
       name: "root",
@@ -94,8 +93,18 @@ function declarePositions(slots: Slots): void {
         "conversation.session.panel.section": { kind: "list", scope: "session" },
         "conversation.session.panel.indicator": { kind: "list", scope: "session", inline: true },
       },
-    } as never,
-    (() => null) as never,
+      inject: () => ({}),
+    },
+    (owner) =>
+      createElement(
+        "div",
+        null,
+        owner.renderSlot("conversation.session.panel.section", {
+          presentation: "docked",
+          dismissOverlay: () => {},
+        }),
+        owner.renderSlot("conversation.session.panel.indicator", { panelShown: false }),
+      ),
   );
 }
 
@@ -133,9 +142,6 @@ describe("用户故事：后台任务在界面上可见、可 kill", () => {
     expect(idsAt(slots, "conversation.session.panel.indicator")).toEqual([]);
     // 上游 `SlotRegistry` 没有 `keys`：位置「被碰过」的唯一公共出口是 `spec`（声明查得到吗，`registry.ts:476`）。
     // 这里问的正是「`declarePositions` 那段 register 跑了没」——有 spec 即证明它跑了，只是没人注册条目。
-    expect(
-      slots.spec("conversation.session.panel.section" as never),
-      "位置被碰过、但没人注册",
-    ).toBeDefined();
+    expect(slots.spec("conversation.session.panel.section"), "位置被碰过、但没人注册").toBeDefined();
   });
 });

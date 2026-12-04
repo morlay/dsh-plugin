@@ -29,9 +29,18 @@ export class JobEndpointClient extends JobEndpoint implements OnInit {
       const dispose = await this.remote.$mount(remoteDescriptorsOf(JobEndpoint));
       ctx.effect(() => dispose);
     } catch (error) {
-      throw new Error(`挂载 remote.${groupNameOf(JobEndpoint)} 失败：${(error as Error).message}`, {
+      throw new Error(`挂载 remote.${groupNameOf(JobEndpoint)} 失败：${messageOf(error)}`, {
         cause: error,
       });
     }
   }
+}
+
+/**
+ * 一段错误说明：`Error` 取 `message`，其余值原样转字符串（原对象留在 `cause` 上）。
+ * @param error - 抛出来的东西。
+ * @returns 可读的一行。
+ */
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }

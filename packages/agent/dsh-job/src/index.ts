@@ -1,10 +1,11 @@
-// job 域的包根：契约 + 后台任务注册表行 + 装配模块（聚合 `./contract`）。
+// job 域的包根：契约 + 后台任务注册表行 + headless 装配（聚合 `./contract`）。
+//
+// **不转出 `server/` 面**：那是宿主半（`@morlay/dsh-job/server`）。包根若把它转出来，
+// 包根就成了 `server/` 的转出口——而 `server/` 里的文件要反过来用根面的实现类，立刻成环。
 export * from "./contract/index.ts";
 export * from "./endpoint/index.ts";
 export * from "./job-registry.service.ts";
 export * from "./job-controller.service.ts";
-export * from "./server/index.ts";
-export * from "./server/tool-jobs.service.ts";
 export { provideJobIdleGuard } from "./job-idle-guard.provide.ts";
 export { JobIdleGuard } from "./job-idle-guard.service.ts";
 

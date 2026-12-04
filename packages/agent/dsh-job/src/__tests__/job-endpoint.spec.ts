@@ -7,7 +7,7 @@ import { JobControllerRow, JobRegistryDefault } from "../index.ts";
 import { JobEndpointDefault } from "@morlay/dsh-job/server";
 import { SessionId } from "@morlay/dsh-session/endpoint";
 import { bootstrapApplication, type App } from "@morlay/zephyr";
-import { RemoteHandlers, provideApiGateway } from "@morlay/zephyr-app";
+import { RemoteHandlers, provideApiGateway, provideRemoteGroups } from "@morlay/zephyr-app";
 import { provideTypert } from "@morlay/zephyr-app";
 import { describe, expect, test } from "@morlay/zephyr/testing";
 import { onTestFinished } from "vitest";
@@ -22,6 +22,8 @@ async function boot(): Promise<App> {
       JobRegistryDefault,
       JobControllerRow,
       JobEndpointDefault,
+      // 执行面（`job/*` 可调）由装载入口按端点行的声明统一注册。
+      ...provideRemoteGroups(),
     ],
     timeoutMs: 20_000,
   });
@@ -37,7 +39,9 @@ describe("job/* 的宿主面", { timeout: 30_000 }, () => {
       .get(RemoteHandlers)
       .stream("job/list", { request: { sessionId: SessionId("s1") } }, controller.signal);
     expect(stream).toBeDefined();
-    const iterator = (stream as AsyncIterable<unknown>)[Symbol.asyncIterator]();
+    // `stream` 的真类型是 `AsyncIterable<…> | undefined`（请求没落到 handler 时才没有流）。
+    if (stream === undefined) throw new Error("job/list 没有交回流");
+    const iterator = stream[Symbol.asyncIterator]();
     const frame = await iterator.next();
     controller.abort();
     expect(frame.done).not.toBe(true);
@@ -56,7 +60,8 @@ describe("job/* 的宿主面", { timeout: 30_000 }, () => {
       );
     // 上游 `JobError` 原样抛出来（`jobs/error.ts:28`）；包过一层的话这里会是 `{ ok:false, error:{…} }`。
     expect(error).toBeInstanceOf(Error);
-    expect((error as Error).message).toMatch(/unknown job/);
+    if (!(error instanceof Error)) throw new Error(`应当抛 Error，实际是 ${typeof error}`);
+    expect(error.message).toMatch(/unknown job/);
     expect(error).not.toHaveProperty("ok");
   });
 });

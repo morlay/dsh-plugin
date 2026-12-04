@@ -4,11 +4,11 @@
 // **类的原型链**（`registerRemoteGroup` 沿链收集），所以宿主实现必须 `extends JobEndpoint`；
 // 而 `fromCordis(...)` 也是继承。两者不能同时继承，于是拆成「适配行（提供上游实例）」+
 // 「端点行（继承契约、注入适配行）」，元数据仍然只有契约一个 home。
-import JobController from "@deepseek-ai/dsh-api-job-controller";
+import { JobController } from "@deepseek-ai/dsh-api-job-controller";
 import { inject, Injectable, type Context } from "@morlay/zephyr";
 import { fromCordis } from "@morlay/zephyr/compat";
 import { Typert } from "@morlay/zephyr-app";
-import { JobRegistry } from "./contract/job-registry.contract.ts";
+import { JobRegistry } from "@morlay/dsh-job/contract";
 
 /** `job` 命名空间的上游宿主服务（`api/job-controller`）。 */
 @Injectable()

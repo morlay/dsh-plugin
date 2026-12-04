@@ -2,7 +2,7 @@
 import { Injectable, inject, type Context } from "@morlay/zephyr";
 import { fromCordis } from "@morlay/zephyr/compat";
 import * as ToolJobsPlugin from "@deepseek-ai/dsh-tool-jobs";
-import { JobRegistry } from "../contract/job-registry.contract.ts";
+import { JobRegistry } from "@morlay/dsh-job/contract";
 import { AgentScoped, ToolRegistry, SystemPrompt as SystemPromptContract } from "@morlay/dsh-agent";
 
 @AgentScoped()

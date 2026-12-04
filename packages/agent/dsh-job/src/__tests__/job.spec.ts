@@ -19,6 +19,28 @@ import { provideTypert, provideApiGateway } from "@morlay/zephyr-app";
 import { describe, expect, test } from "@morlay/zephyr/testing";
 import { onTestFinished } from "vitest";
 
+/**
+ * 把一个子 ctx 交成本仓的 `Context` 面。
+ *
+ * `app.ctx.extend()` 交回的是上游 cordis 的 `Context`，而 `AgentScopedRows.install` 要的是
+ * `@morlay/zephyr` 的 `Context`（同一个运行期对象，两份类型面：cordis 的方法混入与 `logger` / `reflect`
+ * 只在后者上声明得全）。这里按**用得着的成员**校验一次，调用点不断言。
+ * @param value - `extend()` 交回来的子 ctx。
+ * @returns 同一个 ctx 的完整面。
+ * @throws Error 缺成员时抛。
+ */
+function zephyrContextOf(value: unknown): Context {
+  if (isZephyrContext(value)) return value;
+  throw new Error("job spec：子 ctx 缺 cordis 的方法面（extend / on / effect / get / provide / plugin）");
+}
+
+function isZephyrContext(value: unknown): value is Context {
+  if (typeof value !== "object" || value === null) return false;
+  return ["extend", "on", "effect", "get", "provide", "plugin"].every(
+    (name) => typeof Reflect.get(value, name) === "function",
+  );
+}
+
 async function boot(): Promise<App> {
   const app = await bootstrapApplication({
     // `provideJob` 现在还带 `remote.job` 的宿主面（上游 `JobController` 要 `typert` 与 wire 的 handler 表）。
@@ -54,7 +76,7 @@ describe("job 域", () => {
     // `ToolJobs` 声明了 `@AgentScoped()`：装配期不装根，工具也就还没登记。
     expect(app.get(ToolRegistrations).getAll()).toEqual([]);
 
-    const scope = (app.ctx as unknown as Context).extend();
+    const scope = zephyrContextOf(app.ctx.extend());
     await app.get(AgentScopedRows).install(scope);
     expect(
       app

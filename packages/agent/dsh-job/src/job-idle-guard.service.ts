@@ -4,7 +4,7 @@
 // 判据用 `finishedAt`——它缺失就是还活着（上游的列表本身就按这个字段表达生命周期）。
 import { Injectable, inject } from "@morlay/zephyr";
 import { IdleGuard } from "@morlay/zephyr-app";
-import { JobRegistry } from "./contract/job-registry.contract.ts";
+import { JobRegistry } from "@morlay/dsh-job/contract";
 
 @Injectable({ multi: true })
 export class JobIdleGuard extends IdleGuard {

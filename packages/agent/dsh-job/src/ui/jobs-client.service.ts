@@ -10,8 +10,8 @@ import * as ClientJobsPlugin from "@deepseek-ai/dsh-api-job-controller/client";
 import { inject, Injectable, type Context } from "@morlay/zephyr";
 import { fromCordis } from "@morlay/zephyr/compat";
 import { Remote } from "@morlay/zephyr-app/client";
-import { Jobs } from "../contract/index.ts";
-import { JobEndpointClient } from "./job-endpoint.client.ts";
+import { Jobs } from "@morlay/dsh-job/contract";
+import { JobEndpointClient } from "./job.endpoint.client.ts";
 
 /** 后台任务的数据面（浏览器半）。 */
 @Injectable()

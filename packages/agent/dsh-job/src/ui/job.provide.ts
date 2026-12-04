@@ -4,7 +4,7 @@
 // `provideConversationUi()` 之后；彼此之间是 `inject` 声明的边，由拓扑排序保证顺序：
 // `JobEndpointClient`（挂 `job` 那组 descriptor）→ `JobsClient`（消费它）→ `JobListSlots`（读 `jobs`）。
 import { provide, type ProviderList } from "@morlay/zephyr";
-import { JobEndpointClient } from "./job-endpoint.client.ts";
+import { JobEndpointClient } from "./job.endpoint.client.ts";
 import { JobsClient } from "./jobs-client.service.ts";
 import { JobListSlots } from "./job-list.slots.ts";
 
