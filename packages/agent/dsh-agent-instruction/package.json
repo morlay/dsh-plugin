@@ -26,14 +26,15 @@
     "prepublishOnly": "pnpm exec devkit build --filter @morlay/dsh-agent-instruction"
   },
   "dependencies": {
+    "@morlay/dsh-agent": "workspace:^",
     "@morlay/zephyr": "workspace:^",
     "@morlay/zephyr-app": "workspace:^"
   },
   "devDependencies": {
     "@deepseek-ai/dsh-fs-local": "workspace:^",
-    "@morlay/dsh-agent": "workspace:^",
     "@morlay/dsh-fs": "workspace:^",
-    "@morlay/dsh-session": "workspace:^"
+    "@morlay/dsh-session": "workspace:^",
+    "vitest": "5.x"
   },
   "peerDependencies": {
     "@deepseek-ai/dsh-agent-instructions": "workspace:^"
