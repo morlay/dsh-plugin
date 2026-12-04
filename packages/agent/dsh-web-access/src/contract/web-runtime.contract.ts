@@ -2,7 +2,7 @@
 // do not edit —— 契约由上游 Context 声明投影而来，改它请改上游或改分域
 
 import type { WebRuntime as WebRuntimeService } from "@deepseek-ai/dsh-web";
-import type { WebProviderList } from "@deepseek-ai/dsh-web/remote";
+import type { WebProviderList } from "@deepseek-ai/dsh-web/typert";
 import type { WebFetchProvider, WebFetchRequest, WebFetchResult, WebSearchProvider, WebSearchRequest, WebSearchResult } from "@deepseek-ai/dsh-web/types";
 import { Injectable } from "@morlay/zephyr";
 
