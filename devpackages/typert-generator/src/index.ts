@@ -1,11 +1,19 @@
-import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
 import {
+  fieldNode,
+  fieldNodes,
+  fieldNumber,
+  fieldText,
+  fieldValue,
+  isRecord,
   isTypeDeclaration,
+  kindOf,
   type Node,
   type ParsedFile,
   nameOf,
   parseFile,
+  readManifest,
   typeArgumentsOf,
   walkAll,
 } from "./ast.ts";
@@ -52,11 +60,9 @@ function memberNameOf(node: Node | undefined): string | undefined {
   if (node === undefined) return undefined;
   const name = nameOf(node);
   if (name !== undefined) return name;
-  if (node["type"] === "Literal" && typeof node["value"] === "string") return node["value"];
-  if (node["type"] === "TemplateLiteral" && (node["expressions"] as unknown[]).length === 0) {
-    const quasi = (node["quasis"] as Node[] | undefined)?.[0];
-    const cooked = quasi?.["value"]?.["cooked"];
-    return typeof cooked === "string" ? cooked : undefined;
+  if (kindOf(node) === "Literal") return fieldText(node, "value");
+  if (kindOf(node) === "TemplateLiteral" && fieldNodes(node, "expressions").length === 0) {
+    return fieldText(fieldNodes(node, "quasis")[0], "value", "cooked");
   }
   return undefined;
 }
@@ -85,45 +91,46 @@ async function lookupContexts(
   const classes = new Set<string>();
   // 类型实参是引用节点（名字在 `typeName` 上）。
   const argumentName = (argument: Node | undefined): string | undefined =>
-    argument === undefined ? undefined : nameOf((argument["typeName"] ?? argument) as Node);
+    argument === undefined ? undefined : nameOf(fieldNode(argument, "typeName") ?? argument);
   for (const pkg of packages) {
     for (const file of await sourceFiles(pkg.root)) {
       const parsed = await parseFile(file);
       walkAll(parsed.program, (node) => {
-        if (node["type"] !== "ClassDeclaration") return;
-        const name = nameOf(node["id"] as Node);
+        if (kindOf(node) !== "ClassDeclaration") return;
+        const name = nameOf(fieldNode(node, "id"));
         if (name !== undefined) classes.add(name);
       });
       // 只扫协议模块：`typeMetaMapMembers()` 同样限定在 `declare module '@deepseek-ai/dsh-typert-protocol'`。
-      for (const statement of parsed.program["body"] as Node[]) {
-        if (statement["type"] !== "TSModuleDeclaration") continue;
-        if (memberNameOf(statement["id"] as Node) !== "@deepseek-ai/dsh-typert-protocol") continue;
-        const body = statement["body"] as Node | undefined;
-        if (body?.["type"] !== "TSModuleBlock") continue;
-        for (const nested of body["body"] as Node[]) {
-          if (nested["type"] !== "TSInterfaceDeclaration") continue;
-          const interfaceName = nameOf(nested["id"] as Node);
+      for (const statement of fieldNodes(parsed.program, "body")) {
+        if (kindOf(statement) !== "TSModuleDeclaration") continue;
+        if (memberNameOf(fieldNode(statement, "id")) !== "@deepseek-ai/dsh-typert-protocol")
+          continue;
+        const body = fieldNode(statement, "body");
+        if (body === undefined || kindOf(body) !== "TSModuleBlock") continue;
+        for (const nested of fieldNodes(body, "body")) {
+          if (kindOf(nested) !== "TSInterfaceDeclaration") continue;
+          const interfaceName = nameOf(fieldNode(nested, "id"));
           if (interfaceName !== "TypertLookupMap" && interfaceName !== "TypertContextMap") continue;
-          for (const member of (nested["body"]?.["body"] ?? []) as Node[]) {
+          for (const member of fieldNodes(nested, "body", "body")) {
             if (
-              member["type"] !== "TSPropertySignature" ||
-              member["typeAnnotation"] === undefined
+              kindOf(member) !== "TSPropertySignature" ||
+              fieldNode(member, "typeAnnotation") === undefined
             ) {
               throw new Error(`${interfaceName} entries must be required properties`);
             }
-            const key = memberNameOf(member["key"] as Node);
+            const key = memberNameOf(fieldNode(member, "key"));
             if (key === undefined || !isRemoteSegment(key)) {
               throw new Error(
                 `${interfaceName} key must contain only RPC endpoint segment characters`,
               );
             }
-            const annotation = member["typeAnnotation"]["typeAnnotation"] as Node | undefined;
-            if (annotation?.["type"] !== "TSTypeReference") {
+            const annotation = fieldNode(member, "typeAnnotation", "typeAnnotation");
+            if (annotation === undefined || kindOf(annotation) !== "TSTypeReference") {
               throw new Error(
                 `${interfaceName}.${key} 的值必须是 TypertLookup / TypertContext 引用`,
               );
             }
-            const metaType = nameOf(annotation["typeName"] as Node);
+            const metaType = nameOf(fieldNode(annotation, "typeName"));
             const args = typeArgumentsOf(annotation);
             if (interfaceName === "TypertLookupMap") {
               if (metaType !== "TypertLookup" || args.length !== 2) {
@@ -244,28 +251,26 @@ type RemoteService = {
 
 /** 剥掉 `export` / `export default` 壳，拿到里面的声明节点。 */
 function unwrapExport(statement: Node): Node {
-  if (statement["type"] === "ExportNamedDeclaration" && statement["declaration"] !== null) {
-    return statement["declaration"] as Node;
+  if (kindOf(statement) === "ExportNamedDeclaration") {
+    return fieldNode(statement, "declaration") ?? statement;
   }
-  if (statement["type"] === "ExportDefaultDeclaration") {
-    const declaration = statement["declaration"] as Node | null;
-    if (declaration !== null && declaration["type"] === "ClassDeclaration") return declaration;
+  if (kindOf(statement) === "ExportDefaultDeclaration") {
+    const declaration = fieldNode(statement, "declaration");
+    if (declaration !== undefined && kindOf(declaration) === "ClassDeclaration") return declaration;
   }
   return statement;
 }
 
 /** oxc 的参数名：`Identifier.name` 是字符串，解构参数在 `left` 上。 */
 function parameterName(parameter: Node): string | undefined {
-  const direct = parameter["name"];
-  if (typeof direct === "string") return direct;
-  return nameOf(direct as Node | undefined) ?? nameOf(parameter["left"] as Node | undefined);
+  const direct = fieldText(parameter, "name");
+  if (direct !== undefined) return direct;
+  return nameOf(fieldNode(parameter, "name")) ?? nameOf(fieldNode(parameter, "left"));
 }
 
 /** 参数声明的类型名（`agent: Agent` → `Agent`；`signal: AbortSignal` → `AbortSignal`）。 */
 function typeNameOf(parameter: Node): string | undefined {
-  return nameOf(
-    (parameter["typeAnnotation"]?.["typeAnnotation"] as Node)?.["typeName"] as Node | undefined,
-  );
+  return nameOf(fieldNode(parameter, "typeAnnotation", "typeAnnotation", "typeName"));
 }
 
 async function pathExists(path: string): Promise<boolean> {
@@ -285,17 +290,18 @@ function mangle(text: string): string {
 function serviceHeaderOf(klass: Node): { serviceKey: string; namespace: string } | undefined {
   let found: { serviceKey: string; namespace: string } | undefined;
   walkAll(klass, (node) => {
-    if (found !== undefined || node["type"] !== "CallExpression") return;
+    if (found !== undefined || kindOf(node) !== "CallExpression") return;
     // oxc 把 `super(...)` 的 callee 建模成 `Super` 节点（不是 Identifier）。
-    if ((node["callee"] as Node)["type"] !== "Super") return;
-    const args = node["arguments"] as Node[];
-    const serviceKey: unknown = args[1]?.["value"];
+    if (kindOf(fieldNode(node, "callee") ?? node) !== "Super") return;
+    const args = fieldNodes(node, "arguments");
+    const serviceKey = fieldValue(args[1], "value");
     let namespace: unknown;
     const options = args[2];
-    if (options?.["type"] === "ObjectExpression") {
-      for (const property of options["properties"] as Node[]) {
-        if (nameOf(property["key"] as Node) === "namespace")
-          namespace = property["value"]?.["value"];
+    if (options !== undefined && kindOf(options) === "ObjectExpression") {
+      for (const property of fieldNodes(options, "properties")) {
+        if (nameOf(fieldNode(property, "key")) === "namespace") {
+          namespace = fieldValue(property, "value", "value");
+        }
       }
     }
     if (typeof serviceKey === "string") {
@@ -308,31 +314,40 @@ function serviceHeaderOf(klass: Node): { serviceKey: string; namespace: string }
 
 /** `@Remote('wire')` 的第一个字符串参数是 **wire 名**（缺省用方法名）；`@Remote({ mode: … })` 给载体。 */
 /** 一个方法上的 Remote 调用装饰器（`@Remote` / `@RemoteScope`）。 */
-interface RemoteMarker {
-  readonly kind: "direct" | "context";
-  /** `@RemoteScope` 的上下文 key。 */
-  readonly context?: string;
-  /** 导出方法名（`@Remote('name')` / `@RemoteScope('ctx', 'name')` 的字符串参数）。 */
-  readonly wireName?: string;
-  readonly mode: "direct" | "stream";
-}
+type RemoteMarker =
+  | {
+      readonly kind: "direct";
+      /** 导出方法名（`@Remote('name')` 的字符串参数）。 */
+      readonly wireName?: string;
+      readonly mode: "direct" | "stream";
+    }
+  | {
+      readonly kind: "context";
+      /** `@RemoteScope` 的上下文 key（receiver 的 wire 名是 `${key}Id`）。 */
+      readonly context: string;
+      /** 导出方法名（`@RemoteScope('ctx', 'name')` 的第二个字符串参数）。 */
+      readonly wireName?: string;
+      readonly mode: "direct" | "stream";
+    };
 
 /** 字符串字面量取值（`@Remote` / `@RemoteScope` 的参数）。 */
 function literalStringOf(node: Node | undefined): string | undefined {
   if (node === undefined) return undefined;
-  if (node["type"] === "Literal" && typeof node["value"] === "string") return node["value"];
-  if (node["type"] === "TemplateLiteral" && (node["expressions"] as unknown[]).length === 0) {
-    const cooked = (node["quasis"] as Node[] | undefined)?.[0]?.["value"]?.["cooked"];
-    return typeof cooked === "string" ? cooked : undefined;
+  if (kindOf(node) === "Literal") return fieldText(node, "value");
+  if (kindOf(node) === "TemplateLiteral" && fieldNodes(node, "expressions").length === 0) {
+    return fieldText(fieldNodes(node, "quasis")[0], "value", "cooked");
   }
   return undefined;
 }
 
 /** `@Remote` / `@RemoteScope` 的 options 对象里只取生成需要的 `mode`。 */
-function modeOfOptions(node: Node): "direct" | "stream" {
-  if (node["type"] !== "ObjectExpression") return "direct";
-  for (const property of node["properties"] as Node[]) {
-    if (nameOf(property["key"] as Node) === "mode" && property["value"]?.["value"] === "stream") {
+function modeOfOptions(node: Node | undefined): "direct" | "stream" {
+  if (node === undefined || kindOf(node) !== "ObjectExpression") return "direct";
+  for (const property of fieldNodes(node, "properties")) {
+    if (
+      nameOf(fieldNode(property, "key")) === "mode" &&
+      fieldValue(property, "value", "value") === "stream"
+    ) {
       return "stream";
     }
   }
@@ -360,7 +375,7 @@ function remoteMarkerOf(member: Node): RemoteMarker | undefined {
       }
       return { kind: "direct", wireName: name, mode: "direct" };
     }
-    return { kind: "direct", mode: modeOfOptions(args[0] as Node) };
+    return { kind: "direct", mode: modeOfOptions(args[0]) };
   };
   const scope = (expression: Node, args: Node[]): RemoteMarker => {
     if (args.length < 1 || args.length > 2) {
@@ -385,18 +400,19 @@ function remoteMarkerOf(member: Node): RemoteMarker | undefined {
     }
     return { kind: "context", context, wireName: name, mode: "direct" };
   };
-  for (const decorator of (member["decorators"] ?? []) as Node[]) {
-    const expression = decorator["expression"] as Node;
-    const decoratorName = nameOf((expression["callee"] ?? expression) as Node);
+  for (const decorator of fieldNodes(member, "decorators")) {
+    const expression = fieldNode(decorator, "expression");
+    if (expression === undefined) continue;
+    const decoratorName = nameOf(fieldNode(expression, "callee") ?? expression);
     let marker: RemoteMarker | undefined;
     if (decoratorName === "Remote") {
-      const args = ((expression["arguments"] ?? []) as Node[]).filter(
-        (argument) => argument["type"] !== "SpreadElement",
+      const args = fieldNodes(expression, "arguments").filter(
+        (argument) => kindOf(argument) !== "SpreadElement",
       );
       marker = remote(expression, args);
     } else if (decoratorName === "RemoteScope") {
-      const args = ((expression["arguments"] ?? []) as Node[]).filter(
-        (argument) => argument["type"] !== "SpreadElement",
+      const args = fieldNodes(expression, "arguments").filter(
+        (argument) => kindOf(argument) !== "SpreadElement",
       );
       marker = scope(expression, args);
     }
@@ -411,19 +427,17 @@ function remoteMarkerOf(member: Node): RemoteMarker | undefined {
 
 /** 声明面签名里的参数文本（源码切片，保留 `signal?: AbortSignal` 这类取消通道）。 */
 function signatureParametersOf(source: string, member: Node): string {
-  const params = (member["value"]?.["params"] ?? []) as Node[];
+  const params = fieldNodes(member, "value", "params");
   return params
     .map((parameter) => {
-      const start = parameter["start"] as number;
-      const end = parameter["end"] as number;
+      const start = fieldNumber(parameter, "start");
+      const end = fieldNumber(parameter, "end");
+      if (start === undefined || end === undefined) {
+        throw new Error(`参数缺位置信息：${String(parameterName(parameter))}`);
+      }
       const text = source.slice(start, end).replace(/\s+/gu, " ").trim();
       // 取消通道在声明面上是可选的（调用方可以不给），wire 上则整个不进参数表。
-      const isCancellation =
-        nameOf(
-          (parameter["typeAnnotation"]?.["typeAnnotation"] as Node)?.["typeName"] as
-            | Node
-            | undefined,
-        ) === "AbortSignal";
+      const isCancellation = typeNameOf(parameter) === "AbortSignal";
       return isCancellation && !text.includes("?") ? text.replace(":", "?:") : text;
     })
     .join(", ");
@@ -439,16 +453,20 @@ function acceptsUndefined(parameter: { type: Node | undefined; optional: boolean
 
 function includesUndefined(node: Node | undefined): boolean {
   if (node === undefined) return false;
-  switch (node["type"] as string) {
+  switch (kindOf(node)) {
     case "TSUndefinedKeyword":
       return true;
     case "TSParenthesizedType":
-      return includesUndefined(node["typeAnnotation"] as Node | undefined);
+      return includesUndefined(fieldNode(node, "typeAnnotation"));
     case "TSUnionType":
-      return (node["types"] as Node[]).some((part) => includesUndefined(part));
-    default:
+      return fieldNodes(node, "types").some((part) => includesUndefined(part));
+    // 没有判别值的节点（`kindOf` 是 `string | undefined`）。
+    case undefined:
       return false;
   }
+  // 其余 AST 节点都不含 `undefined`：`kindOf` 是开放的 `string`，兜底放在 switch 之后
+  //（`default` 会让「新增一档要处理」漏掉时静默走同一条路）。
+  return false;
 }
 
 /** 参数的 schema：可选参数（`options?`）在 wire 上是 `undefined | T`，`undefined` 排最前。 */
@@ -470,11 +488,11 @@ function remoteMethodsOf(klass: Node, source: string, tables: ContextTables): Re
   const lookupByHost = new Map(
     [...tables.lookups].map(([key, entry]) => [entry.hostType, { key, ...entry }]),
   );
-  for (const member of (klass["body"]?.["body"] ?? []) as Node[]) {
-    if (member["type"] !== "MethodDefinition") continue;
+  for (const member of fieldNodes(klass, "body", "body")) {
+    if (kindOf(member) !== "MethodDefinition") continue;
     const marker = remoteMarkerOf(member);
     if (marker === undefined) continue;
-    const declaredParameters = (member["value"]?.["params"] ?? []) as Node[];
+    const declaredParameters = fieldNodes(member, "value", "params");
     // 取消通道（上游 1164-1175）：名字 `signal` 与全局 `AbortSignal` 必须成对出现，且必须是最后一个参数。
     const isCancellation = (parameter: Node): boolean => typeNameOf(parameter) === "AbortSignal";
     for (const [index, parameter] of declaredParameters.entries()) {
@@ -494,7 +512,7 @@ function remoteMethodsOf(klass: Node, source: string, tables: ContextTables): Re
       .filter((parameter) => !isCancellation(parameter))
       .map((parameter, index) => ({
         name: parameterName(parameter) ?? `arg${String(index)}`,
-        type: parameter["typeAnnotation"]?.["typeAnnotation"] as Node | undefined,
+        type: fieldNode(parameter, "typeAnnotation", "typeAnnotation"),
         optional: parameter["optional"] === true,
         node: parameter,
       }));
@@ -550,7 +568,7 @@ function remoteMethodsOf(klass: Node, source: string, tables: ContextTables): Re
     let scope: string | undefined;
     let scopeIdType: string | undefined;
     if (marker.kind === "context") {
-      const context = marker.context as string;
+      const context = marker.context;
       const entry = tables.contexts.get(context);
       if (entry === undefined) {
         throw new Error(`@RemoteScope('${context}') 没有 TypertContextMap 条目`);
@@ -560,9 +578,9 @@ function remoteMethodsOf(klass: Node, source: string, tables: ContextTables): Re
       scope = context;
       scopeIdType = entry.idType;
     } else if (lookupHits.size === 1) {
-      const [, hit] = [...lookupHits][0] as [Node, { key: string; idType: string }];
-      const context = tables.contexts.get(hit.key);
-      if (context !== undefined) {
+      const hit = [...lookupHits.values()][0];
+      const context = hit === undefined ? undefined : tables.contexts.get(hit.key);
+      if (hit !== undefined && context !== undefined) {
         // 上游要求 scope 的 wire 类型与 lookup 的 wire 类型是同一个符号。
         if (context.idType !== hit.idType) {
           throw new Error(
@@ -573,14 +591,14 @@ function remoteMethodsOf(klass: Node, source: string, tables: ContextTables): Re
         scopeIdType = hit.idType;
       }
     }
-    const implementation = String(nameOf(member["key"] as Node) ?? "");
+    const implementation = nameOf(fieldNode(member, "key")) ?? "";
     const method = marker.wireName ?? implementation;
     methods.push({
       method,
       ...(method === implementation ? {} : { implementation }),
       mode: marker.mode,
       invocation: marker.kind,
-      ...(marker.context === undefined ? {} : { context: marker.context }),
+      ...(marker.kind === "context" ? { context: marker.context } : {}),
       ...(scope === undefined ? {} : { scope }),
       ...(scope === undefined || scopeIdType === undefined
         ? {}
@@ -589,8 +607,8 @@ function remoteMethodsOf(klass: Node, source: string, tables: ContextTables): Re
       parameters,
       ...(cancellation === undefined
         ? {}
-        : { cancellation: String(parameterName(cancellation) ?? "signal") }),
-      result: member["value"]?.["returnType"]?.["typeAnnotation"] as Node | undefined,
+        : { cancellation: parameterName(cancellation) ?? "signal" }),
+      result: fieldNode(member, "value", "returnType", "typeAnnotation"),
       node: member,
     });
   }
@@ -600,20 +618,18 @@ function remoteMethodsOf(klass: Node, source: string, tables: ContextTables): Re
 /** 服务类：`extends TypertRemoteService`。 */
 function servicesOf(file: ParsedFile, tables: ContextTables): RemoteService[] {
   const found: RemoteService[] = [];
-  for (const statement of file.program["body"] as Node[]) {
+  for (const statement of fieldNodes(file.program, "body")) {
     // `export class X` / `export default class X` / 裸 `class X` 三种都要认。
     const declaration = unwrapExport(statement);
-    if (declaration["type"] !== "ClassDeclaration") continue;
+    if (kindOf(declaration) !== "ClassDeclaration") continue;
     const methods = remoteMethodsOf(declaration, file.source, tables);
     if (methods.length === 0) continue;
     const header = serviceHeaderOf(declaration);
     if (header === undefined) continue;
+    const className = nameOf(fieldNode(declaration, "id")) ?? "";
     found.push({
-      className: String(nameOf(declaration["id"] as Node) ?? ""),
-      exportName:
-        statement["type"] === "ExportDefaultDeclaration"
-          ? "default"
-          : String(nameOf(declaration["id"] as Node) ?? ""),
+      className,
+      exportName: kindOf(statement) === "ExportDefaultDeclaration" ? "default" : className,
       docNode: statement,
       classNode: declaration,
       serviceKey: header.serviceKey,
@@ -653,9 +669,9 @@ async function clientFacingPackages(
   }
   for (const file of clientFiles) {
     const parsed = await parseFile(file);
-    for (const statement of parsed.program["body"] as Node[]) {
-      if (statement["type"] !== "ImportDeclaration") continue;
-      const specifier = statement["source"]?.["value"];
+    for (const statement of fieldNodes(parsed.program, "body")) {
+      if (kindOf(statement) !== "ImportDeclaration") continue;
+      const specifier = fieldValue(statement, "source", "value");
       if (typeof specifier !== "string" || !specifier.startsWith("@")) continue;
       const name = specifier.split("/").slice(0, 2).join("/");
       if (names.has(name)) result.add(name);
@@ -695,10 +711,8 @@ async function filesUnder(root: string): Promise<string[]> {
 /** 包是否有 client 半：`src/client/` 目录或清单里的 `dsh.client` 声明。 */
 async function clientHalfOf(pkgDir: string): Promise<boolean> {
   try {
-    const manifest = JSON.parse(await readFile(join(pkgDir, "package.json"), "utf8")) as {
-      dsh?: { client?: unknown };
-    };
-    return typeof manifest.dsh?.client === "object" && manifest.dsh.client !== null;
+    const manifest = await readManifest(join(pkgDir, "package.json"));
+    return fieldNode(manifest, "dsh", "client") !== undefined;
   } catch {
     return false;
   }
@@ -725,10 +739,8 @@ export async function generateTypert(options: GenerateOptions): Promise<Generate
   const discovered: { name: string; root: string }[] = [];
   for (const pkgDir of await packageDirs(options.upstreamRoot)) {
     try {
-      const manifest = JSON.parse(await readFile(join(pkgDir, "package.json"), "utf8")) as {
-        name?: string;
-      };
-      if (manifest.name !== undefined) discovered.push({ name: manifest.name, root: pkgDir });
+      const name = fieldText(await readManifest(join(pkgDir, "package.json")), "name");
+      if (name !== undefined) discovered.push({ name, root: pkgDir });
     } catch {
       // 没有清单的目录不是包
     }
@@ -777,8 +789,7 @@ export async function generateTypert(options: GenerateOptions): Promise<Generate
   for (const pkgDir of await packageDirs(options.upstreamRoot)) {
     let name: string | undefined;
     try {
-      name = (JSON.parse(await readFile(join(pkgDir, "package.json"), "utf8")) as { name?: string })
-        .name;
+      name = fieldText(await readManifest(join(pkgDir, "package.json")), "name");
     } catch {
       continue;
     }
@@ -877,7 +888,7 @@ export function renderRemoteClient(
       collectOwners(resultContext.referenced, index, typeRefs);
       flushNamedRemote(resultContext);
       const file = relative(upstreamRoot, service.file.path).split(sep).join("/");
-      const line = lineOf(service.file, (method.node["key"] as Node | undefined) ?? method.node);
+      const line = lineOf(service.file, fieldNode(method.node, "key") ?? method.node);
       descriptors.push(
         [
           "    {",
@@ -893,7 +904,7 @@ export function renderRemoteClient(
           // 普通 `@Remote` 是 direct，命中查找表的方法另记 scope。
           ...(method.invocation === "context"
             ? [
-                `      invocation: { kind: 'context', context: '${String(method.context)}', wire: '${String(method.scopeWire ?? `${String(method.context)}Id`)}' },`,
+                `      invocation: { kind: 'context', context: '${String(method.context)}', wire: '${method.scopeWire ?? `${String(method.context)}Id`}' },`,
               ]
             : ["      invocation: { kind: 'direct' },"]),
           ...(method.invocation === "direct" && method.scope !== undefined
@@ -1014,7 +1025,7 @@ export function renderRemoteClient(
   }
   // 末尾照上游留一个空行。
   lines.push("}", "", "");
-  return `${lines.join("\n")}`;
+  return lines.join("\n");
 }
 
 /** 声明面签名：direct 走 `Promise<RemoteResult<T>>`，stream 走 `RemoteStreamHandle<T, never>`。 */
@@ -1042,25 +1053,22 @@ function signatureFor(
 
 function returnInnerOf(type: Node | undefined, source: string): string {
   if (type === undefined) return "void";
-  if (type["type"] === "TSTypeReference") {
-    const name = nameOf(type["typeName"] as Node);
+  if (kindOf(type) === "TSTypeReference") {
+    const name = nameOf(fieldNode(type, "typeName"));
     const args = typeArgumentsOf(type);
     if ((name === "Promise" || name === "AsyncIterable") && args.length >= 1) {
-      return typeTextOf(args[0] as Node, source);
+      return typeTextOf(args[0], source);
     }
   }
   return typeTextOf(type, source);
 }
 
 /** 类型节点 → 源码文本（声明面签名里保留原样，如 `ProductEvent` / `boolean`）。 */
-function typeTextOf(node: Node, source: string): string {
-  if (typeof node["start"] === "number" && typeof node["end"] === "number") {
-    return source
-      .slice(node["start"] as number, node["end"] as number)
-      .replace(/\s+/gu, " ")
-      .trim();
-  }
-  return "unknown";
+function typeTextOf(node: Node | undefined, source: string): string {
+  const start = fieldNumber(node, "start");
+  const end = fieldNumber(node, "end");
+  if (start === undefined || end === undefined) return "unknown";
+  return source.slice(start, end).replace(/\s+/gu, " ").trim();
 }
 
 function collectOwners(
@@ -1172,7 +1180,7 @@ export function renderHostArtifact(
       typeNamesOf.set(method.node, referenced);
       const file = relative(upstreamRoot, service.file.path).split(sep).join("/");
       // 位置指方法名（不是装饰器），形态是 JSON 字面量（键带引号、无空格）。
-      const line = lineOf(service.file, (method.node["key"] as Node | undefined) ?? method.node);
+      const line = lineOf(service.file, fieldNode(method.node, "key") ?? method.node);
       invocations.push(
         [
           "    {",
@@ -1190,7 +1198,7 @@ export function renderHostArtifact(
           // 普通 `@Remote` 是 direct，命中查找表的方法另记 scope。
           ...(method.invocation === "context"
             ? [
-                `      invocation: { kind: 'context', context: '${String(method.context)}', wire: '${String(method.scopeWire ?? `${String(method.context)}Id`)}' },`,
+                `      invocation: { kind: 'context', context: '${String(method.context)}', wire: '${method.scopeWire ?? `${String(method.context)}Id`}' },`,
               ]
             : ["      invocation: { kind: 'direct' },"]),
           ...(method.invocation === "direct" && method.scope !== undefined
@@ -1278,15 +1286,15 @@ export function renderHostArtifact(
 
 /** 具名类型引用 → `<所属包出口>#<类型名>`（wire 上用类型符号标记编解码面）；内联类型返回 undefined。 */
 function typeSymbolOf(type: Node | undefined, index: SchemaIndex): string | undefined {
-  if (type === undefined || type["type"] !== "TSTypeReference") return undefined;
+  if (type === undefined || kindOf(type) !== "TSTypeReference") return undefined;
   const args = typeArgumentsOf(type);
   // `Promise<T>` / `AsyncIterable<T>`（stream 方法的返回）解包后再看：wire 上的类型就是 T。
-  const outer = nameOf(type["typeName"] as Node);
+  const outer = nameOf(fieldNode(type, "typeName"));
   if ((outer === "Promise" || outer === "AsyncIterable") && args.length === 1) {
     return typeSymbolOf(args[0], index);
   }
   if (args.length > 0) return undefined;
-  const name = nameOf(type["typeName"] as Node);
+  const name = nameOf(fieldNode(type, "typeName"));
   if (name === undefined) return undefined;
   const declared = index.get(name);
   return declared === undefined ? undefined : `${declared.owner}#${name}`;
@@ -1294,16 +1302,13 @@ function typeSymbolOf(type: Node | undefined, index: SchemaIndex): string | unde
 
 /** 某个包目录 + 声明文件 → `<包名><出口子路径>`（wire 的类型符号用它）。 */
 async function ownerFor(pkgDir: string, file: string): Promise<string | undefined> {
-  let manifest: { name?: string; exports?: Record<string, unknown> } | undefined;
+  let manifest: Node;
   try {
-    manifest = JSON.parse(await readFile(join(pkgDir, "package.json"), "utf8")) as {
-      name?: string;
-      exports?: Record<string, unknown>;
-    };
+    manifest = await readManifest(join(pkgDir, "package.json"));
   } catch {
     return undefined;
   }
-  const name = manifest.name;
+  const name = fieldText(manifest, "name");
   if (name === undefined) return undefined;
   // 声明文件在声明树里，包目录在上游，两者不共享前缀：按 `src/` 之后的尾部当包内路径。
   const sourceIndex = file.lastIndexOf(`${sep}src${sep}`);
@@ -1315,14 +1320,13 @@ async function ownerFor(pkgDir: string, file: string): Promise<string | undefine
           .split(sep)
           .join("/")}`;
   let subpath = "";
-  for (const [key, value] of Object.entries(manifest.exports ?? {})) {
+  for (const [key, value] of Object.entries(fieldNode(manifest, "exports") ?? {})) {
     // 出口值是字符串或条件对象（`{ types, default }`）两种形态。
     const resolved =
       typeof value === "string"
         ? value
-        : value !== null && typeof value === "object"
-          ? ((value as Record<string, unknown>)["default"] ??
-            (value as Record<string, unknown>)["types"])
+        : isRecord(value)
+          ? (value["default"] ?? value["types"])
           : undefined;
     if (key === "./package.json" || typeof resolved !== "string") continue;
     const target = resolved.replace(/\.ts$/u, "");
@@ -1428,13 +1432,14 @@ export async function packageSurfaces(
       }
       table.set(name, entry);
     };
-    for (const statement of parsed.program["body"] as Node[]) {
-      if (statement["type"] === "ExportDefaultDeclaration") {
-        const declaration = statement["declaration"] as Node;
+    for (const statement of fieldNodes(parsed.program, "body")) {
+      const kind = kindOf(statement);
+      if (kind === "ExportDefaultDeclaration") {
+        const declaration = fieldNode(statement, "declaration") ?? statement;
         // `export default Service` / `export default class …`：引用形态要看它在本文件里的声明。
-        const referenced = nameOf((declaration["typeName"] ?? declaration) as Node);
+        const referenced = nameOf(fieldNode(declaration, "typeName") ?? declaration);
         const resolved =
-          declaration["type"] === "TSTypeReference" || declaration["type"] === "Identifier"
+          kindOf(declaration) === "TSTypeReference" || kindOf(declaration) === "Identifier"
             ? declarationIn(parsed.program, String(referenced))
             : declaration;
         put("default", {
@@ -1444,21 +1449,21 @@ export async function packageSurfaces(
         });
         continue;
       }
-      if (statement["type"] === "ExportAllDeclaration") {
-        const target = await resolveRelative(file, statement["source"]?.["value"]);
+      if (kind === "ExportAllDeclaration") {
+        const target = await resolveRelative(file, fieldValue(statement, "source", "value"));
         if (target !== undefined) await collect(pkgName, target, seen);
         continue;
       }
-      if (statement["type"] !== "ExportNamedDeclaration") continue;
-      const source = statement["source"]?.["value"];
-      const specifiers = (statement["specifiers"] ?? []) as Node[];
+      if (kind !== "ExportNamedDeclaration") continue;
+      const source = fieldValue(statement, "source", "value");
+      const specifiers = fieldNodes(statement, "specifiers");
       if (typeof source === "string") {
         const target = await resolveRelative(file, source);
         if (target === undefined) continue;
         // 再导出：在目标文件里找被导出的名字（它自己可能也只是再导出，所以走递归）。
         for (const specifier of specifiers) {
-          const local = nameOf(specifier["local"] as Node);
-          const exported = nameOf(specifier["exported"] as Node) ?? local;
+          const local = nameOf(fieldNode(specifier, "local"));
+          const exported = nameOf(fieldNode(specifier, "exported")) ?? local;
           if (local === undefined || exported === undefined) continue;
           // 目标文件里的名字：`export { A as B } from './x'` 里 A 是目标侧的名字，
           // 但不同解析器对 `local` / `exported` 的落位有出入，两边都试。
@@ -1472,9 +1477,9 @@ export async function packageSurfaces(
         }
         continue;
       }
-      const declaration = statement["declaration"] as Node | null | undefined;
-      if (declaration !== undefined && declaration !== null) {
-        const declaredName = nameOf(declaration["id"] as Node);
+      const declaration = fieldNode(statement, "declaration");
+      if (declaration !== undefined) {
+        const declaredName = nameOf(fieldNode(declaration, "id"));
         if (declaredName !== undefined) {
           put(declaredName, {
             node: declaration,
@@ -1486,8 +1491,8 @@ export async function packageSurfaces(
       }
       // `export { A as B }`（本地别名）：A 就住在同一个文件里。
       for (const specifier of specifiers) {
-        const local = nameOf(specifier["local"] as Node);
-        const exported = nameOf(specifier["exported"] as Node) ?? local;
+        const local = nameOf(fieldNode(specifier, "local"));
+        const exported = nameOf(fieldNode(specifier, "exported")) ?? local;
         if (local === undefined || exported === undefined) continue;
         const declared = declarationIn(parsed.program, local);
         if (declared !== undefined) {
@@ -1505,9 +1510,9 @@ export async function packageSurfaces(
     for (const file of await sourceFiles(pkg.root)) {
       const parsed = await parseFile(file);
       const table = new Map<string, AliasEntry>();
-      for (const statement of parsed.program["body"] as Node[]) {
-        if (statement["type"] !== "ImportDeclaration") continue;
-        const source = statement["source"]?.["value"];
+      for (const statement of fieldNodes(parsed.program, "body")) {
+        if (kindOf(statement) !== "ImportDeclaration") continue;
+        const source = fieldValue(statement, "source", "value");
         if (typeof source !== "string") continue;
         // 跨包导入用包名当目标；同包的相对导入（`import { A as B } from './types.ts'`）记文件路径，
         // 解析时顺着那个文件找导出。
@@ -1516,17 +1521,17 @@ export async function packageSurfaces(
           : ((await resolveRelative(file, source)) ?? undefined);
         if (target === undefined) continue;
         const isPackage = byName.has(target);
-        for (const specifier of (statement["specifiers"] ?? []) as Node[]) {
-          const local = nameOf(specifier["local"] as Node);
+        for (const specifier of fieldNodes(statement, "specifiers")) {
+          const local = nameOf(fieldNode(specifier, "local"));
           if (local === undefined) continue;
-          if (specifier["type"] === "ImportNamespaceSpecifier") {
+          if (kindOf(specifier) === "ImportNamespaceSpecifier") {
             if (isPackage) table.set(local, { pkg: target, name: "*", namespace: true });
             continue;
           }
           const imported =
-            specifier["type"] === "ImportDefaultSpecifier"
+            kindOf(specifier) === "ImportDefaultSpecifier"
               ? "default"
-              : (nameOf(specifier["imported"] as Node) ?? local);
+              : (nameOf(fieldNode(specifier, "imported")) ?? local);
           if (isPackage) {
             table.set(local, { pkg: target, name: imported });
             continue;
@@ -1550,8 +1555,8 @@ export async function packageSurfaces(
 
 /** 声明在源码里的原文切片。 */
 function sliceOf(source: string, node: Node): string {
-  const start = node["start"] as number | undefined;
-  const end = node["end"] as number | undefined;
+  const start = fieldNumber(node, "start");
+  const end = fieldNumber(node, "end");
   return start === undefined || end === undefined ? "" : source.slice(start, end);
 }
 
@@ -1593,13 +1598,13 @@ async function exportedNode(
   const parsed = await parseFile(file);
   const direct = declarationIn(parsed.program, name);
   if (direct !== undefined) return { node: direct, file, text: sliceOf(parsed.source, direct) };
-  for (const statement of parsed.program["body"] as Node[]) {
-    if (statement["type"] !== "ExportNamedDeclaration") continue;
-    const source = statement["source"]?.["value"];
-    if (typeof source !== "string") continue;
-    const forwards = ((statement["specifiers"] ?? []) as Node[]).some((specifier) => {
-      const local = nameOf(specifier["local"] as Node);
-      const exported = nameOf(specifier["exported"] as Node) ?? local;
+  for (const statement of fieldNodes(parsed.program, "body")) {
+    if (kindOf(statement) !== "ExportNamedDeclaration") continue;
+    const source = fieldText(statement, "source", "value");
+    if (source === undefined) continue;
+    const forwards = fieldNodes(statement, "specifiers").some((specifier) => {
+      const local = nameOf(fieldNode(specifier, "local"));
+      const exported = nameOf(fieldNode(specifier, "exported")) ?? local;
       return local === name || exported === name;
     });
     if (!forwards) continue;
@@ -1617,10 +1622,11 @@ function declarationIn(program: Node, name: string): Node | undefined {
   // wire 面要类型，类型优先。
   let found: Node | undefined;
   let foundType = false;
-  for (const statement of program["body"] as Node[]) {
-    if (statement["type"] === "ExportNamedDeclaration" && statement["declaration"] != null) {
-      const declaration = statement["declaration"] as Node;
-      if (declaration["id"] != null && nameOf(declaration["id"] as Node) === name) {
+  for (const statement of fieldNodes(program, "body")) {
+    if (kindOf(statement) === "ExportNamedDeclaration") {
+      const declaration = fieldNode(statement, "declaration");
+      if (declaration === undefined) continue;
+      if (nameOf(fieldNode(declaration, "id")) === name) {
         if (!foundType || isTypeDeclaration(declaration)) {
           found = declaration;
           foundType = isTypeDeclaration(declaration);
@@ -1629,8 +1635,8 @@ function declarationIn(program: Node, name: string): Node | undefined {
       continue;
     }
     // 只有带 `id` 的声明才算（`export default …`、`import …` 这些没有 id）。
-    const declaration = statement as Node;
-    if (declaration["id"] !== undefined && nameOf(declaration["id"] as Node) === name) {
+    const declaration = statement;
+    if (nameOf(fieldNode(declaration, "id")) === name) {
       if (!foundType || isTypeDeclaration(declaration)) {
         found = declaration;
         foundType = isTypeDeclaration(declaration);
@@ -1641,7 +1647,7 @@ function declarationIn(program: Node, name: string): Node | undefined {
 }
 
 function lineOf(file: ParsedFile, node: Node): { line: number; column: number } {
-  const start = typeof node["start"] === "number" ? (node["start"] as number) : 0;
+  const start = fieldNumber(node, "start") ?? 0;
   const before = file.source.slice(0, start).split("\n");
   return { line: before.length, column: (before.at(-1)?.length ?? 0) + 1 };
 }

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "@morlay/zephyr/testing";
-import { type Node, parseSource, walkAll } from "../ast.ts";
+import { fieldNodes, kindOf, type Node, parseSource, walkAll } from "../ast.ts";
 import { reflectModel } from "../reflection.ts";
 
 // 包反射：JSDoc → description / summary / tags，成员签名与类型声明照原文。
@@ -30,10 +30,13 @@ function classOf(source: string): {
   let klass: Node | undefined;
   let method: Node | undefined;
   walkAll(file.program, (node) => {
-    if (klass === undefined && node["type"] === "ClassDeclaration") klass = node;
-    if (method === undefined && node["type"] === "MethodDefinition") method = node;
+    if (klass === undefined && kindOf(node) === "ClassDeclaration") klass = node;
+    if (method === undefined && kindOf(node) === "MethodDefinition") method = node;
   });
-  return { file, klass: klass as Node, method: method as Node };
+  if (klass === undefined || method === undefined) {
+    throw new Error("fixture 里没有类或方法：检查 SOURCE");
+  }
+  return { file, klass, method };
 }
 
 describe("包反射", () => {
@@ -43,7 +46,7 @@ describe("包反射", () => {
       [
         {
           file,
-          docNode: (file.program["body"]?.[0] as Node) ?? klass,
+          docNode: fieldNodes(file.program, "body")[0] ?? klass,
           classNode: klass,
           exportName: "DemoService",
           serviceKey: "demoService",

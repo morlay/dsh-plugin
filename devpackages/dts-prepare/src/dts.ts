@@ -4,7 +4,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { rolldown } from "rolldown";
 import { dts } from "rolldown-plugin-dts";
 
-// 声明产物分两步拼出来：一步是**全仓一次**的类型图——`dts-project.ts` 让 tsgo 扫宿主 / client 两叶，
+// 声明产物分两步拼出来：一步是**全仓一次**的类型图——`generateWorkspaceDts` 拿根 `tsconfig.json` 扫一遍，
 // 声明树落在 `<root>/target/dts/`；另一步就是这里——按路径取某个包那份声明、合并成单文件。
 //
 // 为什么拆开：`rolldown-plugin-dts` 默认给**每个包各建一次类型图**（实测单包 dts 4.8s，占该包构建 82%），
@@ -58,9 +58,8 @@ export async function emitDts(options: EmitDtsOptions): Promise<void> {
     // 默认的 tree-shaking 会把它删掉，消费方的 `declare module` 合并就落空了。
     plugins: [dts({ dtsInput: true, cwd: dtsCwd, sideEffects: true })],
   });
-  const outDir = isAbsolute(options.outDir ?? "dist")
-    ? (options.outDir as string)
-    : join(cwd, options.outDir ?? "dist");
+  const declaredOutDir = options.outDir ?? "dist";
+  const outDir = isAbsolute(declaredOutDir) ? declaredOutDir : join(cwd, declaredOutDir);
   try {
     await bundle.write({
       dir: outDir,
@@ -80,111 +79,155 @@ export async function emitDts(options: EmitDtsOptions): Promise<void> {
   }
 }
 
-const UPSTREAM_SRC = [
+// 声明树的 include 是**少数几条 glob**，覆盖范围由 `pnpm ls -r` 的包清单**校验**：
+// 那是「仓里有哪些包」的权威答案，不在这里另抄一份，也不手解析 `pnpm-workspace.yaml`
+// （YAML 有 `!` tag / 行内数组 / 引号等写法，手解析迟早静默漏包）。
+//
+// 为什么要校验而不是直接信 glob：`vendor/deepseek-harness/vendor/im/*` 那五个包一度漏在 glob 里，
+// 而 `experimental/im` 的声明 import 着它们的类型——漏了不报错，只是静默留一批解析不到的 import。
+// 现在任何不在 glob 覆盖内的包都会让这一步直接抛错，报出是哪个包。
+//
+// 为什么不是直接用根配置的 `include: ["**/*"]`：那会把 `apps/*/target` 下的源码副本（几百份第三方
+// 源码，进 program 会让 tsgolint panic）、`tests/fixtures` 里的假包、`.agents/skills` 的执行器一并拖进来——
+// 后两者产出的声明没有任何消费方。所以这里是**收窄**根口径，不是另一套口径。
+const DTS_INCLUDE = [
+  "packages/*/*/src/**/*",
+  "devpackages/*/src/**/*",
+  "apps/*/src/**/*",
   "vendor/deepseek-harness/packages/*/*/src/**/*",
   "vendor/deepseek-harness/vendor/*/src/**/*",
+  // 上游二级 vendor 布局（`vendor/im/{core,element,adapter-*,markdown}`）：`vendor/*` 只到 `im/` 那一层，
+  // 而 `im/` 自己没有 `src/`，所以这几个包要单独一条。
+  "vendor/deepseek-harness/vendor/im/*/src/**/*",
   "vendor/deepseek-harness/native/*/packages/*/src/**/*",
 ] as const;
 
-// 两个 face 的扫描范围：宿主含全部产品源码（排除 client 半），client 只含 client 半——两半的 cordis Context
-// 会在同一个 program 里合并同一批键，一个 program 看不了两边。
-const FACES = {
-  host: {
-    include: ["packages/*/*/src/**/*", "devpackages/*/src/**/*", ...UPSTREAM_SRC],
-    // bundle 包的浏览器半是固定文件 `src/dsh-bundle.client.ts`（不在 `src/client/` 下），
-    // 按同一套面划分放给 client：宿主 face 不扫浏览器代码。
-    exclude: ["**/src/client/**", "**/src/dsh-bundle.client.ts", "**/__tests__/**"],
-  },
-  client: {
-    include: [
-      "packages/*/*/src/client/**/*",
-      "packages/*/*/src/dsh-bundle.client.ts",
-      "vendor/deepseek-harness/packages/*/*/src/client/**/*",
-      "vendor/deepseek-harness/vendor/*/src/client/**/*",
-    ],
-    exclude: ["**/__tests__/**"],
-  },
-} as const;
+// 测试文件不进声明树：它们的推断类型常指向 vitest / 测试夹具里的私有类型，写不出具名引用（TS2883）。
+const DTS_EXCLUDE = ["**/__tests__/**"] as const;
 
-/** 全仓声明生成（一步）：tsgo 按两个 face 各扫一次，声明树落 `target/dts`，供 `emitDts` 与 typert 生成取用。 */
+/**
+ * 把 `DTS_INCLUDE` 补成相对临时配置目录的路径，并先用 `pnpm ls -r` 的包清单校验它没漏包。
+ *
+ * 只校验「有 `src/` 的包」：`native/*` 预编译包、纯配置包没有源码面，本来就不出声明，
+ * 不该因为它们的路径形状不在 glob 覆盖内就报错。
+ *
+ * @param root - 仓库根。
+ * @param configDir - 临时配置所在目录（`include` 按它解析）。
+ * @returns 可直接写进临时配置的 include 模式。
+ * @throws `DTS_INCLUDE` 有包没覆盖到时（报出漏了哪些包）。
+ */
+async function workspaceSrcPatterns(root: string, configDir: string): Promise<string[]> {
+  const packages = await listWorkspacePackages(root);
+  const uncovered = packages.filter((dir) => ! DTS_INCLUDE.some((glob) => matchesGlob(dir, glob)));
+  if (uncovered.length > 0) {
+    const names = uncovered.join(", ");
+    throw new Error(`DTS_INCLUDE 漏了 ${String(uncovered.length)} 个 workspace 包：${names}`);
+  }
+  const prefix = relative(configDir, root).split(sep).join("/");
+  return DTS_INCLUDE.map((glob) => (prefix === "" ? glob : `${prefix}/${glob}`));
+}
+
+/**
+ * `pnpm ls -r --depth -1 --json` 给出的 workspace 包目录（相对仓库根）。
+ * @param root - 仓库根。
+ * @returns 包目录列表，如 `vendor/deepseek-harness/vendor/im/core`。
+ */
+async function listWorkspacePackages(root: string): Promise<string[]> {
+  const raw = await runCapture("pnpm", ["ls", "-r", "--depth", "-1", "--json"], root);
+  const listed: { path: string }[] = JSON.parse(raw);
+  const dirs = listed
+    .map((entry) => relative(root, entry.path).split(sep).join("/"))
+    .filter((dir) => dir !== "" && ! dir.startsWith(".."));
+  // 只留有源码面的包：`native/*` 预编译包、纯配置包没有 `src/`，本来就没有声明可出。
+  const withSrc = await Promise.all(
+    dirs.map(async (dir) => ((await pathExists(join(root, dir, "src"))) ? dir : "")),
+  );
+  return withSrc.filter((dir) => dir !== "");
+}
+
+/**
+ * 判据：`dir` 是否落在某条 include glob 的前缀段里（只比目录前缀，不展开文件）。
+ * @param dir - 包目录（相对仓库根）。
+ * @param glob - `DTS_INCLUDE` 里的一条。
+ * @returns 是否被覆盖。
+ */
+function matchesGlob(dir: string, glob: string): boolean {
+  // glob 前缀段以 `src` 收尾，包目录本身不含 `src`，所以拿 `${dir}/src` 去比。
+  const head = glob.slice(0, glob.indexOf("/**"));
+  const pattern = head
+    .split("/")
+    .map((segment) => (segment === "*" ? "[^/]+" : segment.split(".").join("\\.")))
+    .join("/");
+  return new RegExp(`^${pattern}$`, "u").test(`${dir}/src`);
+}
+
+/**
+ * 全仓声明生成：拿根 `tsconfig.json` 扫一遍，声明树落 `target/dts`，供 `emitDts` 与 typert 生成取用。
+ *
+ * 临时配置只写 `include`/`exclude`（一个 `extends` 加两行），其余全部走根配置：
+ * `declaration`/`emitDeclarationOnly`/`noEmit`/`outDir`/`rootDir`/`paths` 根上都有，
+ * 实测逐项去掉都不会带来产物差异。
+ *
+ * @param root - 仓库根。
+ */
 export async function generateWorkspaceDts(root: string): Promise<void> {
   const outDir = dtsRootOf(root);
   await rm(outDir, { recursive: true, force: true });
-  for (const face of Object.keys(FACES) as (keyof typeof FACES)[]) {
-    const config = join(root, ".tmp", `dts-${face}.json`);
-    const base = relative(dirname(config), root).split(sep).join("/");
-    const under = (pattern: string): string => (base === "" ? pattern : `${base}/${pattern}`);
-    await mkdir(dirname(config), { recursive: true });
-    await writeFile(
-      config,
-      `${JSON.stringify(
-        {
-          // 根 `tsconfig.json` 就是仓库统一的 TS 口径（`devpackages/devkit` 已移除）。
-          extends: join(root, "tsconfig.json"),
-          compilerOptions: {
-            composite: false,
-            incremental: false,
-            declaration: true,
-            emitDeclarationOnly: true,
-            // 只要声明、不要诊断：这一步是产物生成，不是类型门禁（类型诊断归 `just lint` 的 oxlint）。
-            noCheck: true,
-            // 源文件之间用 `.ts` 扩展名互相引用（根 tsconfig 的 `allowImportingTsExtensions`），
-            // 生成的声明里要把它们改写掉。**只在这一层开**：放在根上会让 lint 的 `tsc` 报 TS2877
-            // （非相对路径的 `.ts` import 不会被改写）。
-            rewriteRelativeImportExtensions: true,
-            noEmit: false,
-            outDir,
-            rootDir: under("."),
-            // 声明生成要能把推断类型**写成具名引用**（否则 `tsc` 报「inferred type cannot be named
-            // without a reference to `AdaptedClass` / `Required` from node_modules/…」）。把 zephyr 的
-            // 两个出口指回源码面，它们就落在 `rootDir` 里、名字可达。
-            // TS 7 已移除 `baseUrl`，substitution 也只允许一个 `*`——所以这里是显式两条。
-            paths: {
-              "@morlay/zephyr": [under("packages/zephyr/zephyr/src/index.ts")],
-              "@morlay/zephyr/compat": [under("packages/zephyr/zephyr/src/compat/index.ts")],
-              // 上游有些包的 schema 推断类型里含 cosmokit 的 `Dict`，而 pnpm 布局下会解析到**嵌套**那份
-              // （`llm-deepseek-account/node_modules/@deepseek-ai/cosmokit`），TS 就写不出具名引用。
-              // 统一指回仓库里那一份。
-              "@deepseek-ai/cosmokit": [
-                under("vendor/deepseek-harness/vendor/cosmokit/src/index.ts"),
-              ],
-              // 同一类问题：`ctx.sessions` 的面里含 `SessionStore`，pnpm 布局下有的包按自己的
-              // `node_modules/@deepseek-ai/dsh-session` 解析，声明里就写不出具名引用（TS2883）。
-              "@deepseek-ai/dsh-session": [
-                under("vendor/deepseek-harness/packages/core/session/src/index.ts"),
-              ],
-              "@deepseek-ai/cosmokit/src/misc.ts": [
-                under("vendor/deepseek-harness/vendor/cosmokit/src/misc.ts"),
-              ],
-              // 同类问题：`ctx.uiSession.sessionStatus` 的面是上游 `ui-session-status` 的 `UiSessionStatus`，
-              // pnpm 布局下 client 半按嵌套那份解析，声明里就写不出具名引用（TS2883）。指回仓库里那一份。
-              "@deepseek-ai/dsh-client-ui-session-status": [
-                under("vendor/deepseek-harness/packages/client/ui-session-status/src/index.ts"),
-              ],
-              // 同一类问题：`dsh-permission` 的装配函数推断类型里含 `PresetSpec["sandbox"]`（上游 `SandboxMode`），
-              // 而 `@morlay/dsh-sandbox` 从 dependencies 移进 devDependencies 之后，声明里就写不出具名引用（TS2883）。
-              "@deepseek-ai/dsh-sandbox": [
-                under("vendor/deepseek-harness/packages/sandbox/sandbox/src/index.ts"),
-              ],
-              "@deepseek-ai/dsh-client-ui-session-status/client": [
-                under(
-                  "vendor/deepseek-harness/packages/client/ui-session-status/src/client/index.ts",
-                ),
-              ],
-            },
-          },
-          include: FACES[face].include.map(under),
-          exclude: FACES[face].exclude.map(under),
+  const config = join(root, ".tmp", "dts.json");
+  // 临时配置在 `.tmp/` 下：`extends` 的根配置里 `outDir`/`rootDir` 仍按**根配置所在目录**解析，
+  // 所以这两个不用在这里重写一遍。而 `include`/`exclude` 是按**本文件目录**解析的，得补上前缀。
+  const configDir = dirname(config);
+  const prefix = relative(configDir, root).split(sep).join("/");
+  const sub = (pattern: string): string => (prefix === "" ? pattern : `${prefix}/${pattern}`);
+  const includePatterns = await workspaceSrcPatterns(root, configDir);
+  await mkdir(configDir, { recursive: true });
+  await writeFile(
+    config,
+    `${JSON.stringify(
+      {
+        extends: join(root, "tsconfig.json"),
+        compilerOptions: {
+          // tsrs 扩展：只要 emit、不跑类型诊断。声明生成是产物步骤，类型门禁归 `just lint` 的 oxlint；
+          // 去掉它，这里会先撞上 800+ 个与声明无关的诊断（完整 face 上实测 exit 1）。
+          noCheck: true,
+          // 根配置开了 `composite` + `incremental`（配 `tsc -b` 的增量缓存）。这里是**一次性全量 emit**，
+          // 用不上增量，而且两者会在 `.tmp/` 旁留一份 `dts.tsbuildinfo`。两者必须成对关：
+          // 只关 `incremental`，tsc 报 TS6379（composite 不许关增量）；只关 `composite`，仍会写缓存。
+          composite: false,
+          incremental: false,
         },
-        null,
-        2,
-      )}\n`,
-    );
-    console.log(`[dts] ${face} face -> ${outDir}`);
-    // `tsrs` 是 tsc 的 Rust 移植（同版本线：`7.1.0-beta` ↔ `tsrs 7.1.0-beta.tsrs5`），CLI 与 `tsc` 同形。
-    // 声明生成是纯产物步骤（`noCheck`），不需要 JS 版 tsc 的诊断能力（类型诊断归 `just lint` 的 oxlint）。
-    await run("pnpm", ["exec", "tsrs", "-p", config], root);
-  }
+        include: includePatterns,
+        exclude: DTS_EXCLUDE.map(sub),
+      },
+      null,
+      2,
+    )}\n`,
+  );
+  console.log(`[dts] workspace -> ${outDir}`);
+  // `tsrs` 是 tsc 的 Rust 移植（同版本线：`7.1.0-beta` ↔ `tsrs 7.1.0-beta.tsrs5`），CLI 与 `tsc` 同形。
+  await run("pnpm", ["exec", "tsrs", "-p", config], root);
+}
+
+/**
+ * 跑一条命令并收它的 stdout（非零退出照样抛错）。
+ * @param command - 可执行文件。
+ * @param args - 参数。
+ * @param cwd - 工作目录。
+ * @returns stdout 全文。
+ */
+function runCapture(command: string, args: readonly string[], cwd: string): Promise<string> {
+  return new Promise((resolveCapture, rejectCapture) => {
+    const child = spawn(command, args, { cwd, stdio: ["ignore", "pipe", "inherit"] });
+    let stdout = "";
+    child.stdout.on("data", (chunk: string) => {
+      stdout += chunk;
+    });
+    child.on("error", rejectCapture);
+    child.on("close", (code) => {
+      if (code === 0) resolveCapture(stdout);
+      else rejectCapture(new Error(`命令失败: ${command} ${args.join(" ")}（exit ${String(code)}）`));
+    });
+  });
 }
 
 async function run(command: string, args: readonly string[], cwd: string): Promise<void> {
@@ -209,7 +252,7 @@ async function exists(path: string): Promise<boolean> {
 /**
  * 确保声明树在：**谁先到谁生成，其余等锁**。
  *
- * 声明树是"一次生成、全仓共用"（tsc 扫两个 face），但构建是**多包并行**的，所以这里用目录锁把它串起来：
+ * 声明树是"一次生成、全仓共用"，但构建是**多包并行**的，所以这里用目录锁把它串起来：
  * 第一个进入的包生成，其它包轮询等待，之后各自从 `target/dts` 取自己那份。
  *
  * 这样 `just build` 不必再有个"先编译声明"的前置步骤——构建自己会把这件事做掉。

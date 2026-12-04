@@ -1,8 +1,9 @@
 import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { join } from "node:path";
 import { onTestFinished } from "vitest";
 import { describe, expect, test } from "@morlay/zephyr/testing";
+import { fieldList, fieldText, type Node, readManifest } from "../ast.ts";
 import { buildSchemaIndex, newContext, zodOf } from "../schema.ts";
 import { generateTypert, packageSurfaces } from "../index.ts";
 
@@ -35,14 +36,8 @@ async function workspaceOf(fixture: string): Promise<{ upstreamRoot: string; dts
   };
   await copy(join(FIXTURES, fixture), upstreamRoot);
   // 声明树的布局与真实一致：`<dtsRoot>/vendor/upstream/packages/<组>/<包>/src/x.d.ts`
+  // fixture 的 packages/ 是两层（组/包），生成器只按目录扫，清单里的 workspaces 用不上。
   await copy(join(FIXTURES, fixture, "packages"), join(dtsRoot, "vendor", "upstream", "packages"));
-  const manifest = JSON.parse(await readFile(join(upstreamRoot, "package.json"), "utf8")) as Record<
-    string,
-    unknown
-  >;
-  // fixture 的 packages/ 是两层（组/包），补上清单里的 workspaces 形状（生成器只按目录扫）。
-  void manifest;
-  void relative;
   return { upstreamRoot, dtsRoot };
 }
 
@@ -59,10 +54,9 @@ describe("上游 fixtures", () => {
         .filter((entry) => entry.isDirectory())
         .map(async (entry) => {
           const root = join(upstreamRoot, "packages", entry.name);
-          const manifest = JSON.parse(await readFile(join(root, "package.json"), "utf8")) as {
-            name: string;
-          };
-          return { name: manifest.name, root };
+          const name = fieldText(await readManifest(join(root, "package.json")), "name");
+          if (name === undefined) throw new Error(`${root}: package.json 没有 name`);
+          return { name, root };
         }),
     );
     const surfaces = await packageSurfaces(discovered);
@@ -76,12 +70,11 @@ describe("上游 fixtures", () => {
         exports: surfaces.exports,
         aliases: surfaces.aliases,
       });
-      const node =
-        declared.node["body"]?.["body"] === undefined
-          ? declared.node
-          : { type: "TSTypeLiteral", members: declared.node["body"]["body"] as unknown };
+      // interface 的字段在 `body.body`：摊成 `TSTypeLiteral` 才和"逐类型语料"同形；没有 body 就原样展开。
+      const members = fieldList(declared.node, "body", "body");
+      const node: Node = members === undefined ? declared.node : { type: "TSTypeLiteral", members };
       try {
-        shapes[name] = zodOf(node as never, context);
+        shapes[name] = zodOf(node, context);
       } catch (error) {
         // 带上消息：只看 "<抛错>" 定位不到是哪条规则炸的。
         shapes[name] = `<抛错: ${error instanceof Error ? error.message : String(error)}>`;

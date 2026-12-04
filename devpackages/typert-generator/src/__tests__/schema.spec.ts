@@ -1,6 +1,6 @@
 import { onTestFinished } from "vitest";
 import { describe, expect, test } from "@morlay/zephyr/testing";
-import { type Node, parseSource, walkAll } from "../ast.ts";
+import { fieldNode, kindOf, type Node, parseSource, walkAll } from "../ast.ts";
 import { buildSchemaIndex, newContext, zodOf, type SchemaIndex } from "../schema.ts";
 
 // ts 2 schema 的规则表：每条规则一个片段，断言产物文本。AST 走真实的 oxc 解析，不手搓节点。
@@ -9,9 +9,11 @@ function typeNodeOf(source: string): Node {
   const file = parseSource("fixture.ts", `type X = ${source};`);
   let found: Node | undefined;
   walkAll(file.program, (node) => {
-    if (found === undefined && node["type"] === "TSTypeAliasDeclaration") found = node;
+    if (found === undefined && kindOf(node) === "TSTypeAliasDeclaration") found = node;
   });
-  return (found as Node)["typeAnnotation"] as Node;
+  const annotation = fieldNode(found, "typeAnnotation");
+  if (annotation === undefined) throw new Error(`类型注解没解析出来：${source}`);
+  return annotation;
 }
 
 function zod(source: string, index: SchemaIndex = new Map()): string {

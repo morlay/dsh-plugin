@@ -1,4 +1,4 @@
-import { type Node, type ParsedFile, jsDocOf } from "./ast.ts";
+import { type Node, type ParsedFile, fieldNode, fieldNodes, fieldNumber, jsDocOf } from "./ast.ts";
 import type { SchemaIndex, TypeDecl } from "./schema.ts";
 
 // 包反射（`TYPERT.model`）：给运行时与模型看的元数据——服务面、成员、签名、JSDoc 与相关类型声明。
@@ -80,9 +80,16 @@ function docOf(file: ParsedFile, node: Node): Doc {
 
 /** 方法签名：从装饰器到返回类型压平成一行（产物里就是这么写的）。 */
 function signatureOf(file: ParsedFile, method: Node): string {
-  const decorators = (method["decorators"] ?? []) as Node[];
-  const start = (decorators[0]?.["start"] ?? method["start"]) as number;
-  const end = ((method["value"]?.["returnType"] ?? method["value"]) as Node)["end"] as number;
+  const start =
+    fieldNumber(fieldNodes(method, "decorators")[0], "start") ?? fieldNumber(method, "start");
+  // 返回类型注解的起点在注解上、终点在它的最后一个节点上：没有返回注解时取方法值节点自己。
+  const end = fieldNumber(
+    fieldNode(method, "value", "returnType") ?? fieldNode(method, "value"),
+    "end",
+  );
+  if (start === undefined || end === undefined) {
+    throw new Error(`方法签名缺位置信息：${file.path}#${String(fieldNumber(method, "start"))}`);
+  }
   return file.source.slice(start, end).replace(/\s+/gu, " ").trim();
 }
 

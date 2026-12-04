@@ -1,4 +1,4 @@
-import { readFile, readdir, stat } from "node:fs/promises";
+import { readdir, stat } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
 
 async function pathExists(path: string): Promise<boolean> {
@@ -9,7 +9,21 @@ async function pathExists(path: string): Promise<boolean> {
     return false;
   }
 }
-import { isTypeDeclaration, type Node, nameOf, parseFile, typeArgumentsOf } from "./ast.ts";
+import {
+  fieldList,
+  fieldNode,
+  fieldNodes,
+  fieldNumber,
+  fieldText,
+  fieldValue,
+  isTypeDeclaration,
+  kindOf,
+  type Node,
+  nameOf,
+  parseFile,
+  readManifest,
+  typeArgumentsOf,
+} from "./ast.ts";
 
 // `ts 2 schema`：把 TypeScript 的**类型语法**翻成 zod 表达式文本。
 //
@@ -42,6 +56,22 @@ export type SchemaIndexOptions = {
   ownerOf?: (file: string) => Promise<string | undefined>;
 };
 
+/** 剥掉 `export` / `export default` 壳，拿到里面的声明节点；壳里没有声明就是语句自己。 */
+function unwrapExport(statement: Node): Node {
+  const kind = kindOf(statement);
+  if (kind === "ExportNamedDeclaration" || kind === "ExportDefaultDeclaration") {
+    return fieldNode(statement, "declaration") ?? statement;
+  }
+  return statement;
+}
+
+/** 两个节点之间的源码切片（位置缺失就是空串：声明树里的节点都有位置）。 */
+function sliceBetween(source: string, from: Node, to: Node): string {
+  const start = fieldNumber(from, "start");
+  const end = fieldNumber(to, "end");
+  return start === undefined || end === undefined ? "" : source.slice(start, end);
+}
+
 export async function buildSchemaIndex(
   dtsRoot: string,
   options: SchemaIndexOptions = {},
@@ -51,21 +81,11 @@ export async function buildSchemaIndex(
   for (const file of await dtsFiles(dtsRoot)) {
     const parsed = await parseFile(file);
     const owner = (await options.ownerOf?.(file)) ?? (await ownerOf(file, owners));
-    for (const statement of parsed.program["body"] as Node[]) {
-      const declaration =
-        statement["type"] === "ExportNamedDeclaration" && statement["declaration"] !== null
-          ? (statement["declaration"] as Node)
-          : statement["type"] === "ExportDefaultDeclaration"
-            ? (statement["declaration"] as Node)
-            : statement;
-      const name = nameOf(declaration["id"] as Node | undefined);
+    for (const statement of fieldNodes(parsed.program, "body")) {
+      const declaration = unwrapExport(statement);
+      const name = nameOf(fieldNode(declaration, "id"));
       if (name === undefined) continue;
-      if (
-        declaration["type"] === "TSInterfaceDeclaration" ||
-        declaration["type"] === "TSTypeAliasDeclaration" ||
-        declaration["type"] === "TSEnumDeclaration" ||
-        declaration["type"] === "ClassDeclaration"
-      ) {
+      if (isTypeDeclaration(declaration)) {
         // 同名类型可能出现在同包的多个声明文件里（`src/types.ts` 是定义、`src/control.ts` 可能只是一段
         // 再导出）：保留**带出口子路径**的那份，`typeSymbol` 才指得准（registry 按它找 schema）。
         //
@@ -88,7 +108,7 @@ export async function buildSchemaIndex(
           owner,
           node: declaration,
           // 反射里 `types[].declaration` 用的是声明原文，从 `export` 起算。
-          text: parsed.source.slice(statement["start"] as number, declaration["end"] as number),
+          text: sliceBetween(parsed.source, statement, declaration),
         });
       }
     }
@@ -104,14 +124,11 @@ async function ownerOf(file: string, cache: Map<string, string>): Promise<string
     const cached = cache.get(dir);
     if (cached !== undefined) return cached;
     if (await pathExists(manifestPath)) {
-      const manifest = JSON.parse(await readFile(manifestPath, "utf8")) as {
-        name?: string;
-        exports?: Record<string, unknown>;
-      };
-      const name = manifest.name ?? "";
+      const manifest = await readManifest(manifestPath);
+      const name = fieldText(manifest, "name") ?? "";
       const relativeFile = relative(dir, file).split(sep).join("/");
       let subpath = "";
-      for (const [key, value] of Object.entries(manifest.exports ?? {})) {
+      for (const [key, value] of Object.entries(fieldNode(manifest, "exports") ?? {})) {
         const target = typeof value === "string" ? value : undefined;
         if (target === undefined || key === "./package.json") continue;
         if (
@@ -165,18 +182,18 @@ async function dtsFiles(root: string): Promise<string[]> {
  */
 function literalSourceOf(node: Node | undefined): string | undefined {
   if (node === undefined) return undefined;
-  if (node["type"] === "UnaryExpression") {
-    const inner = literalSourceOf(node["argument"] as Node | undefined);
+  if (kindOf(node) === "UnaryExpression") {
+    const inner = literalSourceOf(fieldNode(node, "argument"));
     return inner === undefined ? undefined : `${String(node["operator"])}${inner}`;
   }
-  if (node["type"] === "TemplateLiteral") {
-    if (((node["expressions"] ?? []) as Node[]).length > 0) return undefined;
-    const raw = (((node["quasis"] ?? []) as Node[])[0]?.["value"] as Node | undefined)?.["raw"];
-    return typeof raw === "string" ? JSON.stringify(raw) : undefined;
+  if (kindOf(node) === "TemplateLiteral") {
+    if (fieldNodes(node, "expressions").length > 0) return undefined;
+    const raw = fieldText(fieldNodes(node, "quasis")[0], "value", "raw");
+    return raw === undefined ? undefined : JSON.stringify(raw);
   }
-  const raw = node["raw"];
-  if (typeof raw === "string") return raw;
-  const value = node["value"];
+  const raw = fieldText(node, "raw");
+  if (raw !== undefined) return raw;
+  const value = fieldValue(node, "value");
   if (typeof value === "string") return JSON.stringify(value);
   if (typeof value === "number") return String(value);
   if (typeof value === "bigint") return `${String(value)}n`;
@@ -216,7 +233,7 @@ type EmitContext = {
 /** 类型注解 AST（或类型节点）→ zod 表达式文本。 */
 export function zodOf(node: Node | undefined, context: EmitContext): string {
   if (node === undefined) return "z.unknown()";
-  switch (node["type"] as string) {
+  switch (kindOf(node)) {
     case "TSStringKeyword":
       return "z.string()";
     case "TSNumberKeyword":
@@ -235,94 +252,103 @@ export function zodOf(node: Node | undefined, context: EmitContext): string {
     case "TSNullKeyword":
       return "z.literal(null)";
     case "TSLiteralType": {
-      const text = literalSourceOf(node["literal"] as Node);
+      const text = literalSourceOf(fieldNode(node, "literal"));
       return text === undefined ? "z.unknown() /* TODO 未知字面量形态 */" : `z.literal(${text})`;
     }
     case "TSArrayType":
-      return `z.array(${zodOf(node["elementType"] as Node, context)})`;
+      return `z.array(${zodOf(fieldNode(node, "elementType"), context)})`;
     case "TSParenthesizedType":
-      return zodOf(node["typeAnnotation"] as Node, context);
+      return zodOf(fieldNode(node, "typeAnnotation"), context);
     case "TSTypeOperator":
       // `readonly T[]` 这类类型操作符只影响类型系统：wire 形状就是内层，不加修饰符
       // （`readonly` 属性的 `.readonly()` 由属性签名那边落）。
-      return zodOf(node["typeAnnotation"] as Node, context);
+      return zodOf(fieldNode(node, "typeAnnotation"), context);
     case "TSUnionType": {
       // 不折叠成 `.nullable()`：产物里 null 就是 union 的一个分支——但它**排最前**（上游的稳定顺序），
       // 其余分支保持源码顺序。
       const flat: Node[] = [];
       const collect = (parts: readonly Node[]): void => {
         for (const part of parts) {
-          if (part["type"] === "TSUnionType") collect(part["types"] as Node[]);
+          if (kindOf(part) === "TSUnionType") collect(fieldNodes(part, "types"));
           else flat.push(part);
         }
       };
-      collect(node["types"] as Node[]);
+      collect(fieldNodes(node, "types"));
       const ordered = [...flat].sort(
         (left, right) =>
           Number(right["type"] === "TSNullKeyword") - Number(left["type"] === "TSNullKeyword"),
       );
       // 引用链带来的嵌套（`A | B` 里 A 又是 union）在字符串层再展平一次：产物里 union 永远是一层。
       const parts = ordered.flatMap((part) => flattenUnion(zodOf(part, context)));
-      return parts.length === 1 ? (parts[0] as string) : `z.union([${parts.join(", ")}])`;
+      const only = parts.length === 1 ? parts[0] : undefined;
+      return only ?? `z.union([${parts.join(", ")}])`;
     }
     case "TSIntersectionType":
       // brand 标记（`T & { readonly BRAND: B }`）折叠成 `z.unknown()`：它只是编译期的名义标记，wire 上没有形状。
-      return `z.intersection(${(node["types"] as Node[])
+      return `z.intersection(${fieldNodes(node, "types")
         .map((part) => (isBrandMarker(part) ? "z.unknown()" : zodOf(part, context)))
         .join(", ")})`;
     case "TSTypeLiteral":
       return objectOf(
-        ((node["members"] ?? []) as Node[]).map((member) => ({ node: member, file: context.file })),
+        fieldNodes(node, "members").map((member) => ({ node: member, file: context.file })),
         context,
       );
     case "TSIndexedAccessType": {
       // `T['field']`：顺着引用找到 T 的声明，取那个字段的类型（上游也是就地展开）。
-      const object = node["objectType"] as Node;
-      const key = node["indexType"] as Node;
+      const object = fieldNode(node, "objectType");
+      const key = fieldNode(node, "indexType");
+      if (object === undefined || key === undefined) {
+        throw new Error(
+          `索引访问缺 objectType / indexType @ ${String(context.file)}#${String(fieldNumber(node, "start"))}`,
+        );
+      }
       // 映射类型的索引访问（`{ [K in U]: V }[U]`）：U 是 declare-merge 的开放集合时（如
       // `TypertResourceKind` = `Extract<keyof TypertResourceMap, string>`），成员只在**完整程序**里合并出来，
       // 而声明树按文件摊开、看不到合并结果。上游由类型检查器求值，这条 AST 路线求不了，兜底 `unknown`
       // （宽松，不拒合法值）。
-      if (object["type"] === "TSMappedType") return "z.unknown() /* TODO 映射类型索引访问 */";
+      if (kindOf(object) === "TSMappedType") return "z.unknown() /* TODO 映射类型索引访问 */";
       const name =
-        object["type"] === "TSTypeReference" ? nameOf(object["typeName"] as Node) : undefined;
+        kindOf(object) === "TSTypeReference" ? nameOf(fieldNode(object, "typeName")) : undefined;
       const declared = name === undefined ? undefined : context.index.get(name);
       // 索引访问的类型名同样要进产物的 import（`AccountDetails['balance']` 这类签名会原样带着它）。
       if (name !== undefined) context.referenced.add(name);
       const members = membersOf(declared, context);
       // 索引访问也能自引用（`T = T['k']`），所以和引用一样过一遍展开栈。
-      const guard = `${String(name)}|${key["type"] === "TSTypeOperator" ? String(key["operator"]) : String(nameOf(key) ?? key["literal"]?.["value"])}`;
+      const keyed =
+        kindOf(key) === "TSTypeOperator"
+          ? String(key["operator"])
+          : String(nameOf(key) ?? fieldValue(key, "literal", "value"));
+      const guard = `${String(name)}|${keyed}`;
       if (context.stack.has(guard)) return "z.unknown()";
       context.stack.add(guard);
       try {
         // `T[keyof T]`：取所有字段值类型的 union（`ModelModality` 就是这种写法）。
-        if (key["type"] === "TSTypeOperator" && key["operator"] === "keyof") {
+        if (kindOf(key) === "TSTypeOperator" && key["operator"] === "keyof") {
           const values = members
-            .filter((member) => member.node["type"] === "TSPropertySignature")
+            .filter((member) => kindOf(member.node) === "TSPropertySignature")
             .map((member) => {
               context.file = member.file ?? context.file;
-              return zodOf(member.node["typeAnnotation"]?.["typeAnnotation"] as Node, context);
+              return zodOf(fieldNode(member.node, "typeAnnotation", "typeAnnotation"), context);
             });
           const unique = [...new Set(values)];
-          return unique.length === 1 ? (unique[0] as string) : `z.union([${unique.join(", ")}])`;
+          const only = unique.length === 1 ? unique[0] : undefined;
+          return only ?? `z.union([${unique.join(", ")}])`;
         }
         const field =
           nameOf(key) ??
-          (key["type"] === "TSLiteralType"
-            ? String(key["literal"]?.["value"])
-            : typeof key["value"] === "string"
-              ? key["value"]
-              : undefined);
-        const target = members.find((member) => nameOf(member.node["key"] as Node) === field);
+          (kindOf(key) === "TSLiteralType"
+            ? String(fieldValue(key, "literal", "value"))
+            : fieldText(key, "value"));
+        const target = members.find((member) => nameOf(fieldNode(member.node, "key")) === field);
         if (target === undefined) {
           throw new Error(
             `索引访问解析失败：${String(name)}[${String(field)}] ` +
-              `@ ${String(context.file)}#${String(node["start"])} ` +
-              `objectType=${String(object["type"])} indexType=${String(key["type"])}`,
+              `@ ${String(context.file)}#${String(fieldNumber(node, "start"))} ` +
+              `objectType=${String(kindOf(object))} indexType=${String(kindOf(key))}`,
           );
         }
         context.file = target.file ?? context.file;
-        let value = zodOf(target.node["typeAnnotation"]?.["typeAnnotation"] as Node, context);
+        let value = zodOf(fieldNode(target.node, "typeAnnotation", "typeAnnotation"), context);
         if (target.node["optional"] === true) value += ".optional()";
         if (target.node["readonly"] === true) value += ".readonly()";
         return value;
@@ -334,9 +360,13 @@ export function zodOf(node: Node | undefined, context: EmitContext): string {
       return referenceOf(node, context);
     case "TSEnumDeclaration":
       return enumOf(node);
-    default:
-      return `z.unknown() /* TODO ${String(node["type"])} */`;
+    // 没有判别值的节点也走兜底（`kindOf` 是 `string | undefined`，判据要把它列出来）。
+    case undefined:
+      return `z.unknown() /* TODO ${String(kindOf(node))} */`;
   }
+  // 其余 AST 节点还没有专门的投影：`kindOf` 是开放的 `string`，兜底放在 switch 之后
+  //（`default` 会让「新增一档要投影」漏掉时静默走同一条路）。
+  return `z.unknown() /* TODO ${String(kindOf(node))} */`;
 }
 
 /** 把 `z.union([...])` 拆成它的分支（顶层逗号切分），非 union 原样返回。 */
@@ -362,9 +392,9 @@ function flattenUnion(text: string): string[] {
 }
 
 function isBrandMarker(node: Node): boolean {
-  if (node["type"] !== "TSTypeLiteral") return false;
-  const members = (node["members"] ?? []) as Node[];
-  return members.length === 1 && nameOf(members[0]?.["key"] as Node | undefined) === "BRAND";
+  if (kindOf(node) !== "TSTypeLiteral") return false;
+  const members = fieldNodes(node, "members");
+  return members.length === 1 && nameOf(fieldNode(members[0], "key")) === "BRAND";
 }
 
 function enumOf(node: Node): string {
@@ -375,10 +405,11 @@ function enumOf(node: Node): string {
   let nextImplicit = 0;
   let inferable = true;
   // oxc：`TSEnumDeclaration.body.members`。
-  for (const member of (node["body"]?.["members"] ?? node["members"] ?? []) as Node[]) {
-    const value = member["initializer"] as Node | null;
-    const memberName = nameOf(member["id"] as Node) ?? "?";
-    if (value === null) {
+  const members = fieldList(node, "body", "members") ?? fieldNodes(node, "members");
+  for (const member of members) {
+    const value = fieldNode(member, "initializer");
+    const memberName = nameOf(fieldNode(member, "id")) ?? "?";
+    if (value === undefined) {
       // 前一个成员是字符串或非常量表达式时，TS 自己就不许这里省略初始化器（隐式值推不出来）。
       // 报错而不是拿成员名顶替：那会把「解析不了」伪装成一个看得过去的值。
       if (!inferable) {
@@ -390,7 +421,7 @@ function enumOf(node: Node): string {
       nextImplicit += 1;
       continue;
     }
-    const literal = value["value"];
+    const literal = fieldValue(value, "value");
     values.push(`z.literal(${literalText(literal)})`);
     if (typeof literal === "number") {
       nextImplicit = literal + 1;
@@ -399,7 +430,8 @@ function enumOf(node: Node): string {
       inferable = false;
     }
   }
-  return values.length === 1 ? (values[0] as string) : `z.union([${values.join(", ")}])`;
+  const only = values.length === 1 ? values[0] : undefined;
+  return only ?? `z.union([${values.join(", ")}])`;
 }
 
 /**
@@ -423,23 +455,23 @@ export function membersOf(
 ): MemberRef[] {
   if (declared === undefined) return [];
   const node = declared.node;
-  const own = ((node["body"]?.["body"] ?? []) as Node[]).map((member) => ({
+  const own = fieldNodes(node, "body", "body").map((member) => ({
     node: member,
     file: declared.file,
   }));
-  if (node["type"] !== "TSInterfaceDeclaration" || seen.has(declared.name)) return own;
+  if (kindOf(node) !== "TSInterfaceDeclaration" || seen.has(declared.name)) return own;
   seen.add(declared.name);
-  const ownKeys = new Set(own.map((member) => nameOf(member.node["key"] as Node | undefined)));
+  const ownKeys = new Set(own.map((member) => nameOf(fieldNode(member.node, "key"))));
   const inherited: MemberRef[] = [];
-  for (const clause of (node["extends"] ?? []) as Node[]) {
-    const expression = clause["expression"] as Node | undefined;
+  for (const clause of fieldNodes(node, "extends")) {
+    const expression = fieldNode(clause, "expression");
     const name = expression === undefined ? undefined : nameOf(expression);
     const base = name === undefined ? undefined : context.index.get(name);
     // 带类型参数的基接口（`interface Base<T>`）：AST 路线替不了实参，展开只会撞上"引用解析失败：T"，
     // 跳过它——与本线对泛型的一贯兜底口径一致（wire 面出现泛型时本来就落 `z.unknown()`）。
-    if (((base?.node["typeParameters"]?.["params"] ?? []) as unknown[]).length > 0) continue;
+    if (fieldNodes(base?.node, "typeParameters", "params").length > 0) continue;
     for (const member of membersOf(base, context, seen)) {
-      const key = nameOf(member.node["key"] as Node | undefined);
+      const key = nameOf(fieldNode(member.node, "key"));
       if (!ownKeys.has(key)) inherited.push(member);
     }
   }
@@ -452,21 +484,21 @@ export function objectOf(members: readonly MemberRef[], context: EmitContext): s
   for (const { node: member, file } of members) {
     // 继承来的字段要用**基接口那份文件**的导入表渲染（它的类型名不一定在本文件的别名表里）。
     context.file = file ?? callerFile;
-    if (member["type"] === "TSIndexSignature") {
+    if (kindOf(member) === "TSIndexSignature") {
       // `[key: string]: T` → `z.record(z.string(), T)`
-      const parameter = (member["parameters"] as Node[])[0];
-      const key = zodOf(parameter?.["typeAnnotation"]?.["typeAnnotation"] as Node, context);
-      const value = zodOf(member["typeAnnotation"]?.["typeAnnotation"] as Node, context);
+      const parameter = fieldNodes(member, "parameters")[0];
+      const key = zodOf(fieldNode(parameter, "typeAnnotation", "typeAnnotation"), context);
+      const value = zodOf(fieldNode(member, "typeAnnotation", "typeAnnotation"), context);
       return `z.record(${key}, ${value})`;
     }
-    if (member["type"] !== "TSPropertySignature") continue;
-    const key = nameOf(member["key"] as Node) ?? literalText((member["key"] as Node)["value"]);
+    if (kindOf(member) !== "TSPropertySignature") continue;
+    const key = nameOf(fieldNode(member, "key")) ?? literalText(fieldValue(member, "key", "value"));
     // 继承来的字段来自**另一份声明文件**：它引用的类型名不一定在这条链的别名表里（跨包别名），
     // 解析不了就跳过这一条——而**自身字段**解析不了必须抛，那才是真错。
     const inherited = (file ?? callerFile) !== callerFile;
     let value: string;
     try {
-      value = zodOf(member["typeAnnotation"]?.["typeAnnotation"] as Node, context);
+      value = zodOf(fieldNode(member, "typeAnnotation", "typeAnnotation"), context);
     } catch (error) {
       context.file = callerFile;
       if (inherited) continue;
@@ -539,7 +571,7 @@ function subsetObject(
   const members = membersOfNode(base, context);
   if (named === undefined || members === undefined) return zodOf(base, context);
   return objectOf(
-    members.filter((member) => named.has(nameOf(member.node["key"] as Node) ?? "") === keep),
+    members.filter((member) => named.has(nameOf(fieldNode(member.node, "key")) ?? "") === keep),
     context,
   );
 }
@@ -547,23 +579,23 @@ function subsetObject(
 /** 一个字面量键集（`'a' | 'b'`）的名字集；泛型形参先按引用处的实参代入。 */
 function keyNamesOf(node: Node | undefined, context: EmitContext): Set<string> | undefined {
   if (node === undefined) return undefined;
-  if (node["type"] === "TSLiteralType") {
-    const value = node["literal"]?.["value"];
+  if (kindOf(node) === "TSLiteralType") {
+    const value = fieldValue(node, "literal", "value");
     return typeof value === "string" || typeof value === "number"
       ? new Set([String(value)])
       : undefined;
   }
-  if (node["type"] === "TSUnionType") {
+  if (kindOf(node) === "TSUnionType") {
     const merged = new Set<string>();
-    for (const part of node["types"] as Node[]) {
+    for (const part of fieldNodes(node, "types")) {
       const names = keyNamesOf(part, context);
       if (names === undefined) return undefined;
       for (const name of names) merged.add(name);
     }
     return merged;
   }
-  if (node["type"] === "TSTypeReference") {
-    const name = nameOf(node["typeName"] as Node);
+  if (kindOf(node) === "TSTypeReference") {
+    const name = nameOf(fieldNode(node, "typeName"));
     const substituted = name === undefined ? undefined : context.typeArguments.get(name);
     return substituted === undefined ? undefined : keyNamesOf(substituted, context);
   }
@@ -573,11 +605,11 @@ function keyNamesOf(node: Node | undefined, context: EmitContext): Set<string> |
 /** 拿一个类型节点的成员（字面量或具名声明，含 `extends` 继承来的字段）。 */
 function membersOfNode(node: Node | undefined, context: EmitContext): MemberRef[] | undefined {
   if (node === undefined) return undefined;
-  if (node["type"] === "TSTypeLiteral") {
-    return (node["members"] as Node[]).map((member) => ({ node: member, file: context.file }));
+  if (kindOf(node) === "TSTypeLiteral") {
+    return fieldNodes(node, "members").map((member) => ({ node: member, file: context.file }));
   }
-  if (node["type"] !== "TSTypeReference") return undefined;
-  const name = nameOf(node["typeName"] as Node);
+  if (kindOf(node) !== "TSTypeReference") return undefined;
+  const name = nameOf(fieldNode(node, "typeName"));
   if (name === undefined) return undefined;
   const declared = viaAlias(name, context) ?? context.index.get(name);
   return declared === undefined ? undefined : membersOf(declared, context);
@@ -603,7 +635,7 @@ function viaAlias(name: string, context: EmitContext): TypeDecl | undefined {
   const key = context.file === undefined ? undefined : relativeKey(context.file);
   const aliases = key === undefined ? undefined : context.aliases?.get(key);
   const alias = aliases?.get(name);
-  if (alias === undefined || ("namespace" in alias && alias.namespace === true)) return undefined;
+  if (alias === undefined || ("namespace" in alias && alias.namespace)) return undefined;
   // 相对导入在建表时就解析成声明了；跨包导入再去出口表查一次。
   const resolved =
     "declared" in alias ? alias.declared : context.exports?.get(alias.pkg)?.get(alias.name);
@@ -643,21 +675,27 @@ function viaNamespace(
 }
 
 function referenceOf(node: Node, context: EmitContext): string {
-  const typeName = node["typeName"] as Node;
+  const typeName = fieldNode(node, "typeName");
+  if (typeName === undefined) {
+    throw new Error(
+      `引用缺 typeName @ ${String(context.file)}#${String(fieldNumber(node, "start"))}`,
+    );
+  }
   // `Host.Agent`：左半是命名空间别名，右半是目标包里的导出名。
-  if (typeName["type"] === "TSQualifiedName") {
-    const namespace = nameOf(typeName["left"] as Node);
-    const exported = nameOf(typeName["right"] as Node);
+  if (kindOf(typeName) === "TSQualifiedName") {
+    const namespace = nameOf(fieldNode(typeName, "left"));
+    const exported = nameOf(fieldNode(typeName, "right"));
     const declared =
       namespace === undefined || exported === undefined
         ? undefined
         : viaNamespace(namespace, exported, context);
     if (declared !== undefined) {
       context.referenced.add(exported ?? "");
+      // 成员表直接塞进合成的 literal 节点：`zodOf` 的 TSTypeLiteral 分支按"字段表列表"读它。
       return zodOf(
-        declared.node["body"] === undefined
+        fieldNode(declared.node, "body") === undefined
           ? declared.node
-          : { type: "TSTypeLiteral", members: membersOf(declared, context) as unknown },
+          : { type: "TSTypeLiteral", members: membersOf(declared, context) },
         context,
       );
     }
@@ -669,7 +707,7 @@ function referenceOf(node: Node, context: EmitContext): string {
   const substituted = context.typeArguments.get(name);
   if (substituted !== undefined) {
     // 实参可能就是形参自己（`type F<T> = T` 被引用成 `F<T>`），代入前先看名字，别原地打转。
-    const substitutedName = nameOf((substituted["typeName"] ?? substituted) as Node);
+    const substitutedName = nameOf(fieldNode(substituted, "typeName") ?? substituted);
     if (substitutedName === name) return "z.unknown()";
     // 形参之间可能互相代入（`F<T> = G<T>`、`G<U> = F<U>`），代入也过一遍展开栈。
     const guard = `substitute|${name}`;
@@ -703,7 +741,7 @@ function referenceOf(node: Node, context: EmitContext): string {
       const declaredSelf = context.index.get(name);
       const definition =
         declaredSelf?.node["type"] === "TSTypeAliasDeclaration"
-          ? zodOf(declaredSelf.node["typeAnnotation"] as Node, context)
+          ? zodOf(fieldNode(declaredSelf.node, "typeAnnotation"), context)
           : zodOf(
               {
                 type: "TSTypeLiteral",
@@ -722,13 +760,12 @@ function referenceOf(node: Node, context: EmitContext): string {
   const callerArguments = context.typeArguments;
   context.file = declared.file;
   // 形参 → 实参：实参来自引用处；没给实参就用形参自己的默认值。
-  const parameters = (declared.node["typeParameters"]?.["params"] ?? []) as Node[];
+  const parameters = fieldNodes(declared.node, "typeParameters", "params");
   if (parameters.length > 0) {
     const mapping = new Map(callerArguments);
     parameters.forEach((parameter, position) => {
-      const parameterName = nameOf((parameter["name"] ?? parameter) as Node);
-      const argument =
-        args[position] ?? (parameter["default"] as Node | null | undefined) ?? undefined;
+      const parameterName = nameOf(fieldNode(parameter, "name") ?? parameter);
+      const argument = args[position] ?? fieldNode(parameter, "default");
       if (parameterName !== undefined && argument !== undefined && argument !== null) {
         mapping.set(parameterName, argument);
       }
@@ -739,7 +776,7 @@ function referenceOf(node: Node, context: EmitContext): string {
   try {
     inner =
       declared.node["type"] === "TSTypeAliasDeclaration"
-        ? zodOf(declared.node["typeAnnotation"] as Node, context)
+        ? zodOf(fieldNode(declared.node, "typeAnnotation"), context)
         : declared.node["type"] === "TSEnumDeclaration"
           ? enumOf(declared.node)
           : objectOf(membersOf(declared, context), context);

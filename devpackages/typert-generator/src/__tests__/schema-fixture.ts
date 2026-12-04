@@ -5,6 +5,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
+import { fieldNode, isRecord, kindOf } from "../ast.ts";
 import { buildSchemaIndex, membersOf, newContext, objectOf, zodOf } from "../schema.ts";
 
 export interface Fixture {
@@ -12,6 +13,24 @@ export interface Fixture {
   readonly expression: string;
   /** 这个 schema 是否接受该值。 */
   readonly accepts: (value: unknown) => boolean;
+}
+
+/**
+ * `new Function` 的返回值是**外部形状**：只认 `safeParse` 这一个口，其余一律算"式子不成立"。
+ *
+ * @param value - 表达式求值结果。
+ * @returns 直接给"接受 / 拒绝"的判定函数。
+ */
+function parsedSchemaOf(value: unknown): { safeParse: (input: unknown) => boolean } {
+  const safeParse = isRecord(value) ? value["safeParse"] : undefined;
+  if (typeof safeParse !== "function") throw new Error("生成的表达式不是 zod schema：缺 safeParse");
+  return {
+    safeParse: (input) => {
+      // 绑回原对象：`safeParse` 是 zod 实例上的方法，脱离 this 会炸。
+      const result = safeParse.call(value, input);
+      return isRecord(result) && result["success"] === true;
+    },
+  };
 }
 
 /**
@@ -32,15 +51,13 @@ export async function fixtureOfSource(source: string): Promise<Fixture> {
     // interface 必须走 `membersOf`（它会摊平 `extends` 的基接口字段）——直接取 `body.body` 只拿到自身字段，
     // 那样测出来的"继承"是假的。
     const expression =
-      declared.node["type"] === "TSTypeAliasDeclaration"
-        ? zodOf(declared.node["typeAnnotation"], context)
+      kindOf(declared.node) === "TSTypeAliasDeclaration"
+        ? zodOf(fieldNode(declared.node, "typeAnnotation"), context)
         : objectOf(membersOf(declared, context), context);
     // 测试辅助：把生成的 zod 表达式文本变成真 schema，才好按上游的契约断言"接受 / 拒绝哪些值"。
     // oxlint-disable-next-line typescript/no-implied-eval
-    const schema = new Function("z", `return (${expression});`)(z) as {
-      safeParse: (value: unknown) => { success: boolean };
-    };
-    return { expression, accepts: (value) => schema.safeParse(value).success };
+    const schema = parsedSchemaOf(new Function("z", `return (${expression});`)(z));
+    return { expression, accepts: schema.safeParse };
   } finally {
     await rm(root, { recursive: true, force: true });
   }
