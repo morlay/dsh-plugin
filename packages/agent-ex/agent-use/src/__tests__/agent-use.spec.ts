@@ -17,6 +17,18 @@ const toolRegistryStub = {
   },
 };
 
+/**
+ * 行实例上的配置（上游 `Service` 基类在运行期挂着它）。
+ *
+ * 两条行都是空类 + `@McpClient(...)` 声明：`app.get` 交回的类型是那个空类，配置字段读不到类型，
+ * 所以按运行期字段读一次，判据交给 `toMatchObject`。
+ * @param row - `app.get` 交回的行实例。
+ * @returns 配置（运行期的那个对象），没有则 `undefined`。
+ */
+function configOf(row: object): unknown {
+  return Reflect.get(row, "config");
+}
+
 describe("agent-use 的两条 MCP 客户端行", () => {
   test("两条同装：都能取到，且不是同一个实例", async () => {
     const app = await bootstrapApplication({
@@ -30,13 +42,13 @@ describe("agent-use 的两条 MCP 客户端行", () => {
       expect(desktop).toBeInstanceOf(AgentDesktopUse);
       expect(browser).not.toBe(desktop);
       // 两条各自连自己的 server：serverName 不同，工具名才不会互相遮蔽。
-      expect((browser as unknown as { config: Record<string, unknown> }).config).toMatchObject({
+      expect(configOf(browser)).toMatchObject({
         transport: "stdio",
         serverName: "agent_browser",
         command: "agent-browser",
         args: ["mcp"],
       });
-      expect((desktop as unknown as { config: Record<string, unknown> }).config).toMatchObject({
+      expect(configOf(desktop)).toMatchObject({
         transport: "stdio",
         serverName: "agent_desktop",
         command: "agent-desktop",
@@ -61,20 +73,14 @@ describe("agent-use 的两条 MCP 客户端行", () => {
       timeoutMs: 8_000,
     });
     try {
-      expect(
-        (app.get(AgentBrowserUse as never) as unknown as { config: Record<string, unknown> })
-          .config,
-      ).toMatchObject({
+      expect(configOf(app.get(AgentBrowserUse))).toMatchObject({
         serverName: "agent_browser",
         command: "agent-browser",
         args: ["mcp", "--headed"],
         env: { AGENT_BROWSER_SESSION: "ci" },
       });
       // 另一条不受影响。
-      expect(
-        (app.get(AgentDesktopUse as never) as unknown as { config: Record<string, unknown> })
-          .config,
-      ).toMatchObject({
+      expect(configOf(app.get(AgentDesktopUse))).toMatchObject({
         args: ["mcp"],
       });
     } finally {
@@ -99,8 +105,8 @@ describe("agent-use 的两条 MCP 客户端行", () => {
       timeoutMs: 8_000,
     });
     try {
-      expect(app.get(AgentBrowserUse as never)).toBeInstanceOf(AgentBrowserUse);
-      expect(app.get(AgentDesktopUse as never)).toBeInstanceOf(AgentDesktopUse);
+      expect(app.get(AgentBrowserUse)).toBeInstanceOf(AgentBrowserUse);
+      expect(app.get(AgentDesktopUse)).toBeInstanceOf(AgentDesktopUse);
     } finally {
       await app.dispose();
     }
