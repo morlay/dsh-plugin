@@ -2,7 +2,7 @@
 import { ShellEnvRegistry } from "@deepseek-ai/dsh-shell-env";
 import { Injectable, type Context } from "@morlay/zephyr";
 import { fromCordis } from "@morlay/zephyr/compat";
-import { ShellEnv } from "./contract/shell-env.contract.ts";
+import { ShellEnv } from "@morlay/dsh-shell/contract";
 
 @Injectable()
 export class ShellEnvDefault extends fromCordis(ShellEnv, ShellEnvRegistry) {

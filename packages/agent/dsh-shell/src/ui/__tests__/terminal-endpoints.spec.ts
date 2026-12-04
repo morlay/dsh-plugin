@@ -15,7 +15,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { TerminalRemote } from "@deepseek-ai/dsh-api-terminal-controller/client";
+import { SessionId } from "@morlay/dsh-session/endpoint";
 import { Remote } from "@morlay/zephyr-app/client";
 import { remoteNamespaceOf } from "@morlay/zephyr-app/client/remote";
 import { onTestFinished } from "vitest";
@@ -31,13 +31,12 @@ import { inject, Injectable, rootContextKey, type Context, type OnInit } from "@
 import { ClientConnectionDefault, provideClientConnection } from "@morlay/zephyr-app/client";
 import { bootTwoSided, clientWithTransport, createTestingAppEnv } from "@morlay/zephyr-app/testing";
 import { describe, expect, test } from "@morlay/zephyr/testing";
+import { provideSubprocess } from "@morlay/dsh-subprocess/server";
 import { provideShell, provideTerminal } from "../../server/index.ts";
 import { provideShellUi } from "../shell.provide.ts";
-import { SidebarTerminalSlots, WebTerminalsDefault } from "../sidebar-terminal-slots.ts";
-import { TerminalEndpointClient } from "../terminal-endpoint.client.ts";
-
-/** 终端环境那个方法的第一个实参（会话 id）。 */
-type SessionArgument = Parameters<TerminalRemote["environment"]>[0];
+import { SidebarTerminalSlots } from "../sidebar-terminal-slots.ts";
+import { WebTerminalsDefault } from "../web-terminals.service.ts";
+import { TerminalEndpointClient } from "../terminal.endpoint.client.ts";
 
 /**
  * `sandboxPolicy` 的**最小替身令牌**：本 spec 只需要那个面在场。
@@ -95,8 +94,10 @@ async function boot(): Promise<App> {
       ...provideApiGateway(),
       ...provideRemoteAccess(),
       { provide: AppEnv, useValue: appEnv },
-      // 起进程要 `subprocess`（本包的真行）；`sandboxPolicy` / `workingDirectory` 只要求**面在场**
-      // （见两个替身令牌的注释）——不装别的域的真行，本包因此没有「sandbox ↔ shell」那条环。
+      // 起进程要 `subprocess`（独立域的真行，`TerminalController` 的 `static inject` 读它）；
+      // `sandboxPolicy` / `workingDirectory` 只要求**面在场**（见两个替身令牌的注释）——不装别的域的
+      // 真行，本包因此没有「sandbox ↔ shell」那条环。
+      ...provideSubprocess(),
       ...provideShell(),
       { provide: FakeSandboxPolicy, useValue: FAKE_FACE },
       { provide: FakeWorkingDirectory, useValue: FAKE_FACE },
@@ -132,7 +133,7 @@ describe("terminal 组的客户端面（全链路）", () => {
     ).toBeDefined();
     // 调用**真的出去了**：宿主侧按会话解析 agent（本 spec 不建会话），失败的调用必须给出失败面，
     // 不能把 `{ ok: true, value: undefined }` 当成「没有限制」传给界面。
-    const result = await client.environment("no-such-session" as SessionArgument, undefined);
+    const result = await client.environment(SessionId("no-such-session"), undefined);
     expect(result.ok, "解析不到会话时必须失败").toBe(false);
   });
 
@@ -161,7 +162,7 @@ describe("terminal 组的客户端面（全链路）", () => {
     try {
       const client = app.get(TerminalEndpointClient);
       expect(client.mounted, "挂载是客户端自己的事：没有宿主也照样挂面").toBe(true);
-      const result = await client.environment("session-1" as SessionArgument, undefined);
+      const result = await client.environment(SessionId("session-1"), undefined);
       expect(result.ok, "调用必须明确失败，不能静默给 undefined").toBe(false);
       expect(JSON.stringify(result), "失败面要说清缺什么").toContain(
         "没有宿主接 terminal/environment",

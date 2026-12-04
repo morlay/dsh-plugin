@@ -31,10 +31,21 @@ interface UpstreamMethod {
  */
 function upstreamMethods(): readonly UpstreamMethod[] {
   // 宿主贡献的顶层键是 `invocations`（不是 `descriptors`）：网关校验读的就是它。
-  const contribution = UPSTREAM_TERMINAL_TYPERT as {
-    readonly invocations?: readonly UpstreamMethod[];
-  };
-  return contribution.invocations ?? [];
+  // 上游 `TYPERT_REMOTE` 的静态类型是 `unknown`（生成物没有类型面）：按 `invocations` 那条读一次。
+  if (typeof UPSTREAM_TERMINAL_TYPERT !== "object" || UPSTREAM_TERMINAL_TYPERT === null) return [];
+  const invocations: unknown = Reflect.get(UPSTREAM_TERMINAL_TYPERT, "invocations");
+  if (!Array.isArray(invocations)) return [];
+  return invocations.filter(isUpstreamMethod);
+}
+
+/**
+ * 一条上游方法够不够本 spec 读（`method` 是判据的唯一必读字段）。
+ * @param value - 方法表里的元素。
+ * @returns 有字符串 `method` 为 `true`。
+ */
+function isUpstreamMethod(value: unknown): value is UpstreamMethod {
+  if (typeof value !== "object" || value === null) return false;
+  return typeof Reflect.get(value, "method") === "string";
 }
 
 /**

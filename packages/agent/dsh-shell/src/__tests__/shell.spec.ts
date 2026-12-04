@@ -1,24 +1,19 @@
 /**
- * shell 域的真装配：`provideShell()` 装的是**上游两份实现**——子进程运行时（`LocalSubprocessRuntime`）
- * 与 shell 环境注册表（`ShellEnvRegistry`），两者都经 `fromCordis` 接管。
+ * shell 域的真装配：`provideShell()` 装的是**上游 shell 环境注册表**（`ShellEnvRegistry`），经 `fromCordis` 接管。
  *
  * 本包**不提供** `ShellExecutor` 的实现：那个契约由沙箱域的行（`BashSandbox`）兑现，这里只声明。
  * 这条边界是本文件的第一条用例——执行器一旦被误装进基础清单，两个域就会在同一个 scope 上争一个令牌。
  *
- * 其余用例走真实现：`resolveExecutable` 真读 PATH；环境注册表真做登记 / 枚举 / 冲突检测 / 注销。
+ * **子进程运行时不在这里**：上游 `@deepseek-ai/dsh-subprocess` 是独立包，本仓对应 `@morlay/dsh-subprocess`
+ * （它的用例在那边）。shell 是「用什么 shell 跑」，subprocess 是「怎么起进程」。
+ *
+ * 其余用例走真实现：环境注册表真做登记 / 枚举 / 冲突检测 / 注销。
  */
-import { access } from "node:fs/promises";
 import type { DshEnvironmentKey } from "@deepseek-ai/dsh-shell";
 import { bootstrapApplication, type App } from "@morlay/zephyr";
 import { describe, expect, test } from "@morlay/zephyr/testing";
 import { onTestFinished } from "vitest";
-import {
-  ShellEnv,
-  ShellExecutor,
-  ShellEnvDefault,
-  Subprocess,
-  SubprocessDefault,
-} from "../index.ts";
+import { ShellEnv, ShellEnvDefault, ShellExecutor } from "../index.ts";
 import { provideShell, provideTerminal } from "../server/index.ts";
 
 /** 起本域的基础装配（只用 `provideShell()`：终端那份清单要沙箱策略与工作目录，不在这里）。 */
@@ -40,8 +35,8 @@ function contributor(name: string, key: string, description: string) {
 }
 
 describe("shell 域的基础装配", () => {
-  test("`provideShell()` 装上游两份实现，顺序是先子进程后 shell 环境", () => {
-    expect(provideShell()).toEqual([SubprocessDefault, ShellEnvDefault]);
+  test("`provideShell()` 只装 shell 环境这一行（子进程运行时不在这里）", () => {
+    expect(provideShell()).toEqual([ShellEnvDefault]);
   });
 
   test("`ShellExecutor` 在本包只有声明：基础清单与终端清单都不提供它", () => {
@@ -49,24 +44,6 @@ describe("shell 域的基础装配", () => {
     expect(provideTerminal()).not.toContain(ShellExecutor);
     // 契约是纯声明：原型上没有自己的方法实现（实现由沙箱域的行给）。
     expect(Object.getOwnPropertyNames(ShellExecutor.prototype)).toEqual(["constructor"]);
-  });
-});
-
-describe("子进程运行时（`Subprocess`）", () => {
-  test("`resolveExecutable` 真的解析到 PATH 上的可执行文件", { timeout: 20_000 }, async () => {
-    const app = await boot();
-    const resolved = await app.get(Subprocess).resolveExecutable("bash");
-    expect(typeof resolved).toBe("string");
-    expect(resolved).toContain("bash");
-    // 异步判据（`node/no-sync`）：能 access 到才算真文件。
-    await expect(access(resolved), `解析结果要是真文件：${resolved}`).resolves.toBeUndefined();
-  });
-
-  test("不存在的命令走失败面（不是返回空串）", { timeout: 20_000 }, async () => {
-    const app = await boot();
-    await expect(
-      app.get(Subprocess).resolveExecutable("dsh-spec-no-such-command-xyz"),
-    ).rejects.toThrow();
   });
 });
 

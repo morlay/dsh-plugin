@@ -6,8 +6,9 @@
 // - `WebTerminalsDefault` 才建得出 `ClientTerminals`（它要那一面，且 `onInit` 里有守卫）；
 // - `SidebarTerminalSlots` 最后装上游终端标签，`webTerminals` 从上一行的实例取。
 import { provide } from "@morlay/zephyr";
-import { SidebarTerminalSlots, WebTerminalsDefault } from "./sidebar-terminal-slots.ts";
-import { TerminalEndpointClient } from "./terminal-endpoint.client.ts";
+import { SidebarTerminalSlots } from "./sidebar-terminal-slots.ts";
+import { WebTerminalsDefault } from "./web-terminals.service.ts";
+import { TerminalEndpointClient } from "./terminal.endpoint.client.ts";
 
 /**
  * 终端界面的行清单（**清单的 home**：别的域的装配面展开这一份，不重抄三行）。
