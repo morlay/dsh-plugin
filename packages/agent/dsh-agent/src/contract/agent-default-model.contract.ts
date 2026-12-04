@@ -9,7 +9,7 @@ import type { AssertCoveredStrict, AssertTrue } from "@morlay/zephyr-app/client"
  * 上游把它放在 `@deepseek-ai/dsh-agent` 的 model-selection 模块里；这里与「默认选哪个模型」放在一处，
  * 因为两者是同一件事的两半（一个是会话里的选择，一个是没有选择时的默认）。
  */
-export { modelSelectionProjectionDefinition } from "@deepseek-ai/dsh-agent";
+/** `modelSelectionProjectionDefinition`（模型选择的投影定义，是数据）是**值**：在包根（宿主值面）。 */
 
 /**
  * 能力词汇：一次模型选择的完整取值（provider、model 与可省略的推理强度）。
@@ -18,7 +18,7 @@ export { modelSelectionProjectionDefinition } from "@deepseek-ai/dsh-agent";
  * payload 带的是"这一步捕获的那次选择"（重试沿用同一个值），会话里的 `modelSelection` 投影也以它为单位。
  * 下游（如 `session-mode`）照这个词写自己的事件参数表，就不再各写一份 `{ provider, model }`。
  */
-export type { ModelSelection } from "@deepseek-ai/dsh-agent";
+export type { ModelSelection } from "@deepseek-ai/dsh-agent/types";
 
 @Injectable({ name: "agentDefaultModel" })
 export abstract class AgentDefaultModel {

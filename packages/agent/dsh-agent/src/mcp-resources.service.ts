@@ -1,8 +1,8 @@
 // McpResources（工具/策略实现行）。
 import { Injectable, inject, type Context } from "@morlay/zephyr";
 import { fromCordis } from "@morlay/zephyr/compat";
-import McpResourceRuntime from "@deepseek-ai/dsh-mcp-resources";
-import { ToolRegistry } from "./contract/tool-registry.contract.ts";
+import { McpResourceRuntime } from "@deepseek-ai/dsh-mcp-resources";
+import { ToolRegistry } from "@morlay/dsh-agent/contract";
 
 @Injectable()
 export class McpResources extends fromCordis(McpResourceRuntime) {

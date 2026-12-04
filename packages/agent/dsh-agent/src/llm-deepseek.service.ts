@@ -3,7 +3,7 @@ import * as LlmDeepseekPlugin from "@deepseek-ai/dsh-llm-deepseek-api-key";
 import { inject, Injectable } from "@morlay/zephyr";
 import { fromCordis } from "@morlay/zephyr/compat";
 import { SettingDeclaration as Setting, settingRow } from "@morlay/dsh-setting";
-import { Llm } from "./contract/index.ts";
+import { Llm } from "@morlay/dsh-agent/contract";
 
 @Injectable()
 @Setting({ ns: "llm-deepseek-api-key", config: LlmDeepseekPlugin.Config })

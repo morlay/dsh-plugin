@@ -6,8 +6,7 @@ import type { AssertCoveredStrict, AssertTrue } from "@morlay/zephyr-app/client"
 // 能力词汇：一条工具定义（注册进注册表的东西）与它到模型 schema 的投影。
 /** 一条工具定义：名字、描述、参数 schema 与处理函数。 */
 export type { ToolDefinition } from "@deepseek-ai/dsh-tools";
-/** 把工具定义投影成模型看到的 schema（纯函数）。 */
-export { projectToolSchema } from "@deepseek-ai/dsh-tools";
+// 把工具定义投影成模型 schema 的纯函数 `projectToolSchema` 是**运行期值**：在包根（`src/index.ts`）。
 
 @Injectable({ name: "tools" })
 export abstract class ToolRegistry {

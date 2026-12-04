@@ -5,7 +5,7 @@
 // 黑名单要靠注册项收窄程序绑定，读不到它们，收窄就是**静默失效**。
 //
 // 上游自己留着那份数据（`ToolsService.registrations`，形状恰好是 `Pick<ToolRegistry,'get'|'getAll'>`），
-// 只是没开读口：`vendor/patches/tools-registrations-read.patch` 把它的可见性从 `private` 放成 `readonly`。
+// 只是没开读口：`vendor/patches/web-host-seams/tools-registrations-read.patch` 把它的可见性从 `private` 放成 `readonly`。
 // 本契约是那条补丁在**我们这侧**的门面——独立 `@Injectable`，由 `ToolRegistrationsDefault` 桥接；
 // 不往 `ToolRegistry` 投影契约上加成员（投影契约「一条不多」）。
 //

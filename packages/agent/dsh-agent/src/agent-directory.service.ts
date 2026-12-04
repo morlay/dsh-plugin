@@ -5,7 +5,7 @@ import { AgentRegistry } from "@deepseek-ai/dsh-agent";
 import { SessionProjectionStore } from "@morlay/dsh-session";
 import { Injectable, inject, type Context } from "@morlay/zephyr";
 import { fromCordis } from "@morlay/zephyr/compat";
-import { AgentDirectory } from "./contract/agent-directory.contract.ts";
+import { AgentDirectory } from "@morlay/dsh-agent/contract";
 
 @Injectable()
 export class AgentDirectoryDefault extends fromCordis(AgentDirectory, AgentRegistry) {

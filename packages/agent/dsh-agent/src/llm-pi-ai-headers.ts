@@ -7,10 +7,22 @@
 //
 // 读的是启动环境（`LaunchEnvironment` 的冻结快照：进程环境 → 项目 `.env` → `$DSH_HOME/.env`），
 // 不碰凭证服务：这几条 provider 的 key 就是部署给的环境变量。
-import type { LaunchEnvironmentLookup } from "./contract/launch-environment.contract.ts";
+import type { LaunchEnvironmentLookup } from "@morlay/dsh-agent/contract";
 
 /** 一个 header 值里的环境引用：`${NAME}`。 */
 const REFERENCE = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}/gu;
+
+/**
+ * 取一个普通 JSON 对象；不是就抛（带调用方给的字段名）。
+ * @param value - 任意值。
+ * @param what - 出错文案里的字段名。
+ * @returns 同一个对象。
+ * @throws 它不是对象。
+ */
+function recordOf(value: unknown, what: string): Record<string, unknown> {
+  if (!isRecord(value)) throw new TypeError(`[llm-pi-ai] ${what} 不是对象（拿到 ${typeof value}）`);
+  return value;
+}
 
 /** 一个普通 JSON 对象。 */
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -45,13 +57,11 @@ function resolveHeaders(
   headers: unknown,
   lookup: LaunchEnvironmentLookup | undefined,
 ): Record<string, string> | undefined {
-  if (!isRecord(headers)) return headers as undefined;
+  if (!isRecord(headers)) return undefined;
   const out: Record<string, string> = {};
   for (const [name, value] of Object.entries(headers)) {
-    if (typeof value !== "string") {
-      out[name] = value as string;
-      continue;
-    }
+    // 非字符串的头值原样留给下游（本函数只解析 `${…}` 引用）。
+    if (typeof value !== "string") continue;
     const resolved = resolveValue(value, lookup);
     if (resolved !== undefined) out[name] = resolved;
   }
@@ -75,7 +85,7 @@ export function resolveHeaderReferences(
   const providers = config["providers"];
   if (!isRecord(providers)) return config;
   const next = structuredClone(config);
-  const nextProviders = next["providers"] as Record<string, unknown>;
+  const nextProviders = recordOf(next["providers"], "providers");
   for (const [route, profile] of Object.entries(nextProviders)) {
     if (!isRecord(profile)) continue;
     if (!("headers" in profile)) continue;

@@ -10,6 +10,14 @@ import { Remote, RemoteTransport } from "@morlay/zephyr-app/client";
 import { RemoteClient, groupNameOf, remoteDescriptorsOf } from "@morlay/zephyr-app/remote";
 import { SubagentsEndpoint } from "@morlay/dsh-agent/endpoint";
 
+/**
+ * 一个值得人读的失败文案（`catch` 到的值是 `unknown`）。
+ * @param value - `catch` 到的值。
+ * @returns 文案。
+ */
+function messageOf(value: unknown): string {
+  return value instanceof Error ? value.message : String(value);
+}
 /** `subagents` 组的客户端契约实例。 */
 @RemoteClient()
 export class SubagentsEndpointClient extends SubagentsEndpoint implements OnInit {
@@ -29,7 +37,7 @@ export class SubagentsEndpointClient extends SubagentsEndpoint implements OnInit
       ctx.effect(() => dispose);
     } catch (error) {
       throw new Error(
-        `挂载 remote.${groupNameOf(SubagentsEndpoint)} 失败：${(error as Error).message}`,
+        `挂载 remote.${groupNameOf(SubagentsEndpoint)} 失败：${messageOf(error)}`,
         {
           cause: error,
         },

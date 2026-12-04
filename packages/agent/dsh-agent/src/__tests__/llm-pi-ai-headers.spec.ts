@@ -5,10 +5,71 @@
 import { describe, expect, test } from "@morlay/zephyr/testing";
 import { resolveHeaderReferences } from "../llm-pi-ai-headers.ts";
 
+/**
+ * `providers` 段（config 是外部形状：按名字读，判过再用）。
+ * @param config - 解析前后的 config。
+ * @returns 段表。
+ * @throws 没有 `providers`。
+ */
+function providersOf(config: unknown): Record<string, Record<string, unknown>> {
+  const providers = propertyOf(config, "providers");
+  if (typeof providers !== "object" || providers === null) {
+    throw new TypeError("[spec] config 没有 providers");
+  }
+  const out: Record<string, Record<string, unknown>> = {};
+  for (const [route, profile] of Object.entries(providers)) {
+    if (typeof profile === "object" && profile !== null) out[route] = recordOf(profile);
+  }
+  return out;
+}
+
+/**
+ * 某个 provider 的某个头。
+ * @param config - config。
+ * @param name - 头名。
+ * @returns 头值。
+ */
+function headerAt(config: unknown, name: string): unknown {
+  const headers = providersOf(config)["ollama"]?.["headers"];
+  return propertyOf(headers, name);
+}
+
+/**
+ * 取一张表（用例读的是外部形状）。
+ * @param value - 候选值。
+ * @returns 同一张表。
+ * @throws 它不是表。
+ */
+function recordOf(value: unknown): Record<string, unknown> {
+  if (!isRecord(value)) throw new TypeError("[spec] 不是对象");
+  return value;
+}
+
+/**
+ * 判据：值是不是一张表。
+ * @param value - 任意值。
+ * @returns 是不是表。
+ */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * 读一个属性（外部形状的读口）。
+ * @param holder - 任意值。
+ * @param key - 键。
+ * @returns 读到的值。
+ */
+function propertyOf(holder: unknown, key: PropertyKey): unknown {
+  return typeof holder === "object" && holder !== null ? Reflect.get(holder, key) : undefined;
+}
 /** 只回答一个变量的启动环境快照替身。 */
 function lookupOf(entries: Record<string, string>) {
   return {
-    get: (name: string) => (name in entries ? { value: entries[name] as string } : undefined),
+    get: (name: string) => {
+      const value = entries[name];
+      return value === undefined ? undefined : { value };
+    },
   };
 }
 
@@ -40,10 +101,7 @@ describe("provider 头里的环境引用", () => {
       },
     });
     // 装配层的 base 读的是这份 config：它必须仍是引用字符串，密钥不能进它。
-    expect(
-      (config as { providers: { ollama: { headers: { Authorization: string } } } }).providers.ollama
-        .headers.Authorization,
-    ).toBe("Bearer ${OLLAMA_API_KEY}");
+    expect(headerAt(config, "Authorization")).toBe("Bearer ${OLLAMA_API_KEY}");
   });
 
   test("取不到（或空值）就把这个头摘掉，不发明细量", () => {
@@ -51,8 +109,8 @@ describe("provider 头里的环境引用", () => {
       const resolved = resolveHeaderReferences(
         configOf({ Authorization: "Bearer ${OLLAMA_API_KEY}" }),
         lookup,
-      ) as { providers: { ollama: Record<string, unknown> } };
-      expect(resolved.providers.ollama["headers"]).toBeUndefined();
+      );
+      expect(providersOf(resolved).ollama?.["headers"]).toBeUndefined();
     }
   });
 

@@ -4,7 +4,7 @@
 // 判据只读注册表自己的事实（`turnBoundaryOf(...).openTurnStartSeq`），不看会话里的消息内容。
 import { Injectable, inject } from "@morlay/zephyr";
 import { IdleGuard } from "@morlay/zephyr-app";
-import { AgentDirectory } from "./contract/agent-directory.contract.ts";
+import { AgentDirectory } from "@morlay/dsh-agent/contract";
 
 @Injectable({ multi: true })
 export class AgentIdleGuard extends IdleGuard {

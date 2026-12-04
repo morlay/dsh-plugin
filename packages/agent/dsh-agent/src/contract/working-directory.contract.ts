@@ -1,5 +1,5 @@
 // 工作目录契约：令牌按服务语义命名（上游注册名 `workingDirectory`）。
-import { WorkingDirectoryService } from "@deepseek-ai/dsh-working-directory";
+import type { WorkingDirectoryService } from "@deepseek-ai/dsh-working-directory";
 import { Injectable } from "@morlay/zephyr";
 import type { AssertCoveredStrict, AssertTrue } from "@morlay/zephyr-app/client";
 

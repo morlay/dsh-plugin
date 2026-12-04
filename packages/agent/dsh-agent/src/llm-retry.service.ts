@@ -3,7 +3,7 @@ import * as LlmRetryPlugin from "@deepseek-ai/dsh-llm-retry";
 import { Injectable, inject, type Context } from "@morlay/zephyr";
 import { fromCordis } from "@morlay/zephyr/compat";
 import { SessionProjectionStore } from "@morlay/dsh-session";
-import { AgentDirectory } from "./contract/agent-directory.contract.ts";
+import { AgentDirectory } from "@morlay/dsh-agent/contract";
 
 @Injectable()
 export class LlmRetry extends fromCordis(LlmRetryPlugin) {

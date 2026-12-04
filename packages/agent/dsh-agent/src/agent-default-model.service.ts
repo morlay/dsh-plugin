@@ -1,8 +1,8 @@
 // 默认模型：上游 `AgentDefaultModelConfig` 经 `fromCordis` 接管。
-import AgentDefaultModelConfig from "@deepseek-ai/dsh-agent-default-model";
+import { AgentDefaultModelConfig } from "@deepseek-ai/dsh-agent-default-model";
 import { Injectable, type Context } from "@morlay/zephyr";
 import { fromCordis } from "@morlay/zephyr/compat";
-import { AgentDefaultModel } from "./contract/agent-default-model.contract.ts";
+import { AgentDefaultModel } from "@morlay/dsh-agent/contract";
 
 @Injectable()
 export class AgentDefaultModelDefault extends fromCordis(

@@ -6,7 +6,7 @@
 //
 // 不起浏览器、不走 wire：`settings/describe` 的 handler 打进真装配（`SettingSchema` + provider 行）。
 import { bootstrapApplication, configure } from "@morlay/zephyr";
-import { AppEnv, RemoteHandlers, RemoteHandlersDefault } from "@morlay/zephyr-app";
+import { AppEnv, RemoteHandlers, RemoteHandlersDefault, provideRemoteGroups } from "@morlay/zephyr-app";
 import { expect, test } from "@morlay/zephyr-app/testing";
 import { provideAuth } from "@morlay/dsh-auth/server";
 import { provideSetting } from "@morlay/dsh-setting/server";
@@ -15,6 +15,29 @@ import { LlmDefault } from "../llm.service.ts";
 import { LlmPiAi } from "../llm-pi-ai.service.ts";
 import { provideLlmProviders } from "../llm-providers.provide.ts";
 
+/**
+ * `settings/describe` 的视图列表（端点回的是外部形状：逐项判）。
+ * @param described - 端点的返回值。
+ * @returns 视图列表。
+ * @throws 没有 `namespaces`。
+ */
+function describeViewsOf(described: unknown): readonly DescribeView[] {
+  const namespaces =
+    typeof described === "object" && described !== null
+      ? Reflect.get(described, "namespaces")
+      : undefined;
+  if (!Array.isArray(namespaces)) throw new Error("[spec] settings/describe 没有回 namespaces");
+  return namespaces.filter(isDescribeView);
+}
+
+/**
+ * 判据：值是不是一份命名空间视图（有 `ns`）。
+ * @param value - 候选值。
+ * @returns 是不是视图。
+ */
+function isDescribeView(value: unknown): value is DescribeView {
+  return typeof value === "object" && value !== null && typeof Reflect.get(value, "ns") === "string";
+}
 /** `settings/describe` 的一个命名空间视图（只取用例读的字段）。 */
 interface DescribeView {
   readonly ns: string;
@@ -62,6 +85,7 @@ test(
           }),
         ),
         RemoteHandlersDefault,
+        ...provideRemoteGroups(),
       ],
       timeoutMs: 20_000,
     });
@@ -70,11 +94,9 @@ test(
 
     // 裸值口径：端点直接回视图（`RemoteResult` 由桥/客户端面包）。双包时这里会是 `{ ok, value }`，
     // 于是下面 `result?.ok` 是 `undefined`、`namespaces` 也读不到。
-    const described = (await app.get(RemoteHandlers).invoke("settings/describe", {})) as {
-      namespaces: readonly DescribeView[];
-    };
+    const described = await app.get(RemoteHandlers).invoke("settings/describe", {});
     expect(described).not.toHaveProperty("ok");
-    const view = described.namespaces.find((entry) => entry.ns === "llm-pi-ai");
+    const view = describeViewsOf(described).find((entry) => entry.ns === "llm-pi-ai");
     if (view === undefined) throw new Error("settings/describe 里没有 llm-pi-ai 的视图");
 
     const ollama = { baseURL: "https://ollama.com", displayName: "Ollama Cloud" };

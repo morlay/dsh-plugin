@@ -4,10 +4,12 @@
 // （`endpoint/` 收 wire 上的字符串，转成 `SessionId` 后进入内部），里面就都是同一个类型。
 import { Injectable } from "@morlay/zephyr";
 import type { AssertCoveredStrict, AssertTrue } from "@morlay/zephyr-app/client";
-import { AgentRegistry as AgentRegistryService } from "@deepseek-ai/dsh-agent";
+// 上游服务基类只借**类型**（覆盖守卫 `AssertCoveredStrict<上游, 我们>`）：`import type` 擦除后不建绑定，
+// 契约面因此没有运行期边——`abstract class` + 守卫才是这一层的模式，不需要任何豁免。
+import type { AgentRegistry as AgentRegistryService } from "@deepseek-ai/dsh-agent";
 
 /** 能力词汇：一个活着的 agent 本身（会话 + inbox + 模型选择），注册表里存的就是它。 */
-export type { Agent } from "@deepseek-ai/dsh-agent";
+export type { Agent } from "@deepseek-ai/dsh-agent/types";
 
 @Injectable({ name: "agents" })
 export abstract class AgentDirectory {

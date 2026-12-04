@@ -13,16 +13,41 @@ export { provideWorkingDirectory } from "./server/working-directory.provide.ts";
 // `working_directory` 工具行随上游 `tool-working-directory` 包一起下线（0.2.3：模型不再改目录，
 // 改由宿主侧 `ctx.workingDirectory.set` / SDK `setWorkingDirectory`）。
 
-// 上游 llm 的**门面**：消费方不直接引 `@deepseek-ai/dsh-llm`，一律从本包取。
-// **只转类型**：值面（`LlmAdapter` / `MessageId` / `ToolCallId`）会加载上游运行时，出在 `./server`。
-export type {
-  LlmDiscoveredModel,
-  LlmModelDiscoveryRequest,
-  LlmProviderInfo,
-  LlmRuntime,
-  StreamChunk,
-  UserMessage,
+// 上游 agent 的**值**（宿主侧用）：`assembleContextFor`（装配上下文的纯函数）、
+// `modelSelectionProjectionDefinition`（模型选择的投影定义，是数据）与 `agentEvents`（事件表）。
+// 契约面只出类型，值在这里——契约面两端共用，一条上游值边就把上游运行时拖进浏览器半。
+export { agentEvents, assembleContextFor, modelSelectionProjectionDefinition } from "@deepseek-ai/dsh-agent";
+
+// 工具面的两个**纯函数**：造工具定义（`defineTool`）与投影成模型 schema（`projectToolSchema`）。
+// `ToolCallId` 不在这里：它加载上游 llm 运行时，只出在 `./server`（见下）。
+export { defineTool, projectToolSchema } from "@deepseek-ai/dsh-tools";
+
+// 上游 llm 的**失败码与三个造消息的纯函数**：宿主侧判「上下文超窗」与拼历史时用。
+// 类型（`StreamChunk` / `LlmFailure` …）仍在契约面（`contract/llm-vocabulary.contract.ts`）。
+export {
+  CONTEXT_WINDOW_EXCEEDED_CODE,
+  createDeveloperMessage,
+  createMessage,
+  createToolResultMessage,
 } from "@deepseek-ai/dsh-llm";
+
+// preset 组合的**装配清单**（上游 `dsh-agent-preset-registry` 的默认导出）。装配面按它装 preset 行。
+export { default as AgentPresets } from "@deepseek-ai/dsh-agent-preset-registry";
+
+// MCP 客户端行的声明面（`@McpClient`）：装饰器实现，要上游 `dsh-mcp-client` 的运行时，所以住包根而不是
+// 契约面（`contract/index.ts` 里有同一句说明）。
+export * from "./mcp-client.decorator.ts";
+
+// 上游 system-prompt 的两个**纯渲染函数**（宿主侧拼提示词用；前端不用值，只要类型）。
+export { renderContextSnapshot, renderPrompt } from "@deepseek-ai/dsh-system-prompt";
+
+// 上游 scope 的四个**纯函数**（作用域身份要两端同一套实现）：值是宿主侧的，契约面只出类型。
+export { bindScopeParent, createScope, scopeOf, scopeTarget } from "@deepseek-ai/dsh-scope";
+
+// 上游 llm 的词（`LlmRuntime` / `StreamChunk` / `UserMessage` / 模型发现那三个）**不再在这里转出**：
+// home 是契约面（`contract/llm.contract.ts` / `contract/llm-vocabulary.contract.ts`），上面的
+// `export * from "./contract/index.ts"` 已把它们带到包根。**值面**（`LlmAdapter` / `MessageId` /
+// `ToolCallId`）会加载上游运行时，仍只出在 `./server`。
 
 // per-agent 装配契约（02 会并入本包）。
 export * from "./contract/index.ts";

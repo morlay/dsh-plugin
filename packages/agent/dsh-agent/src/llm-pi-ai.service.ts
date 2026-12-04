@@ -3,8 +3,8 @@ import * as LlmPiAiPlugin from "@deepseek-ai/dsh-llm-pi-ai";
 import { inject, Injectable, type Context } from "@morlay/zephyr";
 import { fromCordis } from "@morlay/zephyr/compat";
 import { SettingDeclaration as Setting, settingRow } from "@morlay/dsh-setting";
-import { Llm } from "./contract/index.ts";
-import { LaunchEnvironment } from "./contract/launch-environment.contract.ts";
+import { Llm } from "@morlay/dsh-agent/contract";
+import { LaunchEnvironment } from "@morlay/dsh-agent/contract";
 import { resolveHeaderReferences } from "./llm-pi-ai-headers.ts";
 
 @Injectable()
