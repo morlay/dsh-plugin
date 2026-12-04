@@ -3,7 +3,12 @@
 // 上游 UI 行按**它服务的领域**放在各自包里（会话界面在 `dsh-session`、设置面板在 `dsh-setting`、
 // 命令弹层在 `dsh-command/ui`…），这里只决定**装哪些、按什么顺序装**。
 import { type ProviderEntry, type ProviderFeature } from "@morlay/zephyr";
-import { provideClientChain, provideLayout, provideTheme } from "@morlay/zephyr-app/client";
+import {
+  provideClientChain,
+  provideLayout,
+  provideRemoteGroups,
+  provideTheme,
+} from "@morlay/zephyr-app/client";
 import { provideSettingHost, provideSettingUi } from "@morlay/dsh-conversation/ui";
 import {
   providePermissionUi,
@@ -26,7 +31,6 @@ import { provideJobUi } from "@morlay/dsh-job/ui";
 import { provideSessionModeUi } from "@morlay/session-mode/ui";
 import { provideBetterSessionUi } from "@morlay/session-rdb/ui";
 import { provideDesktopPanelUi } from "@morlay/zephyr-desktop-panel/ui";
-import { provideTimelineUi } from "@morlay/dsh-timeline/ui";
 
 /**
  * 应用侧 client 清单：框架链 + 业务链 + 各域前端行。
@@ -48,6 +52,10 @@ export function appClientProviders(...features: ProviderFeature[]): ProviderEntr
     // 而「链 + 补块 + `without(...)` 剔除」这套组合是重复注册的源头（`remote-transport` 就撞过）。
     // app 要改链里的某一行，用 `features` 传进来（`configure(ClientConnectionDefault, { origin })` 这类）。
     ...provideClientChain(...features),
+    // remote 组的唯一消费入口（浏览器半这一侧只做 API 面：把每组的 descriptor `$mount` 给 `Remote`，
+    // 于是 `remote.<组>` 可读）。紧跟链：链里出 `Remote`，本行对它是 optional 依赖，
+    // 拓扑排序保证顺序；这里的位置只是同层基准。缺了它，界面读 `remote.<组>` 全是 `undefined`。
+    ...provideRemoteGroups(),
 
     // 设置面的**入口行**（`configForms` / `settingsSchema` 的真实现）：链内 `Locale` / `Theme` 都
     // `inject(ConfigForms)`，拓扑排序会把本行排到它们之前（`Remote` 注入 `Connection` 同理）。
@@ -124,8 +132,5 @@ export function appClientProviders(...features: ProviderFeature[]): ProviderEntr
     // 桌面形态的内嵌浏览器面板（右栏一页）：网页容器由壳的主进程建，这里只是入口与地址栏。
     // 非桌面宿主里没有 `__DSH_BROWSER_PANE__`，正文退化成一块空占位（不报错）。
     ...provideDesktopPanelUi(),
-    // 上游实验包 timeline 的浏览器半：右栏页签（任务树）+ 输入区进度 dock + 工具卡。
-    // **它的设置表单不会出现**：那个 slot 由插件市场页声明，本部署故意不装（见包 README 的已知副作用）。
-    ...provideTimelineUi(),
   ];
 }

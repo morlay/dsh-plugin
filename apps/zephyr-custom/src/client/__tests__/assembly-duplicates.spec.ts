@@ -11,22 +11,36 @@ import { describe, expect, test } from "@morlay/zephyr/testing";
 import { appClientProviders } from "../client.provide.ts";
 
 /**
- * 一条清单条目提供的服务名（没有令牌元数据的条目跳过）。
+ * 一条清单条目的实现类（取不到就是 `undefined`）。
+ *
+ * 条目有两种写法：直接给类，或给 `{ provide: 类 }`（`configure` 之后的形态）。剩下的条目形态
+ * （`useValue` / `useFactory` / 插件对象）的 `provide` 不是类，按「没有实现类」跳过。
+ * @param entry - 清单条目。
+ * @returns 实现类，或 `undefined`。
+ */
+function implOfEntry(entry: ProviderEntry): Function | undefined {
+  const impl: unknown = typeof entry === "function" ? entry : "provide" in entry ? entry.provide : undefined;
+  return typeof impl === "function" ? impl : undefined;
+}
+
+/**
+ * 一条清单条目提供的服务名与实现类名（没有令牌元数据的条目跳过）。
  *
  * 多值令牌（`multi`）允许同名多行，不算重复。
  * @param entry - 清单条目。
- * @returns 服务名，或 `undefined`。
+ * @returns 服务名与实现类名，或 `undefined`。
  */
-function nameOfEntry(entry: ProviderEntry): string | undefined {
-  if (typeof entry !== "function" && !("provide" in entry)) return undefined;
-  const impl: unknown = typeof entry === "function" ? entry : entry.provide;
-  if (typeof impl !== "function") return undefined;
+function registrationOfEntry(
+  entry: ProviderEntry,
+): { readonly name: string; readonly impl: string } | undefined {
+  const impl = implOfEntry(entry);
+  if (impl === undefined) return undefined;
   try {
-    const meta = tokenMetaOf(impl as Function);
+    const meta = tokenMetaOf(impl);
     // 两种条目不参与「按名字注册」：多值令牌，与 `InjectionToken` 造的纯令牌（`value: true`）。
     // 后者是 `fromCordis(...)` 适配行——服务由上游插件按它自己的名字发布，装配器不 `provide`
     // （所以它们同名是合法的：本清单里有二十多条都叫 `upstream`）。
-    return meta.multi || meta.value === true ? undefined : meta.name;
+    return meta.multi || meta.value === true ? undefined : { name: meta.name, impl: impl.name };
   } catch {
     return undefined;
   }
@@ -36,10 +50,10 @@ describe("应用侧 client 清单", () => {
   test("整份清单里没有重复的服务名（`provide` 会在启动期抛）", () => {
     const seen = new Map<string, string[]>();
     for (const entry of appClientProviders()) {
-      const name = nameOfEntry(entry);
-      if (name === undefined) continue;
-      const impl = typeof entry === "function" ? entry : (entry as { provide: Function }).provide;
-      seen.set(name, [...(seen.get(name) ?? []), impl.name]);
+      const registration = registrationOfEntry(entry);
+      if (registration === undefined) continue;
+      const { name, impl } = registration;
+      seen.set(name, [...(seen.get(name) ?? []), impl]);
     }
     const duplicates = [...seen]
       .filter(([, impls]) => impls.length > 1)

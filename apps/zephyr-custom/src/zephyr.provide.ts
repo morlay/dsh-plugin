@@ -22,11 +22,12 @@ import {
   provideMuxServer,
   provideLoggerExporter,
   provideRemoteAccess,
+  provideRemoteGroups,
   provideTypert,
   provideWeb,
 } from "@morlay/zephyr-app";
 import { provideAgent } from "@morlay/dsh-agent";
-import { provideLlmRemote } from "@morlay/dsh-agent/server";
+import { provideLlmEndpoint } from "@morlay/dsh-agent/server";
 import { provideAgentInstruction } from "@morlay/dsh-agent-instruction";
 import { provideAttachment } from "@morlay/dsh-attachment";
 import { provideAuth } from "@morlay/dsh-auth/server";
@@ -36,7 +37,7 @@ import { provideCommand } from "@morlay/dsh-command/server";
 import { provideCommandCompact, provideCompactionBasic } from "@morlay/dsh-compaction";
 import { provideJob } from "@morlay/dsh-job/server";
 import { provideJobIdleGuard } from "@morlay/dsh-job";
-import { type PermissionMode } from "@morlay/dsh-permission";
+import { PERMISSION_PRESETS, type PermissionMode } from "@morlay/dsh-permission";
 import { provideAskUserTool, providePermissionFor } from "@morlay/dsh-permission/server";
 
 import { providePtc } from "@morlay/dsh-ptc";
@@ -66,10 +67,10 @@ import { provideLlmProviders } from "@morlay/dsh-agent";
 import { LlmPiAi } from "@morlay/dsh-agent";
 import { provideSetting } from "@morlay/dsh-setting/server";
 import { provideShell, provideTerminal } from "@morlay/dsh-shell/server";
+import { provideSubprocess } from "@morlay/dsh-subprocess/server";
 import { provideSkill, SkillCatalogRow } from "@morlay/dsh-skill/server";
 import { StorageDomainDefault, provideStorage } from "@morlay/dsh-storage";
 import { provideAgentUse } from "@morlay/agent-use";
-import { provideTimeline } from "@morlay/dsh-timeline";
 import { provideAgentTeam } from "@morlay/dsh-agent-team/server";
 import { provideDeliverables } from "@morlay/dsh-conversation/server";
 import { provideUpload } from "@morlay/dsh-upload/server";
@@ -94,8 +95,23 @@ export interface CustomProvidersOptions {
   /** 新会话 / agent 的起始目录（`AppEnv.defaultWorkingDirectory`）。 */
   readonly defaultWorkingDirectory: string;
 }
+
+// 权限档位名 → 档位：**由预设表自己的键生成**，不另抄一份名单（抄了就会与表漂开）。
+const PERMISSION_MODES: Readonly<Record<string, PermissionMode>> = Object.fromEntries(
+  Object.entries(PERMISSION_PRESETS).map(([name, spec]) => [name, spec.sandbox] as const),
+);
+
+/** 不认识的档位名：抛，不静默落默认（猜出来的档位会让权限悄悄降级）。 */
+function unknownPermissionMode(raw: string): never {
+  throw new Error(
+    `DSH_PERMISSION_MODE 不是一个权限档位：${raw}（可选：${Object.keys(PERMISSION_MODES).join(" / ")}）`,
+  );
+}
+
 // 权限档位也只在这里读一次：它同时写沙箱模式与批准策略两个开关。
-const permissionMode = (process.env.DSH_PERMISSION_MODE ?? "workspace-write") as PermissionMode;
+const deployedPermissionMode = process.env.DSH_PERMISSION_MODE ?? "workspace-write";
+const permissionMode =
+  PERMISSION_MODES[deployedPermissionMode] ?? unknownPermissionMode(deployedPermissionMode);
 
 /**
  * 入口清单：每组是一个装配单元，按依赖顺序（提供方在前）拼起来。
@@ -152,6 +168,11 @@ function frameworkProviders(): ProviderEntry[] {
     ...provideTypert(),
     ...provideRemoteAccess(),
     ...provideApiGateway(),
+    // remote 组的**唯一消费入口**：读全部 `@RemoteGroup` 声明，逐个注册执行面（`RemoteHandlers`）
+    // 与 API 面（`Remote.$mount`）。紧跟 `provideApiGateway()`（它含 `RemoteHandlersDefault`）：
+    // 入口服务对它只是 optional 依赖，拓扑排序本来就会把本行摆到后面，这里的位置是同层基准。
+    // **没有它，自研组一个端点都不在表里**（浏览器调全是「没有实现」）。
+    ...provideRemoteGroups(),
     // `/api/remote.mux` 的 upgrade：上游 api-gateway 不再自己注册（两份并存时先注册的先赢），
     // 由这一行接管并复用上游的 `RemoteStreamMuxServer`；没有它，浏览器的流式与 `$events` 全都没有载体。
     ...provideMuxServer(),
@@ -374,12 +395,10 @@ function toolProviders(): ProviderEntry[] {
     ...provideAskUserTool(),
     ...provideWebAccess(),
     ...provideToolWeb(),
-    // `llm/*` 的 wire 面：由 agent 域的 `provideLlmRemote()` 出（顺便登记它的 remote 面）。
-    ...provideLlmRemote(),
-    // 上游实验包 timeline 的宿主半：`timeline_*` 五个工具 + `timeline` 命令 + 投影 / 定时报告 / 提示。
-    // 它读 agent 核心（`agents` / `tools` / `llm` / `systemPrompt`）与会话核心（`sessions` /
-    // `sessionProjections`）的面，所以归在这一组（工具面）；顺序由它自己的 deps 边决定，不靠这里的位置。
-    ...provideTimeline(),
+    // `llm/*` 的 wire 面：由 agent 域的 `provideLlmEndpoint()` 出。
+    // 它的 remote 面**不在这里登记**：`descriptor` 写在契约上，由 framework 链里的
+    // `provideRemoteGroups()` 统一读（那一行在此之前，见 `frameworkProviders()`）。
+    ...provideLlmEndpoint(),
   ];
 }
 
@@ -390,6 +409,9 @@ function toolProviders(): ProviderEntry[] {
 function deploymentProviders(paths: CustomProvidersOptions): ProviderEntry[] {
   const { dataDir, defaultWorkingDirectory, profileDir } = paths;
   return [
+    // 子进程运行时（独立域）：`TerminalController` 与沙箱执行器的 `static inject` 都读它，
+    // 所以排在 `provideShell()` / `provideSandbox()` **之前**（它们构造期就按名字取 `ctx.subprocess`）。
+    ...provideSubprocess(),
     ...provideShell(),
     // 沙箱的根与「从哪开始」是同一件事的两个面：缺省都指向启动器给的起始目录。
     // **执行面换成本部署的可配置实现**：`provideConfigurableSandbox()` 的两个实现（`Sandbox` /
