@@ -1,4 +1,4 @@
-import { CommandId } from "@morlay/dsh-command/endpoint";
+import { CommandId } from "@deepseek-ai/dsh-commands/src/brand.ts";
 import { bootstrapApplication, Injectable, configure, without } from "@morlay/zephyr";
 import { describe, expect, test } from "@morlay/zephyr/testing";
 import type { SessionId } from "@morlay/dsh-session/endpoint";
@@ -37,7 +37,19 @@ class FakeRunner extends CommandRunner {
 
 /** 一次 `commands/list` 的 wire 参数（断言「会话 id 有没有传对」用）。 */
 interface WireArgs {
-  readonly args?: Readonly<Record<string, unknown>>;
+  readonly args?: Readonly<Record<string, unknown>> | undefined;
+}
+
+/**
+ * 把 wire 载荷收成 {@link WireArgs}（`args` 是命名参数表；没有就留空）。
+ * @param payload - 传输面交过来的载荷。
+ * @returns 判过形状的载荷。
+ */
+function wireArgsOf(payload: unknown): WireArgs {
+  if (typeof payload !== "object" || payload === null || !Object.hasOwn(payload, "args")) return {};
+  const args: unknown = Reflect.get(payload, "args");
+  if (typeof args !== "object" || args === null) return {};
+  return { args: Object.fromEntries(Object.entries(args)) };
 }
 
 /**
@@ -55,10 +67,11 @@ async function storeOf(): Promise<{
   dispose: () => Promise<void>;
 }> {
   const calls: WireArgs[] = [];
+  const runner = new FakeRunner();
   const host = new MockHost({
     // 宿主给的目录（wire 上是裸数组：`Remote.invoke` 不包 `{ ok, value }`）。
     "commands/list": (payload) => {
-      calls.push(payload as WireArgs);
+      calls.push(wireArgsOf(payload));
       return ENTRIES.map((entry) => ({ ...entry }));
     },
   });
@@ -73,13 +86,13 @@ async function storeOf(): Promise<{
       MockHostTransport,
       // 真目录（`RemoteCommandCatalog`）+ 真 store；执行器按白名单留替身。
       ...provideCommandUi(without(RemoteCommandRunner)),
-      FakeRunner,
+      { provide: CommandRunner, useValue: runner },
     ],
   });
-  // 按**契约**取（`app.get` 认令牌）：`FakeRunner` 的令牌是它继承的 `CommandRunner`。
+  // 执行器替身也留一个句柄：断言读它自己的记录，不必从 `app.get` 上再收窄一次类型。
   return {
     store: app.get(CommandPaletteStore),
-    runner: app.get(CommandRunner) as FakeRunner,
+    runner,
     calls,
     dispose: () => app.dispose(),
   };

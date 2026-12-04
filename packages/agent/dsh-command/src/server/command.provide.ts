@@ -1,10 +1,5 @@
 import { provide } from "@morlay/zephyr";
-import { remoteDescriptor } from "@morlay/zephyr-app";
-import { CommandEndpointDefault } from "./command-endpoint.service.ts";
-import { CommandRegistryDefault } from "../command-registry.service.ts";
+import { CommandEndpointDefault } from "./commands.endpoint.ts";
+import { CommandRegistryDefault } from "@morlay/dsh-command";
 
-export const provideCommand = provide([
-  CommandRegistryDefault,
-  CommandEndpointDefault,
-  remoteDescriptor(() => import("@deepseek-ai/dsh-commands/remote")),
-]);
+export const provideCommand = provide([CommandRegistryDefault, CommandEndpointDefault]);

@@ -5,7 +5,7 @@ export { CommandPaletteStore } from "./command-palette.store.ts";
 export type { CommandPaletteState } from "./command-palette.store.ts";
 export { ConversationInputOverlaySlot } from "./conversation-input-overlay.slot.ts";
 export { CommandPaletteView } from "./command-palette.view.tsx";
-export { CommandEndpointClient } from "./command-endpoint.client.ts";
+export { CommandEndpointClient } from "./commands.endpoint.client.ts";
 export { RemoteCommandCatalog } from "./remote-command-catalog.ts";
 export { RemoteCommandRunner } from "./remote-command-runner.ts";
 export { provideCommandUi } from "./command.provide.ts";

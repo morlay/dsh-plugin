@@ -1,7 +1,7 @@
-import CommandRuntime from "@deepseek-ai/dsh-commands";
+import { CommandRuntime } from "@deepseek-ai/dsh-commands";
 import { Injectable, type Context } from "@morlay/zephyr";
 import { fromCordis } from "@morlay/zephyr/compat";
-import { CommandRegistry } from "./contract/index.ts";
+import { CommandRegistry } from "@morlay/dsh-command/contract";
 
 /**
  * 命令注册表的实现：直接复用上游 `CommandRuntime`（它就是这个注册表）。

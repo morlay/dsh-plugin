@@ -6,7 +6,7 @@
 //
 // 判据形态：原型上那个方法必须还是自己写的那份（不是生成的 `forwarded`）。
 import { describe, expect, test } from "@morlay/zephyr/testing";
-import { CommandEndpointClient } from "../command-endpoint.client.ts";
+import { CommandEndpointClient } from "../commands.endpoint.client.ts";
 
 describe("`@RemoteClient()` 与显式实现", () => {
   test("手写的 `execute` 不被生成的转发覆盖", () => {

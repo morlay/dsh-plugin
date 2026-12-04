@@ -22,6 +22,7 @@ import {
 import { RemoteClient, groupNameOf, remoteDescriptorsOf } from "@morlay/zephyr-app/remote";
 import { inject, type Context, type OnInit } from "@morlay/zephyr";
 import { Remote, RemoteTransport } from "@morlay/zephyr-app/client";
+import { commandExecuteOf, commandListOf } from "./command-wire.ts";
 
 /** `commands` 组的客户端契约实例。 */
 @RemoteClient()
@@ -50,7 +51,7 @@ export class CommandEndpointClient extends CommandEndpoint implements OnInit {
    * @returns 目录（未知会话给空数组）。
    */
   override async list(sessionId: SessionId): Promise<CommandListValue> {
-    return (await this.invoke("list", { sessionId })) as CommandListValue;
+    return commandListOf(await this.invoke("list", { sessionId }));
   }
 
   /**
@@ -65,11 +66,13 @@ export class CommandEndpointClient extends CommandEndpoint implements OnInit {
     line: string,
     submittedAttachments: readonly CommandSubmitAttachment[],
   ): Promise<CommandExecuteValue> {
-    return (await this.invoke("execute", {
-      sessionId,
-      line,
-      submittedAttachments,
-    })) as CommandExecuteValue;
+    return commandExecuteOf(
+      await this.invoke("execute", {
+        sessionId,
+        line,
+        submittedAttachments,
+      }),
+    );
   }
 
   /**

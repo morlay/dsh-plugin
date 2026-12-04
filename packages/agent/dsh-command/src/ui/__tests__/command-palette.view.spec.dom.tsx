@@ -3,7 +3,7 @@
  *
  * 装配本包的浏览器半（真目录走 wire）+ 假执行器 + 一个最小的 `Slots`/渲染宿主；不碰别的域。
  */
-import { CommandId } from "@morlay/dsh-command/endpoint";
+import { CommandId } from "@deepseek-ai/dsh-commands/src/brand.ts";
 import { bootstrapApplication, Injectable, configure, without } from "@morlay/zephyr";
 import {
   ClientConnectionDefault,
@@ -13,7 +13,8 @@ import {
   Slots,
 } from "@morlay/zephyr-app/client";
 import { MockHost, MockHostTransport } from "@morlay/zephyr-app/testing";
-import { act } from "react";
+import { act, type ReactNode } from "react";
+import type { PropsRenderSlots } from "@deepseek-ai/dsh-client-ui-slots/client";
 import { describe, expect, test } from "@morlay/zephyr/testing";
 import { CommandRunner } from "@morlay/dsh-command/contract";
 import type { CommandExecuteValue } from "@morlay/dsh-command/endpoint";
@@ -33,6 +34,16 @@ class FakeRunner extends CommandRunner {
   async run(): Promise<CommandExecuteValue> {
     return { commandId: CommandId(""), result: { kind: "success" } };
   }
+}
+
+/**
+ * 根位置的占据者：只声明并渲染 `conversation.input.overlay`（本 spec 的判据是「视图注册上去了」）。
+ * @param props - 根位置的 props（子位置的 `renderSlot` 由渲染器给）。
+ * @returns 子位置节点。
+ */
+function RootShell(props: PropsRenderSlots<"conversation.input.overlay">): ReactNode {
+  // list 位置的 owner props 是空的（`OwnerOf` 没声明）；渲染器按它决定条目形态。
+  return props.renderSlot("conversation.input.overlay", {});
 }
 
 describe("命令弹层视图", () => {
@@ -57,13 +68,12 @@ describe("命令弹层视图", () => {
     const slots = app.get(Slots);
     try {
       // 位置由父条目的 `children` 声明（生产里是 `ui-conversation`）；这里用一个最小的 root 条目声明它。
-      // 上游没有 `registerDynamic`：`register` 就是「key 只有运行时才知道」的入口，`as never` 避开 SlotMap 的 key 收窄。
       slots.register(
         {
           name: "root",
-          children: { "conversation.input.overlay": { kind: "list", scope: "root" } },
-        } as never,
-        (() => null) as never,
+          children: { "conversation.input.overlay": { kind: "list", scope: "session" } },
+        },
+        RootShell,
       );
       // `@SlotView` 的注册走 `slots.inject(name, …)`（等位置声明），给它一个微任务。
       await Promise.resolve();

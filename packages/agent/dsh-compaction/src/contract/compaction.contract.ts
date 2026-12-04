@@ -1,5 +1,5 @@
 // 压缩引擎契约：令牌按服务语义命名（上游注册名 `compaction`）。
-import { CompactionEngine } from "@deepseek-ai/dsh-compaction";
+import type { CompactionEngine } from "@deepseek-ai/dsh-compaction";
 import { Injectable } from "@morlay/zephyr";
 import type { AssertCoveredStrict, AssertTrue } from "@morlay/zephyr-app/client";
 

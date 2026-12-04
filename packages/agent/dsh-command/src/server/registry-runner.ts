@@ -8,7 +8,7 @@ import { AgentDirectory } from "@morlay/dsh-agent";
 import { commandLineOf, type CommandExecuteValue } from "@morlay/dsh-command/endpoint";
 import { CommandRunner } from "@morlay/dsh-command/contract";
 // 相对引用：本包根出口会带进 `./server` 的装配模块，走包名会把依赖绕成环。
-import { CommandRegistryDefault } from "../command-registry.service.ts";
+import { CommandRegistryDefault } from "@morlay/dsh-command";
 import { runCommand } from "./command-execution.ts";
 
 /** 直连注册表的执行器实现：交给注册表自己的执行入口（它负责解析与生命周期事件）。 */

@@ -12,7 +12,7 @@ import { AgentDirectory } from "@morlay/dsh-agent";
 import { CommandCatalog } from "@morlay/dsh-command/contract";
 import type { CommandEntry } from "@morlay/dsh-command/contract";
 // 相对引用：本包根出口会带进 `./server` 的装配模块，走包名会把依赖绕成环。
-import { CommandRegistryDefault } from "../command-registry.service.ts";
+import { CommandRegistryDefault } from "@morlay/dsh-command";
 import { commandEntryOf } from "./command-entry-of.ts";
 
 /** 直连注册表的目录实现：按会话解析 agent 后取它的命令。 */

@@ -52,11 +52,15 @@
     "@morlay/zephyr-app": "workspace:^"
   },
   "devDependencies": {
-    "@morlay/dsh-agent-loop": "workspace:^"
+    "@deepseek-ai/dsh-client-ui-slots": "workspace:^",
+    "@deepseek-ai/dsh-commands": "workspace:^",
+    "@morlay/dsh-agent-loop": "workspace:^",
+    "react": "catalog:"
   },
   "peerDependencies": {
     "@deepseek-ai/dsh-client-ui-commands": "workspace:^",
-    "@deepseek-ai/dsh-commands": "workspace:^"
+    "@deepseek-ai/dsh-commands": "workspace:^",
+    "react": "catalog:"
   },
   "engines": {
     "dsh": ">= 0.2.3-alpha.3 < 0.2.4"

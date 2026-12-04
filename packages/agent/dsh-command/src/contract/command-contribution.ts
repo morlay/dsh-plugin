@@ -2,7 +2,7 @@
 //
 // 它是接口不是令牌：贡献方 `implements CommandContribution` 并用 `@Command()` 声明装配期登记，
 // 不自己写 `registry.register(...)`。
-import type { CommandInvocation, CommandResult } from "@morlay/dsh-command/server";
+import type { CommandInvocation, CommandResult } from "./command-entry.ts";
 
 /** 一条命令：名字、一行说明、执行入口。 */
 export interface CommandContribution {

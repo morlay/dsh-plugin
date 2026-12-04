@@ -1,5 +1,5 @@
 import { provide } from "@morlay/zephyr";
-import { CommandEndpointClient } from "./command-endpoint.client.ts";
+import { CommandEndpointClient } from "./commands.endpoint.client.ts";
 import { CommandPaletteStore } from "./command-palette.store.ts";
 import { RemoteCommandCatalog } from "./remote-command-catalog.ts";
 import { RemoteCommandRunner } from "./remote-command-runner.ts";

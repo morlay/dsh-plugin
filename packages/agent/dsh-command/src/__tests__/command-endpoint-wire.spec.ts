@@ -15,7 +15,7 @@ import { provideAgent } from "@morlay/dsh-agent";
 import { provideSession, provideSessionProjection } from "@morlay/dsh-session/server";
 import { bootstrapApplication, type App } from "@morlay/zephyr";
 import { describe, expect, test } from "@morlay/zephyr/testing";
-import { RemoteHandlers, RemoteHandlersDefault } from "@morlay/zephyr-app";
+import { RemoteHandlers, RemoteHandlersDefault, provideRemoteGroups } from "@morlay/zephyr-app";
 import { remoteDescriptorsOf } from "@morlay/zephyr-app/remote";
 import { Command, CommandRegistryDefault } from "../index.ts";
 import {
@@ -24,6 +24,7 @@ import {
   RegistryRunner,
 } from "@morlay/dsh-command/server";
 import { CommandEndpoint } from "../endpoint/index.ts";
+import { commandExecuteOf } from "../ui/command-wire.ts";
 
 /** 会话身份：agent 目录与命令目录都按它寻址。 */
 const SESSION = SessionId("s1");
@@ -62,6 +63,8 @@ async function commandApp(): Promise<App> {
       RegistryRunner,
       ProbeCommand,
       CommandEndpointDefault,
+      // 执行面由装载入口按端点行的 `@RemoteGroup` 声明注册。
+      ...provideRemoteGroups(),
     ],
     timeoutMs: 20_000,
   });
@@ -88,11 +91,14 @@ describe("commands 组的 wire 形状", () => {
     try {
       const handlers = app.get(RemoteHandlers);
       // ① 上游形状：三个扁平字段 → 命令真的跑了，且整行被拆成「名字 + 输入」。
-      const executed = (await handlers.invoke("commands/execute", {
-        sessionId: String(SESSION),
-        line: "/probe v2",
-        submittedAttachments: [],
-      })) as { result: { kind: string } };
+      // 返回值按契约解一次（`commandExecuteOf`：与客户端形态同一个解码点，不另写一份形状）。
+      const executed = commandExecuteOf(
+        await handlers.invoke("commands/execute", {
+          sessionId: String(SESSION),
+          line: "/probe v2",
+          submittedAttachments: [],
+        }),
+      );
       expect(executed.result.kind).toBe("success");
       expect(app.get(ProbeCommand).handled).toEqual(["v2"]);
       // ② 旧形状（`{ request: {...} }`）：宿主拿不到会话，必须**明确报错**而不是静默丢写。

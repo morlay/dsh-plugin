@@ -1,7 +1,7 @@
 import CompactionBasicService from "@deepseek-ai/dsh-compaction-basic";
 import { Injectable, inject, type Context } from "@morlay/zephyr";
 import { fromCordis } from "@morlay/zephyr/compat";
-import { Compaction } from "./contract/compaction.contract.ts";
+import { Compaction } from "@morlay/dsh-compaction/contract";
 import { Llm } from "@morlay/dsh-agent";
 import { SessionStore } from "@morlay/dsh-session";
 import { TokenMeter } from "@morlay/dsh-session";

@@ -11,13 +11,25 @@ import { SlotView } from "@morlay/zephyr-app/client";
 import { CommandPaletteStore } from "./command-palette.store.ts";
 import { ConversationInputOverlaySlot } from "./conversation-input-overlay.slot.ts";
 
+/**
+ * 视图的 owner props 上的会话身份。
+ * @param props - `this.viewProps`。
+ * @returns 会话 id；不是表或没有这个字段时 `undefined`。
+ */
+function sessionIdOf(props: unknown): string | undefined {
+  if (typeof props !== "object" || props === null || !Object.hasOwn(props, "sessionId")) return undefined;
+  const sessionId: unknown = Reflect.get(props, "sessionId");
+  return typeof sessionId === "string" ? sessionId : undefined;
+}
+
 /** 命令弹层：把 store 的会话状态渲染成列表，选中项带标记。 */
 @SlotView()
 export class CommandPaletteView extends ConversationInputOverlaySlot {
   private readonly palette = inject(CommandPaletteStore);
 
   render(): ReactNode {
-    const sessionId = (this.viewProps as { sessionId?: string } | undefined)?.sessionId;
+    // owner props 是渲染器给的那张表：判过 `sessionId` 的类型再取（缺它就是没被 slot 渲染）。
+    const sessionId = sessionIdOf(this.viewProps);
     if (sessionId === undefined) return null;
     const state = useSyncExternalStore(
       (listener) => this.palette.subscribe(listener),

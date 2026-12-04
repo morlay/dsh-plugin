@@ -5,7 +5,7 @@
 // 伪装成成功——真机上表现为"点了切换、什么都不变"。
 import type { SessionId } from "@morlay/dsh-session/endpoint";
 import { Injectable } from "@morlay/zephyr";
-import type { CommandExecuteValue } from "../endpoint/command-endpoint.ts";
+import type { CommandExecuteValue } from "../command-entry.ts";
 
 /** 执行一条命令（宿主侧 `commands/execute` 的端口）。 */
 @Injectable()

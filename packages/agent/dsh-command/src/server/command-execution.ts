@@ -1,6 +1,6 @@
 // 按名字执行一条命令：`/name input` 的拼装、上游执行入口、以及「命令不存在」的判空，都只在这里写。
 //
-// 两个调用点（`command-endpoint.service.ts` 的 wire 方法、`registry-runner.ts` 的同进程端口）用同一份，
+// 两个调用点（`commands.endpoint.ts` 的 wire 方法、`registry-runner.ts` 的同进程端口）用同一份，
 // 差别只有报错前缀（`where`）。
 import type CommandRuntime from "@deepseek-ai/dsh-commands";
 import { type CommandExecuteValue, splitCommandLine } from "@morlay/dsh-command/endpoint";
