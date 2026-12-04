@@ -34,7 +34,7 @@ const task = fiber.dispose().catch(...)      // ← dispose() 在这条路径上
 
 **销账条件**
 
-Done when：上游 `disposePrompt` 对 `dispose()` 的返回值判空（或 `Fiber.dispose()` 恒返回 Promise），且跑一次 teammate 回收不再出现这条 warn。届时删掉本条，并一起删 `vendor/patches/agent-disposed-stack.patch`。
+Done when：上游 `disposePrompt` 对 `dispose()` 的返回值判空（或 `Fiber.dispose()` 恒返回 Promise），且跑一次 teammate 回收不再出现这条 warn。届时删掉本条，并一起删 `vendor/patches/diagnostics/agent-disposed-stack.patch`。
 
 **为什么本仓不修**
 
@@ -42,4 +42,4 @@ Done when：上游 `disposePrompt` 对 `dispose()` 的返回值判空（或 `Fib
 
 **取证手段（保留中）**
 
-`vendor/patches/agent-disposed-stack.patch`：在 `core/agent` 的 `emitDisposed` 两处 warn 后追加 `error.stack`。不动控制流；定位到具体监听器后按上面的销账条件一起删。
+`vendor/patches/diagnostics/agent-disposed-stack.patch`：在 `core/agent` 的 `emitDisposed` 两处 warn 后追加 `error.stack`。不动控制流；定位到具体监听器后按上面的销账条件一起删。

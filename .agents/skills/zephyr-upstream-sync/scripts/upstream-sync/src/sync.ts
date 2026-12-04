@@ -10,7 +10,9 @@ export async function runSync(): Promise<void> {
   const version = process.env.DEEPSEEK_HARNESS_VERSION;
   const revision = process.env.DEEPSEEK_HARNESS_REVISION;
 
-  if (!version && !revision) {
+  // 「没设」与「设成空串」都算没给（`process.env` 的缺省是 `undefined`，空串是用户显式给了空值）。
+  const missing = (value: string | undefined): boolean => value === undefined || value === "";
+  if (missing(version) && missing(revision)) {
     console.error("需要 DEEPSEEK_HARNESS_VERSION 或 DEEPSEEK_HARNESS_REVISION 之一");
     process.exit(1);
   }
@@ -18,8 +20,8 @@ export async function runSync(): Promise<void> {
   const dir = resolve(root, dirValue);
   const repo =
     process.env.DEEPSEEK_HARNESS_REPO ?? "https://github.com/deepseek-ai/deepseek-harness.git";
-  const tag = version ? `dsh-v${version}` : undefined;
-  const branch = version ? `dsh-v${version}` : undefined;
+  const tag = missing(version) ? undefined : `dsh-v${version}`;
+  const branch = missing(version) ? undefined : `dsh-v${version}`;
   const branchName = `sync/${revision ?? tag ?? "unknown"}`;
 
   async function shortHead(cwd: string): Promise<string> {
@@ -57,15 +59,15 @@ export async function runSync(): Promise<void> {
   // 检出目标：REVISION（若有）> VERSION（tag → branch）。
   let used: string;
   let target: string;
-  if (revision) {
+  if (revision !== undefined && revision !== "") {
     target = revision;
     await runInherited("git", ["checkout", "-B", branchName, target], dir);
     used = `revision ${target}`;
-  } else if (tag && (await hasCommit(dir, tag))) {
+  } else if (tag !== undefined && (await hasCommit(dir, tag))) {
     target = tag;
     await runInherited("git", ["checkout", "-B", branchName, target], dir);
     used = `tag ${tag}`;
-  } else if (branch) {
+  } else if (branch !== undefined) {
     target = `origin/${branch}`;
     await runInherited("git", ["checkout", "-B", branchName, target], dir);
     used = `branch ${branch}`;

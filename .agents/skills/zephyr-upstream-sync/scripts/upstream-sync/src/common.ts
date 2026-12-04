@@ -15,6 +15,42 @@ export type UpstreamPaths = {
   patchesRoot: string;
 };
 
+/**
+ * 判一个值是不是「字符串键 → 值」的普通表（`null` 与数组都不算）。
+ *
+ * 这是**脚本唯一的收窄入口**：JSON / AST 节点在脚本里全是外部形状（`unknown`），按字段读之前都过它，
+ * 不在调用点写类型断言。
+ * @param value - 待判的值。
+ * @returns 是不是普通表。
+ */
+export function isRecordOf(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/**
+ * 读一个表字段（嵌套形状：`dependencies` / `exports` 这类）。
+ * @param value - 待读的值。
+ * @param key - 字段名。
+ * @returns 那张表；没有或不是普通表时 `undefined`。
+ */
+export function recordFieldOf(value: unknown, key: string): Record<string, unknown> | undefined {
+  if (!isRecordOf(value)) return undefined;
+  const field = value[key];
+  return isRecordOf(field) ? field : undefined;
+}
+
+/**
+ * 读一个字符串字段。
+ * @param value - 待读的值。
+ * @param key - 字段名。
+ * @returns 字段值；没有或不是字符串时 `undefined`。
+ */
+export function stringFieldOf(value: unknown, key: string): string | undefined {
+  if (!isRecordOf(value)) return undefined;
+  const field = value[key];
+  return typeof field === "string" ? field : undefined;
+}
+
 const execFileAsync = promisify(execFile);
 
 // existsSync 的异步等价物：stat 失败（不存在 / 不可访问）即 false。
@@ -85,7 +121,8 @@ export async function workspaceRootOf(start: string): Promise<string> {
 
 export async function requireWorkspaceEnv(name: string): Promise<{ root: string; value: string }> {
   const value = process.env[name];
-  if (!value || value.length === 0) {
+  // 显式判「没设或空串」：`process.env` 的缺省是 `undefined`，空串是用户显式给了空值，两者都要报。
+  if (value === undefined || value.length === 0) {
     console.error(`需要环境变量 ${name}`);
     process.exit(1);
   }

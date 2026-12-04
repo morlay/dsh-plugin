@@ -3,6 +3,33 @@
 编辑、撤回、派生与重放怎么称呼：**本包定义编辑语义**，数据面的词（会话 / 轮次 / 闭合边界 / live 与 cold）由 [`dsh-session`](../../../agent/dsh-session/.agents/GLOSSARY.md) 定义，这里只引用。
 上下文边界见[定义权地图](../../../../.agents/GLOSSARY-MAP.md)。
 
+## 数据面用词（反序列化 / 序列化 / 物化 / 落地）
+
+这四个词各自只指一件事，别互相借：
+
+**反序列化（deserialize）/ 解码（decode）**：
+`f_data` 文本 → `SessionEvent` 对象。例：`rowToEvent` 里那一步 `JSON.parse`；`jsontext.ts` 的 `EventTextCodec.parseRow`。
+_避免使用_：物化、「把事件读出来」当作解析的同义词
+
+**延迟反序列化（lazy deserialize）/ 按需解析**：
+`lazyEvents` 的形态——异步阶段只取 `f_data` 的 **raw 文本**，访问到某一条（索引 / `slice` / 迭代）才解析并缓存。
+_避免使用_：把「懒」和「物化」拼成一个词、懒加载、懒读取
+
+**序列化（serialize）/ 编码（encode）**：
+对象 → 文本或字节。例：写路径的 `fData = JSON.stringify(...)`、导出面的 zstd 帧、`toJsonlArtifact`。
+_避免使用_：写盘、物化
+
+**物化（materialize）**：
+**只**用于「派生数据预先算好并存下来」：物化列（`f_last_event_at`、`t_event_usage` 的读侧维度）、
+物化视图、统计衍生表的物化（见 [`adrs/`](adrs/)；其中「统计衍生表物化归属与汇总」这条 ADR 尚未落盘，本行只链接目录）。它说的是**存了一份**，不是「算了一下」。
+_避免使用_：拿它指反序列化（那只是把文本变成对象，没有新存一份）
+
+**落地（persist）/ 落库**：
+pending 的写真正进库。例：「空会话要 `flush` 之后才落地」「`tracker` 里未落地的 pending」。
+_避免使用_：物化（会与派生数据的那层意思混）、提交（那是事务的词）
+
+判据：`rg -n '物化' packages/agent-ex` 剩下的每一处都应能指认成「物化列 / 物化视图 / 派生表物化」。
+
 ## 术语
 
 ### 编辑与派生

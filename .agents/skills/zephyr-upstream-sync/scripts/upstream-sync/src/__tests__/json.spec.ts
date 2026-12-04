@@ -10,6 +10,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, onTestFinished, test } from "vitest";
+import { isRecordOf, recordFieldOf } from "../common.js";
 import { dropJsonFields } from "../manifests.js";
 
 // 同步链里用的那份 glob：`**` + `/package.json`（`node_modules` 由执行器排除）。
@@ -63,33 +64,34 @@ async function fixtureOf(): Promise<{ work: string; pkgDir: string }> {
   return { work, pkgDir };
 }
 
-/** 读一份清单并断言「没有 devDependencies」。 */
-async function readManifest(pkgDir: string): Promise<{
-  dependencies?: Record<string, string>;
-  peerDependencies?: Record<string, string>;
-  devDependencies?: Record<string, string>;
-}> {
-  return JSON.parse(await readFile(join(pkgDir, "package.json"), "utf8")) as {
-    dependencies?: Record<string, string>;
-    peerDependencies?: Record<string, string>;
-    devDependencies?: Record<string, string>;
-  };
+/**
+ * 读一份清单（外部 JSON：读成字段表，值仍是 `unknown`，断言处按字段读）。
+ * @param pkgDir - 包目录。
+ * @returns 清单字段表。
+ * @throws 清单不是普通对象。
+ */
+async function readManifest(pkgDir: string): Promise<Record<string, unknown>> {
+  const parsed: unknown = JSON.parse(await readFile(join(pkgDir, "package.json"), "utf8"));
+  if (!isRecordOf(parsed)) throw new Error("清单不是对象");
+  return parsed;
 }
 
 test("devDependencies 整块删掉，被源码 import 的挪进 dependencies（未用到的丢弃）", async () => {
   const { work, pkgDir } = await fixtureOf();
   await dropJsonFields(work, ALL_MANIFESTS);
   const manifest = await readManifest(pkgDir);
-  expect(manifest.devDependencies).toBeUndefined();
+  expect(recordFieldOf(manifest, "devDependencies")).toBeUndefined();
   // 被 import 的三种写法都算数：静态 import（`clsx`）、`export … from`、`import()` 的子路径（`katex`）。
-  expect(manifest.dependencies?.["clsx"]).toBe("^2.1.1");
-  expect(manifest.dependencies?.["katex"]).toBe("^0.18.7");
-  expect(manifest.dependencies?.["@deepseek-ai/dsh-client-store"]).toBe("^0.2.1");
+  expect(recordFieldOf(manifest, "dependencies")?.["clsx"]).toBe("^2.1.1");
+  expect(recordFieldOf(manifest, "dependencies")?.["katex"]).toBe("^0.18.7");
+  expect(recordFieldOf(manifest, "dependencies")?.["@deepseek-ai/dsh-client-store"]).toBe(
+    "^0.2.1",
+  );
   // 上游的测试工具没被用到 → 丢弃（不挪、也不留）。
-  expect(manifest.dependencies?.["vitest"]).toBeUndefined();
+  expect(recordFieldOf(manifest, "dependencies")?.["vitest"]).toBeUndefined();
   // 原有的 dependencies / peerDependencies 一个字不动。
-  expect(manifest.dependencies?.["react"]).toBe("^19.0.0");
-  expect(manifest.peerDependencies?.["@deepseek-ai/cordis"]).toBe("^4.0.0");
+  expect(recordFieldOf(manifest, "dependencies")?.["react"]).toBe("^19.0.0");
+  expect(recordFieldOf(manifest, "peerDependencies")?.["@deepseek-ai/cordis"]).toBe("^4.0.0");
 });
 
 test("重复跑不报错，也不产生空对象残留（第二次一个字节都不改）", async () => {

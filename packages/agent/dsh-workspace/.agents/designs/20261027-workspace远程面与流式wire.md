@@ -18,9 +18,9 @@
 
 ## 二、现状事实
 
-- **宿主注册的端点**（`packages/agent/dsh-workspace/src/server/workspace-controller.host.ts`）：`workspace/follow` 走 `handlers.registerStream`；unary 十条——`create` / `rename` / `delete` / `insertBefore` / `insertSessionBefore` / `archiveSession` / `unarchiveSession` / `pinSession` / `unpinSession` / `initializeDefault`。unary 的结果统一包成 `RemoteResult`（上游 client 面按 `result.ok` 解），流式帧本身即业务值。
+- **宿主注册的端点**（`packages/agent/dsh-workspace/src/server/workspace.endpoint.ts`）：`workspace/follow` 走 `handlers.registerStream`；unary 十条——`create` / `rename` / `delete` / `insertBefore` / `insertSessionBefore` / `archiveSession` / `unarchiveSession` / `pinSession` / `unpinSession` / `initializeDefault`。unary 的结果统一包成 `RemoteResult`（上游 client 面按 `result.ok` 解），流式帧本身即业务值。
 - **帧的判别式**（客户端按 `type` 分支）：`baseline` / `replace` / `upsert` / `remove` / `order` / `archived` / `pinned`（`packages/agent/dsh-workspace/src/ui/workspace-controller.service.ts`）。
-- **客户端绑定**：两组的 descriptor 由各自的客户端形态在 `onInit` 里 `$mount`（`src/ui/workspace-endpoint.client.ts` / `workspace-files-endpoint.client.ts`，没有额外的 binding 行）；控制器等 `remote.whenNamespace("workspace")` 再开流（`packages/zephyr/zephyr-app/src/client/remote/remote.service.ts` 的 `whenNamespace`）。
+- **客户端绑定**：两组的 descriptor 由各自的客户端形态在 `onInit` 里 `$mount`（`src/ui/workspace.endpoint.client.ts` / `workspace-files.endpoint.client.ts`，没有额外的 binding 行）；控制器等 `remote.whenNamespace("workspace")` 再开流（`packages/zephyr/zephyr-app/src/client/remote/remote.service.ts` 的 `whenNamespace`）。
 - **流式接缝**：`Remote.$stream` 用上游 `RemoteStream`（`{ name, open, ended }` 那套自定义载具），逐帧带 `generation`，换代时重发基线。
 - **目录选择的两半**：宿主侧是 `src/server/directory-picker.host.ts`（`directoryPicker/*` 端点，转发到上游 `DirectoryPickerBackend`）；界面那三处保护（稳定的 `pick` 引用、`pending` 单飞、取消后 300ms 去抖）在 `@morlay/dsh-conversation` 的 `src/ui/shell/directory-picker-native-slots.ts`。
 - **失败也是裸值协议**：`directoryPicker/pick` 成功回裸路径、取消回裸 `null`；native 不服务的动词（如 `directoryPicker/list`）**抛**结构化错误 `directory-picker/unavailable`（错误对象上带 `code`），不是 `{ ok: false }`。
@@ -36,7 +36,7 @@
 | ----------------------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------ | ----------------------------------------------------------- | ------------------------------------------------------------------ |
 | 宿主行 `WorkspaceControllerRow`     | `workspace/*` 的 wire 注册、命令结果 → 增量帧的换算、`initializeDefault` 的语义             | 工作区状态机（在 `WorkspaceRegistry`）、会话内容、界面 | `WorkspaceRegistry` + `WorkspaceBroadcaster` + 框架 host 面 | `RemoteHandlers`（显式路由表）                                     |
 | `WorkspaceBroadcaster`              | 活跃 follow 流的登记与帧派发                                                                | 帧的业务含义（由命令方给）                             | 被宿主行与 `SessionWorkspaceHost` 调用                      | 无契约（包内 2 个消费者）                                          |
-| 客户端 `WorkspaceControllerDefault` | 接流、把帧交给 `ClientWorkspaceModel`、把命令转过去                                         | 状态合并与快照缓存（在上游 `ClientWorkspaceModel`）    | `Remote` + 上游 client 模型                                 | `WorkspaceEndpointClient`（`src/ui/workspace-endpoint.client.ts`） |
+| 客户端 `WorkspaceControllerDefault` | 接流、把帧交给 `ClientWorkspaceModel`、把命令转过去                                         | 状态合并与快照缓存（在上游 `ClientWorkspaceModel`）    | `Remote` + 上游 client 模型                                 | `WorkspaceEndpointClient`（`src/ui/workspace.endpoint.client.ts`） |
 | `SessionWorkspaceHost`              | 会话↔工作区的绑定（`resolve` + `attach` + 派生后的 `attachDerived`）                        | 会话创建、header 组装、工作区列表                      | `WorkspaceRegistry` + 会话域契约                            | 上游 `attachSession`                                               |
 | `DirectoryPickerHost`               | `directoryPicker/*` 端点、转发到上游 `DirectoryPickerBackend`、失败用带 `code` 的结构化错误 | 目录对话框与界面两行（归 `@morlay/dsh-conversation`）  | `DirectoryPickerBackend` + 框架 host 面                     | 上游 `DirectoryPickerBackend`                                      |
 

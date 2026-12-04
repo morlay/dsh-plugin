@@ -234,6 +234,29 @@
 - 判据要落在**出问题的那一层**：测「切会话后 UI 更新」，就装配真 session 行，而不是伪造 adapter；
 - 同一个夹具为了不红而改 **两次以上**，说明问题不在夹具。
 
+### 判据只能排除「明显不是」，不能确认「是」
+
+写形状判据（`isX(value): value is X`）时的唯一安全方向：**`typeof` / `instanceof` 用来排除明显不是，不用来确认是**。
+
+反例（都是真事，同一次重构里出现两次）：
+
+| 判据 | 面对的对象 | 后果 |
+| --- | --- | --- |
+| `typeof config === "object" && config !== null` | schemastery 的 `Schema` 是**可调用的函数** | `@Setting({ config })` 的两条行从不注册 → 设置页里两家 LLM provider 永远不出现 |
+| `typeof value === "object"` | 同上（schema 节点是函数） | 判不过就当「没有活 schema」→ **密钥原样下发**（`value`/`base`/`user` 里出现真值） |
+
+正确形态：
+
+- 先问「这个值**真正要提供的能力**是什么」，判据落在那上面（例如 schemastery `Schema` 判 `typeof toJSON === "function"`）；
+- 拿不准时**不要静默降级**——给了 schema 却喂不动上游 `walk` 就抛错，绝不「判不过就当没有」；
+- 代理（cordis `ctx`）、`abstract` 契约类、可调用对象都会骗过 `typeof`/`instanceof`：判成员前先 `rg` 它在源码里**怎么被赋值/提供**。
+
+### 跨域改动要跑受影响包的全量
+
+改了 A 域而被测方在 B 域时，**只跑 A 自己的用例等于没跑**。上面那条 `isSettingOptions` 回归只有 `dsh-agent` 的 `llm-providers.spec.ts` 能抓到——`dsh-setting` 自己的 39 条用例全绿。
+
+判据：跨域改动的最小验证集 = **改动包 + 每个消费方包的套件**；写不出消费方列表，就说明这次跨域改动的边界还没想清楚。
+
 ### 禁止「实现整个契约的替身」
 
 **禁止 `class FakeX implements X` / `class FakeX extends X` 形式的替身**（伪造整个契约）。它和上表不是一回事：

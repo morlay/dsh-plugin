@@ -13,11 +13,15 @@ src/contract/events.ts         事件类（EventEmitter 的子类）
 src/contract/index.ts          只转出本包契约
 src/server/<x>.service.ts      实现：<X>Default（一个文件一个类型）
 src/server/<domain>.provide.ts 域装配函数：provide([...]) → 域外只调 provideXxx()
-src/endpoint/<x>.ts            wire 契约（浏览器半与宿主半共同的那层，可选）
+src/endpoint/<组>.endpoint.ts  wire 契约（两端共用；按组名命名，见下）
 src/index.ts                   包门面：只具名导出
 ```
 
 - **契约与实现分开住**：契约在 `contract/`、实现在 `server/`；契约是令牌，实现只出现在 `provide([...])` 的清单里。
+- **RPC 端点这三种文件按组名命名**：`src/endpoint/<组>.endpoint.ts`（契约）/ `src/server/<组>.endpoint.server.ts`（宿主实现）
+  / `src/ui/<组>.endpoint.client.ts`（浏览器半）——`<组>` 是 `@RemoteGroup({ name })` 上那个串。类名照旧（`<X>Default`），
+  变的只是文件名；不承载组的 `src/endpoint/` 文件（`session-id.ts` 这类共享词汇）保留原名。判据见
+  [`devkit` 如何验证](../../../../../devpackages/devkit/.agents/standards/how-to-verify.md#④-端点三面的文件名按组名对齐)。
 - **一个文件一个类型**：不把多个上游插件塞进同一个文件。
 - **域装配函数是唯一装配面**：`export const provideXxx = provide([...])`，装配面只写 `...provideXxx(...features)`。
 

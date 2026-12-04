@@ -9,7 +9,7 @@
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { dirname, join, normalize } from "node:path";
 import type { UpstreamPaths } from "./common.ts";
-import { pathExists } from "./common.ts";
+import { pathExists, stringFieldOf } from "./common.ts";
 
 /** 一组要复制到某个本地包里的上游文件。 */
 export interface VendoredGroup {
@@ -69,8 +69,8 @@ async function upstreamPackageDir(paths: UpstreamPaths, from: string): Promise<s
       if (!pkg.isDirectory()) continue;
       const manifest = join(groupDir, pkg.name, "package.json");
       if (!(await pathExists(manifest))) continue;
-      const parsed = JSON.parse(await readFile(manifest, "utf8")) as { name?: string };
-      if (parsed.name === from) return join(groupDir, pkg.name);
+      const parsed: unknown = JSON.parse(await readFile(manifest, "utf8"));
+      if (stringFieldOf(parsed, "name") === from) return join(groupDir, pkg.name);
     }
   }
   throw new Error(`上游找不到包 ${from}`);

@@ -26,8 +26,12 @@ ui 面（`packages/<family>/<pkg>/src/ui/`）按职能分文件，一个文件�
 | `<name>.slot.ts`      | 位置：只声明类型（`@SlotProvider({ name })`）               | `conversation-input-overlay.slot.ts`                           |
 | `<name>.view.tsx`     | 视图：只写 `render()`，组件从 `@morlay/zephyr-ui` 取        | `command-palette.view.tsx`                                     |
 | `<domain>.provide.ts` | 本面的装配函数：`export const provideXxx = provide([...])`  | `command.provide.ts`                                           |
+| `<组>.endpoint.client.ts` | RPC 端点的浏览器半（`@RemoteClient()`）：**按组名**命名，与契约 / 宿主实现同一词干 | `commands.endpoint.client.ts`   |
 
 - **命名与导出的类强相关**：`CommandPaletteStore` → `command-palette.store.ts`；类名不用复数。
+- **RPC 端点那三种文件是例外**：它们按**组名**（wire 上的 `<组>`）命名，不按类名——三个面同一个词干
+  才看得出是同一组（`commands.endpoint.ts` / `commands.endpoint.ts` / `commands.endpoint.client.ts`）。
+  判据与反证在 [`devkit` 的「端点三面的文件名」](../../devpackages/devkit/.agents/standards/how-to-verify.md#④-端点三面的文件名按组名对齐)。
 - **`ui` 不引包根**：包根聚合了宿主实现，引进来会把 node-only 运行时拖进浏览器；要的值放 endpoint 面。
   判据：`just audit` 的 `ui→host`。
 

@@ -1,7 +1,7 @@
 # `RemoteResultWire` 跨包口径不一致（会话面裸值 vs 自研端点包装）
 
 状态：未销账——`session` 组是**裸值**（契约按上游类型声明，客户端面 `faceOf` 那层用上游 `RemoteResult`）；`sessionAdmin` 端点面与 `workspace` 端点面仍在用本仓的 `RemoteResultWire`
-位置：裸值一侧 `packages/agent/dsh-session/src/endpoint/session-endpoint.ts` + `packages/agent/dsh-conversation/src/ui/session-remote.face.ts`；包装一侧 `packages/agent-ex/session-rdb/src/endpoint/session-admin-endpoint.ts` 与它对应的 `server/session-admin-endpoint.service.ts`，以及 `packages/agent/dsh-workspace/src/endpoint/workspace.group.ts`（`Reply<T> = T | RemoteResultWire<T>`：两半共用的上界）
+位置：裸值一侧 `packages/agent/dsh-session/src/endpoint/session.endpoint.ts` + `packages/agent/dsh-conversation/src/ui/session-remote.face.ts`；包装一侧 `packages/agent-ex/session-rdb/src/endpoint/session-admin.endpoint.ts` 与它对应的 `server/session-admin.endpoint.ts`，以及 `packages/agent/dsh-workspace/src/endpoint/workspace.endpoint.ts`（`Reply<T> = T | RemoteResultWire<T>`：两半共用的上界）
 
 **现象**
 
@@ -26,7 +26,7 @@
 
 **销账条件**
 
-Done when：`rg -c 'RemoteResultWire' packages/agent-ex/session-rdb/src` 为 0，且那几个组各自有「descriptor 参数名 + 宿主入参映射」的 spec；`packages/agent/dsh-session/src/endpoint/session-endpoint.ts` 里仍然是裸值（不许反向统一成包装）。
+Done when：`rg -c 'RemoteResultWire' packages/agent-ex/session-rdb/src` 为 0，且那几个组各自有「descriptor 参数名 + 宿主入参映射」的 spec；`packages/agent/dsh-session/src/endpoint/session.endpoint.ts` 里仍然是裸值（不许反向统一成包装）。
 
 **不修的理由**
 

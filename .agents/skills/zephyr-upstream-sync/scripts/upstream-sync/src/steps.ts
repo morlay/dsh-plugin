@@ -1,9 +1,10 @@
 import { glob, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { pathExists, runInherited, type UpstreamPaths } from "./common.ts";
+import { isRecordOf, pathExists, runInherited, type UpstreamPaths } from "./common.ts";
 import { rewriteExports } from "./exports.ts";
 import { dropJsonFields } from "./manifests.ts";
+import { writePackageExportsManifest } from "./package-exports.ts";
 
 // `<vendor>/steps.ts` 的两阶段清单（`export const patch` / `export const prebuild`）与执行器；任一步骤
 // 失败即失败——上游已变化，评估更新 / 删除 / 新增，不跳过。清单用 TS 写：每条步骤就地注释「为什么」。
@@ -32,6 +33,37 @@ export type Step =
       generated: Record<string, string>;
       /** 包名 →（出口名 → 源文件）：`lib→src` 同构规则推不出来的出口。 */
       explicit: Record<string, Record<string, string>>;
+    }
+  | {
+      type: "package-exports";
+      /** 生成物路径（相对上游根）。 */
+      file: string;
+      /**
+       * **装配面的定义**：这份 bundle 包名列表叠起来的结果就是装配面。
+       *
+       * 核心 bundle（`dsh-base` / `dsh-web-app`）按短名映射到 `packages/bundle/<短名>/`
+       * （它们的 `package.json` 在 `patch` 阶段被删了）；功能 bundle（`dsh-timeline` 这类，
+       * 含 `experimental/*` 的试验包）读自己的 `dsh.bundle.patch`。
+       *
+       * **加一个试验包就是往这里加一行**——这是「加载哪些 bundle」的唯一入口。
+       */
+      bundles: readonly string[];
+      /**
+       * 我们**明确不做**的上游产品面 → 理由。
+       *
+       * 语义是「这个产品面本部署不做」（账号体系 / 插件市场 / Goal 编排链 / telemetry …），
+       * **不是**「没 import」。生成器会校验它们确实被某 bundle 激活过（写错了要终止），
+       * 并剔出 `packages`、理由写进生成物的 `excluded`。
+       */
+      exclude: Record<string, string>;
+      /**
+       * 我们**用自己的实现替换**了的上游包 → 替代者。
+       *
+       * 与 `exclude` 的区别是语义：那些功能我们都做了，只是不装上游那一条（HMR → `zephyr-dev`，
+       * 目录选择 → `dsh-workspace` 的 `directoryPicker`，终端 → `dsh-shell` 的 `terminal` …）。
+       * 混进 `exclude` 会让「不做」与「替换」变成同一件事，这条判据就没法回答「我们到底缺不缺」。
+       */
+      superseded: Record<string, string>;
     }
   | { type: "typert" }
   | { type: "native" };
@@ -128,6 +160,10 @@ async function runStep(step: Step, paths: UpstreamPaths): Promise<void> {
     await rewriteExports(dir, { generated: step.generated, explicit: step.explicit });
     return;
   }
+  if (step.type === "package-exports") {
+    await writePackageExportsManifest(dir, step);
+    return;
+  }
   if (step.type === "typert") {
     console.log("[steps] typert -> lib/*.ts");
     await generateTypertArtifacts(dir);
@@ -140,18 +176,59 @@ async function runStep(step: Step, paths: UpstreamPaths): Promise<void> {
   throw new Error(`未知步骤: ${JSON.stringify(step)}`);
 }
 
+/**
+ * 判一条步骤的形状（清单是上游工作树里的外部 TS：`import()` 回来的是 `unknown`）。
+ *
+ * 逐支校验**执行器真正会读的字段**：形状不对就在这里报「清单该改」，而不是在步骤里炸出 `undefined`。
+ * @param value - 清单数组里的一项。
+ * @returns 是不是一条可执行的步骤。
+ */
+function isStep(value: unknown): value is Step {
+  if (!isRecordOf(value)) return false;
+  const type = value["type"];
+  if (type === "typert" || type === "native") return true;
+  if (type === "rm") return typeof value["glob"] === "string" || typeof value["path"] === "string";
+  if (type === "text") {
+    return (
+      typeof value["file"] === "string" &&
+      typeof value["pattern"] === "string" &&
+      (value["flags"] === undefined || typeof value["flags"] === "string") &&
+      (value["to"] === undefined || typeof value["to"] === "string")
+    );
+  }
+  if (type === "json") {
+    const drop = value["drop"];
+    return (
+      typeof value["glob"] === "string" &&
+      Array.isArray(drop) &&
+      drop.every((field) => typeof field === "string")
+    );
+  }
+  if (type === "package-exports") {
+    const exclude = value["exclude"];
+    return (
+      typeof value["file"] === "string" &&
+      isRecordOf(exclude) &&
+      Object.values(exclude).every((reason) => typeof reason === "string")
+    );
+  }
+  if (type === "git") return typeof value["patch"] === "string";
+  if (type === "exports") {
+    return isRecordOf(value["generated"]) && isRecordOf(value["explicit"]);
+  }
+  return false;
+}
+
 // 清单是 TS（`<vendor>/steps.ts`，好让每个阶段、每条步骤旁边写得下为什么）：动态 import 它，按名取阶段。
 async function loadPhase(phase: Phase, stepsPath: string): Promise<Step[]> {
   if (!(await pathExists(stepsPath))) {
     console.error(`步骤清单不存在: ${stepsPath}`);
     process.exit(1);
   }
-  const module = (await import(pathToFileURL(stepsPath).href)) as Partial<
-    Record<Phase, Step[] | undefined>
-  >;
-  const list = module[phase];
-  if (!Array.isArray(list)) {
-    console.error(`步骤清单缺 "${phase}" 导出: ${stepsPath}`);
+  const module: unknown = await import(pathToFileURL(stepsPath).href);
+  const list = isRecordOf(module) ? module[phase] : undefined;
+  if (!Array.isArray(list) || !list.every(isStep)) {
+    console.error(`步骤清单缺 "${phase}" 导出（或某条步骤形状不对）: ${stepsPath}`);
     process.exit(1);
   }
   return list;

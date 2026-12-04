@@ -1,6 +1,6 @@
 import { readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { pathExists } from "./common.ts";
+import { isRecordOf, pathExists, stringFieldOf } from "./common.ts";
 
 // `exports` 步骤：把上游各包 `exports` / `main` / `types` 里指向 `lib/` 的目标改写成对应的 `src`
 // 源文件，并给缺 `"./src/*"` 出口的包补上——开发与桌面两种形态直接消费源码，不再需要构建上游
@@ -122,8 +122,8 @@ async function rewriteFiles(pkgDir: string, manifest: { files?: unknown }): Prom
  * @returns 压过的值（没得压就原样）。
  */
 function collapseSameTargets(target: unknown): unknown {
-  if (target === null || typeof target !== "object" || Array.isArray(target)) return target;
-  const conditions = target as Record<string, unknown>;
+  if (!isRecordOf(target)) return target;
+  const conditions = target;
   const values = Object.values(conditions).map(collapseSameTargets);
   const first = values[0];
   if (typeof first === "string" && values.every((value) => value === first)) return first;
@@ -139,31 +139,27 @@ export async function rewriteExports(dir: string, options: ExportsOptions): Prom
   for (const pkgDir of await packageDirs(dir)) {
     const manifestPath = join(pkgDir, "package.json");
     if (!(await pathExists(manifestPath))) continue;
-    const manifest = JSON.parse(await readFile(manifestPath, "utf8")) as {
-      exports?: unknown;
-      main?: unknown;
-      types?: unknown;
-      files?: unknown;
-      name?: string;
-      type?: string;
-    };
-    const exportsField = manifest.exports;
-    if (exportsField === undefined || exportsField === null || typeof exportsField !== "object")
-      continue;
-    const shortName = (manifest.name ?? pkgDir).replace("@deepseek-ai/", "");
+    // 清单是外部 JSON：读成字段表（`unknown` 值），下面逐字段判。
+    const parsed: unknown = JSON.parse(await readFile(manifestPath, "utf8"));
+    if (!isRecordOf(parsed)) continue;
+    const manifest = parsed;
+    const exportsField = manifest["exports"];
+    if (!isRecordOf(exportsField)) continue;
+    const packageName = stringFieldOf(manifest, "name");
+    const shortName = (packageName ?? pkgDir).replace("@deepseek-ai/", "");
     let changed = false;
 
-    for (const [exportName, value] of Object.entries(exportsField as Record<string, unknown>)) {
+    for (const [exportName, value] of Object.entries(exportsField)) {
       const generated = options.generated[exportName];
       if (generated !== undefined) {
-        (exportsField as Record<string, unknown>)[exportName] = {
+        exportsField[exportName] = {
           types: generated,
           default: generated,
         };
         changed = true;
         continue;
       }
-      const explicit = options.explicit[manifest.name ?? ""]?.[exportName];
+      const explicit = options.explicit[packageName ?? ""]?.[exportName];
       if (explicit !== undefined) {
         // 保留原有条件键结构，只把字符串目标换成显式源文件（`.css` 出口没有 `types`）。
         const replaceTargets = (target: unknown): unknown => {
@@ -177,21 +173,22 @@ export async function rewriteExports(dir: string, options: ExportsOptions): Prom
           }
           return target;
         };
-        (exportsField as Record<string, unknown>)[exportName] = replaceTargets(value);
+        exportsField[exportName] = replaceTargets(value);
         changed = true;
         continue;
       }
       if (typeof value === "string") {
         const mapped = await mapTarget(pkgDir, value, unmapped, `${shortName} ${exportName}`);
         if (mapped !== undefined) {
-          (exportsField as Record<string, unknown>)[exportName] = mapped;
+          exportsField[exportName] = mapped;
           changed = true;
         }
         continue;
       }
       if (value === null || typeof value !== "object") continue;
       // 条件对象：只有全部 lib 目标都能映射时才改写，避免出现一半 src 一半 lib 的出口。
-      const conditions = value as Record<string, unknown>;
+      if (!isRecordOf(value)) continue;
+      const conditions = value;
       const mappedConditions: Record<string, unknown> = { ...conditions };
       let allMapped = true;
       let anyMapped = false;
@@ -213,7 +210,7 @@ export async function rewriteExports(dir: string, options: ExportsOptions): Prom
         anyMapped = true;
       }
       if (allMapped && anyMapped) {
-        (exportsField as Record<string, unknown>)[exportName] = mappedConditions;
+        exportsField[exportName] = mappedConditions;
         changed = true;
       }
     }
@@ -221,7 +218,7 @@ export async function rewriteExports(dir: string, options: ExportsOptions): Prom
     // **`main` / `types` 直接删**：包是 `"type": "module"` 且有 `exports` 时，Node 与打包器都只按 `exports`
     // 走，顶层这两个是重复（上游两份都指 `lib/`，改指 src 之后更是纯冗余，还容易忘了同步）。
     // 没有 `exports` 的包保留它们——那是它唯一的入口声明。
-    if (manifest.type === "module" && typeof exportsField === "object") {
+    if (stringFieldOf(manifest, "type") === "module") {
       for (const field of ["main", "types"] as const) {
         if (manifest[field] !== undefined) {
           delete manifest[field];
@@ -241,10 +238,10 @@ export async function rewriteExports(dir: string, options: ExportsOptions): Prom
     }
 
     // 每个出口的值：条件同值就压成字符串（放最后：`./src/*` 刚补进 `exportsField`，压要在那之后）。
-    for (const [exportName, value] of Object.entries(exportsField as Record<string, unknown>)) {
+    for (const [exportName, value] of Object.entries(exportsField)) {
       const collapsedValue = collapseSameTargets(value);
       if (collapsedValue !== value) {
-        (exportsField as Record<string, unknown>)[exportName] = collapsedValue;
+        exportsField[exportName] = collapsedValue;
         changed = true;
         exportsCollapsed += 1;
       }

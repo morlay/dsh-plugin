@@ -1,7 +1,7 @@
 import { glob, readFile, readdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { parse } from "oxc-parser";
-import { pathExists } from "./common.ts";
+import { isRecordOf, pathExists } from "./common.ts";
 
 // `json` 步骤：按 glob 找到上游的 JSON 清单，**整块删掉**指定字段。
 //
@@ -68,27 +68,29 @@ export async function importedPackagesOf(dir: string): Promise<Set<string>> {
           for (const item of node) visit(item);
           return;
         }
-        const record = node as Record<string, unknown>;
+        if (!isRecordOf(node)) return;
+        const record = node;
         if (
           record["type"] === "ImportDeclaration" ||
           record["type"] === "ExportNamedDeclaration" ||
           record["type"] === "ExportAllDeclaration" ||
           record["type"] === "ImportExpression"
         ) {
-          const source = (record["source"] as { value?: unknown } | undefined)?.value;
-          if (isBareSpecifier(source)) found.add(packageNameOf(source));
+          const source = record["source"];
+          const value = isRecordOf(source) ? source["value"] : undefined;
+          if (isBareSpecifier(value)) found.add(packageNameOf(value));
         }
         if (record["type"] === "CallExpression") {
-          const callee = record["callee"] as
-            | { name?: unknown; property?: { name?: unknown } }
-            | undefined;
-          const first = (record["arguments"] as { value?: unknown }[] | undefined)?.[0];
+          const callee = record["callee"];
+          const calleeName = isRecordOf(callee) ? callee["name"] : undefined;
+          const property = isRecordOf(callee) ? callee["property"] : undefined;
+          const propertyName = isRecordOf(property) ? property["name"] : undefined;
+          const args = record["arguments"];
+          const first = Array.isArray(args) ? args[0] : undefined;
+          const firstValue = isRecordOf(first) ? first["value"] : undefined;
           // `require("x")` 与 `import.meta.resolve("x")`（后者长成 `(<import.meta>).resolve(...)`）。
-          if (
-            (callee?.name === "require" || callee?.property?.name === "resolve") &&
-            isBareSpecifier(first?.value)
-          ) {
-            found.add(packageNameOf(first.value));
+          if ((calleeName === "require" || propertyName === "resolve") && isBareSpecifier(firstValue)) {
+            found.add(packageNameOf(firstValue));
           }
         }
         for (const value of Object.values(record)) visit(value);
@@ -98,11 +100,6 @@ export async function importedPackagesOf(dir: string): Promise<Set<string>> {
   };
   await walk(dir);
   return found;
-}
-
-/** 记录是不是一个普通的对象（清单字段的判据：`null` / 数组都不算）。 */
-function isRecordOf(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 /**

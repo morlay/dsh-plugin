@@ -16,8 +16,8 @@
 | 读口                | 落点                                                                                                                                | 守护 spec                                                                                   |
 | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
 | `filterSessions`    | `readModel.selectSessionRows`：id / cwd / parent / createdAt 进 WHERE；`availability` 按来源分流（live 遍历内存表、persisted 查库） | **无专门用例**（见文末「已知未覆盖」）                                                      |
-| `filterEvents`      | `readModel.selectEventRows` + `selectEventMetas`（四列，**不取 `f_data`**）：surface 分类靠坐标，文本抽取只对命中行                 | `query.spec.ts`「1 万条事件的会话：按 seq 区间筛选只物化命中那几行，事件列表不读 f_data」   |
-| `listEvents`        | `selectEventMetas`（seq / type / time / surfaceOp 四列），不物化事件体                                                              | `query.spec.ts`「listEvents / readSurface 都从同一个库读出来」                              |
+| `filterEvents`      | `readModel.selectEventRows` + `selectEventMetas`（四列，**不取 `f_data`**）：surface 分类靠坐标，文本抽取只对命中行                 | `query.spec.ts`「1 万条事件的会话：按 seq 区间筛选只反序列化命中那几行，事件列表不读 f_data」   |
+| `listEvents`        | `selectEventMetas`（seq / type / time / surfaceOp 四列），不反序列化事件体                                                              | `query.spec.ts`「listEvents / readSurface 都从同一个库读出来」                              |
 | `sessionAdmin/rows` | `stats.listSessionRows`：`LIMIT` / `OFFSET` + `COUNT` 一次查完                                                                      | `admin.spec.ts`「listRows 给完整语料（含 cwd / 时间 / 归档标记）并支持分页」                |
 | `usage`             | `stats.usageReport`：按天 × 模型在 SQL 里聚合                                                                                       | `endpoint.spec.ts`「usage 回报总量、子代理拆分、按天桶与按会话行（形状与契约一致）」        |
 | `observeSession`    | 有界缓存，键 `(persistenceIdentity, revision)`，租约 pin 住不淘汰，容量取 `preparedSessionCacheSize`                                | `query.spec.ts` 的观测缓存三条；`session-query.spec.ts`「冷会话观察缓存容量是这一行的配置」 |
@@ -56,7 +56,7 @@
 
 ## 已知未覆盖
 
-- **会话侧的下推没有断言**：事件侧有「1 万条事件的会话：按 seq 区间筛选只物化命中那几行，事件列表不读 f_data」这条计数 + 探针用例，会话侧（`filterSessions` 的 id / cwd / parent / createdAt）没有等价用例。补它要一个上万会话行的库与一次 `selectSessionRows` 计数。
+- **会话侧的下推没有断言**：事件侧有「1 万条事件的会话：按 seq 区间筛选只反序列化命中那几行，事件列表不读 f_data」这条计数 + 探针用例，会话侧（`filterSessions` 的 id / cwd / parent / createdAt）没有等价用例。补它要一个上万会话行的库与一次 `selectSessionRows` 计数。
 
 ## 会再犯的反例
 
