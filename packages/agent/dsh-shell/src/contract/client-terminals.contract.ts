@@ -2,7 +2,9 @@
 // do not edit —— 契约由上游 Context 声明投影而来，改它请改上游或改分域
 
 import type { ClientTerminals as ClientTerminalsService } from "@deepseek-ai/dsh-api-terminal-controller/client";
-import type { TerminalCloseFailure, TerminalLaunchShells, TerminalRosterListener, TerminalView, WebTerminalId, WebTerminalInfo } from "@deepseek-ai/dsh-api-terminal-controller/client";
+import type { TerminalCloseFailure, TerminalCloseRequest, TerminalLaunchShells, TerminalRosterListener } from "@deepseek-ai/dsh-api-terminal-controller/client";
+import type { TerminalView } from "@deepseek-ai/dsh-api-terminal-controller/src/client/model.ts";
+import type { WebTerminalId, WebTerminalInfo } from "@deepseek-ai/dsh-api-terminal-controller/typert";
 import type { SnapshotStore } from "@deepseek-ai/dsh-client-store";
 import type { SessionId } from "@morlay/dsh-session/contract";
 import { Injectable } from "@morlay/zephyr";
