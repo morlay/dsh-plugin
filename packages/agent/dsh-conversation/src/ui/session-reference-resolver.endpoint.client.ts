@@ -9,6 +9,7 @@ import { inject, type Context, type OnInit } from "@morlay/zephyr";
 import { Remote, RemoteTransport } from "@morlay/zephyr-app/client";
 import { RemoteClient, groupNameOf, remoteDescriptorsOf } from "@morlay/zephyr-app/remote";
 import { SessionReferenceEndpoint } from "@morlay/dsh-conversation/endpoint";
+import { errorMessageOf } from "./error-message.ts";
 
 /** `sessionReferenceResolver` 组的客户端契约实例。 */
 @RemoteClient()
@@ -29,7 +30,7 @@ export class SessionReferenceEndpointClient extends SessionReferenceEndpoint imp
       ctx.effect(() => dispose);
     } catch (error) {
       throw new Error(
-        `挂载 remote.${groupNameOf(SessionReferenceEndpoint)} 失败：${(error as Error).message}`,
+        `挂载 remote.${groupNameOf(SessionReferenceEndpoint)} 失败：${errorMessageOf(error)}`,
         { cause: error },
       );
     }

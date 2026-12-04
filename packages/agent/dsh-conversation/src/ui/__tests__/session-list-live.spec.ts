@@ -23,7 +23,7 @@ import { provideSessionPersistence } from "@morlay/dsh-session-persistence";
 import { provideStorage, provideStorageJson } from "@morlay/dsh-storage";
 import { provideUpload } from "@morlay/dsh-upload";
 import { provideWorkspace } from "@morlay/dsh-workspace/server";
-import { SubprocessDefault } from "@morlay/dsh-shell";
+import { provideSubprocess } from "@morlay/dsh-subprocess/server";
 import {
   configureWebStartup,
   CredentialsInMemory,
@@ -84,7 +84,7 @@ async function bootHost(root: string): Promise<App> {
       ...provideWorkingDirectory(),
       ...provideWorkspace(),
       ...provideRemoteAccess(),
-      SubprocessDefault,
+      ...provideSubprocess(),
       // 上游会话端点：`session/list` 与 `api-session/*` 推送都从这一行来。
       ...provideApiSession(),
     ],
@@ -119,7 +119,7 @@ describe("新建会话（真宿主 + 真浏览器半）", { timeout: 30_000 }, (
           ({
             openWebSocket: (path: string) =>
               new WebSocket(`${origin.replace(/^http/u, "ws")}${path}`),
-          }) as never,
+          }),
         (input, init) => fetch(`${origin}${new URL(String(input), origin).pathname}`, init),
       ),
     );

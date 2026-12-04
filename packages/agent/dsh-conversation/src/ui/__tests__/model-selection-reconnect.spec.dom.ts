@@ -40,6 +40,9 @@ import { ModelSelectionSlots } from "../model-selection-slots.ts";
 import { SubagentsEndpointClient } from "@morlay/dsh-agent/ui";
 import { closeMux, serveMux } from "./support/mux-serve.ts";
 import { request as httpRequest } from "node:http";
+import type { PropsRenderSlots } from "@deepseek-ai/dsh-client-ui-slots/client";
+import type { ReactNode } from "react";
+import { booleanFieldOf, isRecord, recordFieldOf, stringFieldOf } from "../../__tests__/support/wire.ts";
 
 /**
  * unary 的 HTTP 载体：**直接用 `node:http`**。
@@ -81,11 +84,8 @@ async function httpPost(target: string, init: RequestInit): Promise<Response> {
       call.end(body);
     },
   );
-  return {
-    ok: status === 200,
-    status,
-    json: async () => JSON.parse(text) as unknown,
-  } as unknown as Response;
+  // 直接给一个**真** `Response`：`fetch` 的调用方按它读状态与 JSON，替身不必自己长一张面。
+  return new Response(text, { status, headers: { "content-type": "application/json" } });
 }
 
 /** 宿主目录（两个 provider 分组，`a/m1` 是当前选择）。 */
@@ -133,7 +133,7 @@ interface SeatInjected {
  * 报 `keyof Events` 不含它。用本仓的事件桥（`EventEmitter`）订阅：一处收口、不靠断言。
  */
 @Injectable()
-class ConnectionReset extends EventEmitter<[], void> {
+class ConnectionReset extends EventEmitter {
   constructor() {
     super("connection/reset");
   }
@@ -164,6 +164,70 @@ class SocketTransport {
       ),
     );
   }
+}
+
+/**
+ * 探针组件：占住 `root` 并声明座位（本 spec 只判座位注入面，不渲染座位自身）。
+ * @param props - 声明了 `conversation.input.model` 的 owner 面。
+ * @returns 子位置（本 spec 不渲染）。
+ */
+function probeRoot(props: PropsRenderSlots<"conversation.input.model">): ReactNode {
+  return props.renderSlot("conversation.input.model", { locked: true });
+}
+
+/**
+ * 座位注入面的收窄（`StoredEntry.inject` 的返回值是类型擦除后的裸表）：按本 spec 用到的四个成员判一次。
+ * @param face - `inject(...)` 的返回值。
+ * @returns 座位注入面。
+ */
+function seatInjectedOf(face: unknown): SeatInjected {
+  if (!isRecord(face)) throw new Error("座位注入面不是一张表");
+  const available: unknown = face.available;
+  const directory: unknown = face.directory;
+  const load: unknown = face.load;
+  const select: unknown = face.select;
+  if (
+    typeof available !== "boolean" ||
+    !isRecord(directory) ||
+    typeof load !== "function" ||
+    typeof select !== "function"
+  ) {
+    throw new Error("座位注入面不完整：`available` / `directory` / `load` / `select` 都得在");
+  }
+  const snapshot = directory.getSnapshot;
+  if (typeof snapshot !== "function") throw new Error("座位目录缺 `getSnapshot`");
+  return {
+    available,
+    directory: { getSnapshot: () => directoryStateOf(Reflect.apply(snapshot, directory, [])) },
+    load: () => {
+      load();
+    },
+    select: async (selection) => {
+      const settled: unknown = await select(selection);
+      return { ok: booleanFieldOf(settled, "ok") === true };
+    },
+  };
+}
+
+/**
+ * 座位目录状态的收窄（只取本 spec 断言的两层）。
+ * @param value - `getSnapshot()` 的返回值。
+ * @returns 目录状态。
+ */
+function directoryStateOf(value: unknown): ReturnType<SeatInjected["directory"]["getSnapshot"]> {
+  const status = stringFieldOf(value, "status") ?? "";
+  const current = recordFieldOf(value, "current");
+  return {
+    status,
+    ...(current === undefined
+      ? {}
+      : {
+          current: {
+            provider: stringFieldOf(current, "provider") ?? "",
+            model: stringFieldOf(current, "model") ?? "",
+          },
+        }),
+  };
 }
 
 describe("断线重连后的模型选择（真 socket）", { timeout: 30_000 }, () => {
@@ -204,8 +268,9 @@ describe("断线重连后的模型选择（真 socket）", { timeout: 30_000 }, 
     }));
     handlers.register("session/modelCatalog", async () => CATALOG);
     handlers.register("session/selectModel", async (args: Record<string, unknown>) => {
-      const request = args.request as { provider: string; model: string };
-      selection = { provider: request.provider, model: request.model };
+      const provider = stringFieldOf(args.request, "provider") ?? "";
+      const model = stringFieldOf(args.request, "model") ?? "";
+      selection = { provider, model };
       // 真宿主在 `onEventChanged` 里广播这一帧（宿主侧实测形状）。
       seq += 1;
       queue.push({
@@ -220,7 +285,7 @@ describe("断线重连后的模型选择（真 socket）", { timeout: 30_000 }, 
     handlers.registerStream("session/control", () => {
       controlOpens += 1;
       return {
-        async *[Symbol.asyncIterator](): AsyncGenerator<unknown> {
+        async *[Symbol.asyncIterator](): AsyncGenerator {
           yield baseline();
           for (;;) {
             const next = queue.shift();
@@ -280,21 +345,20 @@ describe("断线重连后的模型选择（真 socket）", { timeout: 30_000 }, 
     sessions.retain(SessionId("s1"), { source: "gateway" });
 
     const slots = app.get(Slots);
-    // 上游没有 `registerDynamic`：`register` 就是「key 只有运行时才知道」的入口，`as never` 收窄。
     const undo = slots.register(
       {
         name: "root",
         children: { "conversation.input.model": { kind: "single", scope: "session" } },
-      } as never,
-      (() => null) as never,
+      },
+      probeRoot,
     );
     try {
-      await until(() => slots.entries("conversation.input.model" as never).length > 0);
-      const entry = slots.entries("conversation.input.model" as never)[0] as
-        | { inject?: (sessionId: unknown) => SeatInjected }
-        | undefined;
-      const injected = entry?.inject?.("s1" as never);
-      if (injected === undefined) throw new Error("座位没注册出 inject 工厂");
+      await until(() => slots.entries("conversation.input.model").length > 0);
+      const entry = slots.entries("conversation.input.model")[0];
+      if (entry?.inject === undefined) throw new Error("座位没注册出 inject 工厂");
+      // `StoredEntry.inject` 的入参被类型擦成 `never[]`：按渲染器的方式动态调，再按成员收窄。
+      const face: unknown = Reflect.apply(entry.inject, undefined, [SessionId("s1")]);
+      const injected = seatInjectedOf(face);
       injected.load();
       await until(() => injected.directory.getSnapshot().status === "ready");
       expect(injected.directory.getSnapshot().current, "第一代的基线选择").toMatchObject({

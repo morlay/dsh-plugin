@@ -7,22 +7,17 @@ import type {
   SessionToolResultValue,
 } from "@deepseek-ai/dsh-client-ui-trajectory";
 import { SessionId } from "@morlay/dsh-session/endpoint";
-import { inject, Injectable, type OnDispose } from "@morlay/zephyr";
-import { RemoteHandlers } from "@morlay/zephyr-app";
-import { RemoteGroup, registerRemoteGroup } from "@morlay/zephyr-app/remote";
-import { ToolResultsEndpoint } from "../endpoint/tool-results.group.ts";
+import { inject, Injectable, type OnInit } from "@morlay/zephyr";
+import { RemoteGroup } from "@morlay/zephyr-app/remote";
+import { ToolResultsEndpoint } from "@morlay/dsh-conversation/endpoint";
 import { isToolResultsFace, ToolResultsDefault } from "./tool-results.service.ts";
 
 /** `toolResults` 组的宿主实现。 */
 @RemoteGroup()
 @Injectable()
-export class ToolResultsEndpointRow extends ToolResultsEndpoint implements OnDispose {
-  private readonly handlers = inject(RemoteHandlers);
-
+export class ToolResultsEndpointRow extends ToolResultsEndpoint implements OnInit {
   /** 上游 `SessionToolResults` 的适配行发布的就是它本身（那条 `watch` 流）。 */
   private readonly results = inject(ToolResultsDefault);
-
-  private readonly disposers: (() => void)[] = [];
 
   onInit(): void {
     // 装配期就报「上游实例与 wire 面不同步」，而不是等第一次请求炸成
@@ -30,7 +25,6 @@ export class ToolResultsEndpointRow extends ToolResultsEndpoint implements OnDis
     if (!isToolResultsFace(this.results)) {
       throw new Error("toolResults: 上游实例缺少 watch");
     }
-    this.disposers.push(registerRemoteGroup(this.handlers, this));
   }
 
   /**
@@ -45,12 +39,8 @@ export class ToolResultsEndpointRow extends ToolResultsEndpoint implements OnDis
   ): AsyncIterable<SessionToolResultValue> {
     // 品牌与数字在边界上收一次：wire 上进来的是裸字符串 / 数字。
     return this.results.watch(
-      { sessionId: SessionId(String(request.sessionId)), seq: Number(request.seq) },
+      { sessionId: SessionId(String(request.sessionId)), seq: request.seq },
       signal,
     );
-  }
-
-  onDispose(): void {
-    for (const dispose of this.disposers.splice(0)) dispose();
   }
 }

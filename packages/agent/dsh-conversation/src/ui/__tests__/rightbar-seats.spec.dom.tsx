@@ -80,7 +80,7 @@ async function mountRightbar(sessionShellFirst: boolean) {
       RightbarSeats,
     ],
     timeoutMs: 30_000,
-  } as never);
+  });
   // 装配级判据**不需要**拉目录：`reconnect()` / `refresh()` 是为了「有会话在屏」（panel），
   // 而那条已移到真机验收（见 debts/20261126-SessionController缺当前会话读面.md）。
   // 这里只验「装配起来 + 渲染不崩」，所以不碰目录，也就不依赖 `remote.session` 的挂载时序。
@@ -107,9 +107,9 @@ describe("右栏端到端（装配级）", { timeout: 60_000 }, () => {
     test(`行序 ${sessionShellFirst ? "sessionShell 先" : "sessionShell 后"}：两个座位各 1 条，渲染期无崩溃`, async () => {
       const handle = await mountRightbar(sessionShellFirst);
       try {
-        expect(handle.slots.entries("rightbar" as never).length, "rightbar 座位").toBe(1);
+        expect(handle.slots.entries("rightbar").length, "rightbar 座位").toBe(1);
         expect(
-          handle.slots.entries("rightbar.session" as never).length,
+          handle.slots.entries("rightbar.session").length,
           "rightbar.session 座位",
         ).toBe(1);
         await new Promise((resolve) => setTimeout(resolve, 800));

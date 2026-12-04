@@ -19,11 +19,22 @@ import {
   SlotScopes,
   Slots,
 } from "@morlay/zephyr-app/client";
+import type { SlotScopeAdapter } from "@deepseek-ai/dsh-client-ui-slots/client";
+import type { StandardSourceBinding } from "@deepseek-ai/dsh-client-ui-slots/client";
 import { UiSession } from "../../contract/index.ts";
+import { methodOf } from "./support/private-face.ts";
 import { SessionScopeContribution } from "../session-scope.contribution.ts";
 
-/** 一份「真实的」session adapter（形状无关，只验身份：装进去的是不是它）。 */
-const realAdapter = { kind: "real" } as never;
+/** 一份空的标准源绑定：scope 里没有选中时上游读到的就是它（本 spec 不渲染，只要形状成立）。 */
+const ABSENT_BINDING: StandardSourceBinding = { key: undefined, hooks: {}, keyedHooks: {}, props: {} };
+
+/**
+ * 一份「真实的」session adapter：按上游 `SlotScopeAdapter` 给两个成员（本 spec 只验身份：装进去的是不是它）。
+ */
+const realAdapter: SlotScopeAdapter = {
+  current: { getSnapshot: () => ABSENT_BINDING, subscribe: () => () => {} },
+  bindingSource: () => ({ getSnapshot: () => ABSENT_BINDING, subscribe: () => () => {} }),
+};
 
 /**
  * 上游 `ui-session` 那一行的替身：**既有 `UiSession` 令牌，又装 session adapter**。
@@ -50,14 +61,17 @@ describe("session scope 的兜底", { timeout: 20_000 }, () => {
   test("本链里没有 ui-session 行：兜底装上 session adapter", async () => {
     const app = await bootstrapApplication({
       providers: [...provideRenderer(), SessionScopeContribution],
-    } as never);
+    });
     try {
       expect(
         app.get(SlotScopes).scopeOf("session"),
         "没有 ui-session 行时兜底必须装上：缺 session scope 渲染直接抛 SlotAssemblyError",
       ).toBeDefined();
       // 不是 `Slots.spec("session")`：`spec` 查的是**位置声明**，没有叫 session 的位置，那里永远是 undefined。
-      expect(app.get(Slots).spec("session" as never), "没有叫 session 的位置").toBeUndefined();
+      // `spec` 的键受 `SlotMap` 约束（没有 `session` 这个位置）：按上游 `SlotRegistry.spec` 的签名动态调一次。
+      const slots = app.get(Slots);
+      const spec = methodOf(slots, "spec", "Slots");
+      expect(Reflect.apply(spec, slots, ["session"]), "没有叫 session 的位置").toBeUndefined();
     } finally {
       await app.dispose();
     }
@@ -66,7 +80,7 @@ describe("session scope 的兜底", { timeout: 20_000 }, () => {
   test("已有真实 adapter：兜底不装（不撞 already has an adapter）", async () => {
     const app = await bootstrapApplication({
       providers: [...provideRenderer(), AdapterOnlyRow, SessionScopeContribution],
-    } as never);
+    });
     try {
       expect(
         app.get(SlotScopes).scopeOf("session"),
@@ -82,7 +96,7 @@ describe("session scope 的兜底", { timeout: 20_000 }, () => {
       // 顺序是**故意反的**：没有排序边时这一份清单会在 `RealSessionRow.onInit` 撞
       // `slot scope 'session' already has an adapter`（兜底先占了 scope）。
       providers: [...provideRenderer(), SessionScopeContribution, RealSessionRow],
-    } as never);
+    });
     try {
       expect(
         app.get(SlotScopes).scopeOf("session"),
@@ -104,7 +118,7 @@ describe("session scope 的兜底：台账漏记时 fail loud", { timeout: 20_00
     try {
       const app = await bootstrapApplication({
         providers: [...provideRenderer(), SessionScopeContribution, TokenOnlyRow],
-      } as never);
+      });
       await app.dispose();
     } catch (caught) {
       error = caught;

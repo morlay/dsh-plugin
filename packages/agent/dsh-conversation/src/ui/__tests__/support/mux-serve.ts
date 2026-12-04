@@ -7,7 +7,10 @@
 // upload 分派都拉进来只会让判据停在别处。协议的复用面是上游的 `RemoteStreamMuxServer`。
 import { createServer, type Server } from "node:http";
 import { RemoteStreamMuxServer } from "@deepseek-ai/dsh-api-gateway/src/stream-server.ts";
+import { brandString } from "@deepseek-ai/dsh-brand";
+import { Context as CordisContext } from "@deepseek-ai/cordis/src/context.ts";
 import { RemoteHandlersDefault } from "@morlay/zephyr-app";
+import { recordFieldOf, stringFieldOf } from "../../../__tests__/support/wire.ts";
 
 /** 上游 mux upgrade 的第四个参数（`PeerScope`）：按上游签名取，不手抄成员。 */
 type PeerScope = Parameters<RemoteStreamMuxServer["handleUpgrade"]>[3];
@@ -35,32 +38,33 @@ export async function serveMux(): Promise<{
   const uplinks = new Map<string, unknown[]>();
   /** 这个 peer 的生命周期控制器：`dispose` 中止它，`signal` 就是它。 */
   const peerLifecycle = new AbortController();
+  // 上游 mux 用 `peer.ctx.effect` 把 socket 绑到 peer 的作用域上：缺了它 socket 会被立刻关掉。
+  // 夹具不起应用，但可以给一颗**真 cordis 根**（`PeerScope.ctx` 要的就是它）：不需要替身，
+  // 拆的时候随 peer 一起收尾。
+  const peerCtx = new CordisContext();
   const peer: PeerScope = {
-    // `id` 是品牌类型（`dsh-brand` 的 `PeerId`）：字面量在这里收窄一次，其余成员按类型检查。
-    id: "fixture" as PeerScope["id"],
+    // `id` 是品牌类型（`dsh-brand` 的 `PeerId`）：铸造走上游那把 `brandString`。
+    id: brandString<PeerScope["id"]>("fixture"),
     signal: peerLifecycle.signal,
     interactions: "answer",
     principal: { kind: "owner" },
-    // 上游 mux 用 `peer.ctx.effect` 把 socket 绑到 peer 的作用域上：缺了它 socket 会被立刻关掉。
-    // 夹具不起应用，没有真 cordis Context 可给：替身只实现上游真正读的那一个成员（`effect`），
-    // 而且它返回的 disposer 无事可做（这里没有任何注册要拆）。收窄只发生在这一个字段上，整对象仍按 `PeerScope` 检查。
-    ctx: { effect: () => () => {} } as never,
-    // 上游 `PeerScope.dispose` 拆的是「挂在 `ctx` 上的注册」；这个 peer 一条都没挂（上一行是空替身），
-    // 拆注册因此无事可做。剩下那条语义照做：peer 结束即失效 —— 中止 `signal`。
-    dispose: () => {
+    ctx: peerCtx,
+    // 上游 `PeerScope.dispose` 拆的是「挂在 `ctx` 上的注册」：这里就是那颗根的 fiber。
+    // 剩下那条语义照做：peer 结束即失效 —— 中止 `signal`。
+    dispose: async () => {
       peerLifecycle.abort();
-      return Promise.resolve();
+      await peerCtx.fiber.dispose();
     },
   };
   const mux = new RemoteStreamMuxServer(
     async (endpoint, payload, uplink) => {
-      const args = (payload as { args?: Record<string, unknown> } | undefined)?.args ?? {};
+      const args = recordFieldOf(payload, "args") ?? {};
       const own = handlers.stream(endpoint, args, new AbortController().signal, uplink);
       if (own !== undefined) return own;
       if (endpoint === "$events") {
         const list = queueOf(endpoint);
         return {
-          async *[Symbol.asyncIterator](): AsyncGenerator<unknown> {
+          async *[Symbol.asyncIterator](): AsyncGenerator {
             yield { type: "ready", clientId: "fixture", host: { home: "/tmp" } };
             for (;;) {
               const next = list.shift();
@@ -78,7 +82,7 @@ export async function serveMux(): Promise<{
       const items = uplinks.get(endpoint) ?? [];
       uplinks.set(endpoint, items);
       return {
-        async *[Symbol.asyncIterator](): AsyncGenerator<unknown> {
+        async *[Symbol.asyncIterator](): AsyncGenerator {
           for (;;) {
             const next = items.shift();
             if (next !== undefined) {
@@ -115,11 +119,11 @@ export async function serveMux(): Promise<{
     req.on("data", (chunk: Buffer) => chunks.push(Buffer.from(chunk)));
     req.on("end", () => {
       void (async () => {
-        const envelope = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
-          readonly rpcId?: string;
-          readonly payload?: { readonly args?: Record<string, unknown> };
-        };
-        const result = await handlers.invoke(endpoint, envelope.payload?.args ?? {}).then(
+        // 信封是 wire 上的 JSON：先收成 `unknown`，按字段判过再取（不 `as` 一个手抄的形状）。
+        const envelope: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        const rpcId = stringFieldOf(envelope, "rpcId");
+        const args = recordFieldOf(recordFieldOf(envelope, "payload"), "args") ?? {};
+        const result = await handlers.invoke(endpoint, args).then(
           (value) => ({ ok: true, value }),
           (error: unknown) => ({
             ok: false,
@@ -127,7 +131,7 @@ export async function serveMux(): Promise<{
           }),
         );
         res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify({ type: "server-response", rpcId: envelope.rpcId, result }));
+        res.end(JSON.stringify({ type: "server-response", rpcId, result }));
       })();
     });
   });

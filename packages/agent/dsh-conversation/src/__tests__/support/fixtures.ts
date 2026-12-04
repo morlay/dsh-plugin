@@ -3,7 +3,8 @@
 // 好处是"一次声明、自动回收"：用例失败/超时抛出时 `await use(dir)` 之后的清理照样跑，
 // 也不会出现"忘了把 root push 进数组"的泄漏。装配侧的用法：
 //
-//   test("…", async ({ tmpdir }) => { const app = await boot(tmpdir); … })
+// 用例签名里解构出 `tmpdir` 即可：`async ({ tmpdir }) => { const app = await boot(tmpdir); … }`。
+//（示例不写成一次完整的用例调用——那种写法会被 `vitest/no-commented-out-tests` 当成注释掉的用例。）
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir as osTmpdir } from "node:os";
 import { join } from "node:path";

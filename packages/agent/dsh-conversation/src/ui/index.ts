@@ -41,6 +41,8 @@ export { provideSessionShellSlots } from "./shell/index.ts";
 // 本域浏览器面的**聚合入口**（一个面一个装配函数）：布局 + 侧栏骨架 + 会话界面 + 输入区。
 export { provideConversationUi } from "./conversation-ui.provide.ts";
 export { provideSessionStatusUi } from "./session-ui.provide.ts";
+// 上游实验包 sidechat：composer 的 `/side` 与右栏「旁支会话」页签。
+export * from "./sidechat.provide.ts";
 
 // 设置面板（模型选择 / 通用 / 外观）：界面属于会话域，数据面在 `@morlay/dsh-setting`。
 export * from "./setting-ui.provide.ts";

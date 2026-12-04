@@ -6,7 +6,7 @@
 //
 // 为什么拆成两行：wire 端点行要 `extends ToolResultsEndpoint`（组名与方法名从契约的原型链上取），
 // 而 `fromCordis(...)` 也是继承，不能同时继承。所以「装上游」在这里，「接 wire」在
-// `server/tool-results-endpoint.service.ts`。
+// `server/tool-results.endpoint.ts`。
 import SessionToolResults, {
   type SessionToolResultValue,
 } from "@deepseek-ai/dsh-client-ui-trajectory";

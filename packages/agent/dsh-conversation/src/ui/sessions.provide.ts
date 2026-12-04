@@ -3,7 +3,7 @@ import { provide } from "@morlay/zephyr";
 import { SessionEndpointClient } from "@morlay/dsh-session/ui";
 import { provideProjections } from "./projections/provide.ts";
 import { SessionControllerDefault } from "./session-controller.service.ts";
-import { SessionReferenceEndpointClient } from "./session-reference-endpoint.client.ts";
+import { SessionReferenceEndpointClient } from "./session-reference-resolver.endpoint.client.ts";
 
 /**
  * 会话目录的**数据面**：只有服务本身。
@@ -38,7 +38,7 @@ export const provideSessionsStore = provide([
  *
  * providers 里是「会话引用组」的客户端形态：`@` 菜单的会话候选要它，而它的 descriptor 不属于
  * `session-controller` 那一组。那一组的上游 descriptor（`SESSION_CONTROLLER_REMOTE`）挂在这里：
- * `packages/agent/dsh-session/src/ui/session-endpoint.client.ts:52-58` 的 `SessionEndpointClient.onInit`
+ * `packages/agent/dsh-session/src/ui/session.endpoint.client.ts:52-58` 的 `SessionEndpointClient.onInit`
  * （`this.remote.$mount(SESSION_CONTROLLER_REMOTE)` 在 54 行，随后 `publishNamespace` 发 `remote.session`）。
  * `provideClientRemote()` 只装传输与 `Remote` 实现、不挂任何组的 descriptor：
  * `packages/zephyr/zephyr-app/src/client/remote/provide.ts:17`。

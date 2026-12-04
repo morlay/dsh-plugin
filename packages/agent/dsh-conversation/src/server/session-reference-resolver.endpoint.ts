@@ -1,10 +1,12 @@
-// `sessionReferenceResolver/candidates` 的宿主面：上游 `SessionReferenceResolver`（`fromCordis` 接管）+
-// 一条 wire 端点。
+// `sessionReferenceResolver` 组的**宿主面**：上游 `SessionReferenceResolver`（`fromCordis` 接管）+ 一条 wire 端点。
+//
+// 文件名跟着组名走（判据守「组名 → 三个面的文件名」这条映射）：组是 `sessionReferenceResolver`，
+// 所以这一份叫 `session-reference-resolver.endpoint.ts`。清单在 `session-reference.provide.ts`。
 //
 // 上游 `static inject = ['sessionQuery']`（`vendor/.../context/session-reference/src/index.ts:89`），
 // `@Remote('candidates') remoteExportCandidates(agent, query, signal)`（同文件 `:281`）。
 // 本行只做两件事：把 `SessionQuery` 交给它的 `mount`；把「wire 上的 `SessionId` → `Agent`」解析好再转发。
-import SessionReferenceResolver from "@deepseek-ai/dsh-session-reference";
+import { SessionReferenceResolver } from "@deepseek-ai/dsh-session-reference";
 import { inject, Injectable, type Context } from "@morlay/zephyr";
 import { fromCordis } from "@morlay/zephyr/compat";
 import { SessionQuery } from "@morlay/dsh-session";

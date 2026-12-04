@@ -15,14 +15,8 @@ import {
   provideSessionRemote,
 } from "../server/index.ts";
 import { mountConversationHost } from "./support/host.ts";
+import { booleanFieldOf, recordFieldOf } from "./support/wire.ts";
 
-/** `session/list` 的应答里本 spec 读到的两层（拦截器的结果面 ⊕ 上游回的值）。 */
-interface ListEnvelope {
-  readonly result?: {
-    readonly ok?: boolean;
-    readonly value?: { readonly items?: readonly unknown[] };
-  };
-}
 
 /** 一次 wire 读数：状态与**原文**（404 时上游回的是 `not found` 文本，不是 JSON）。 */
 interface WireReading {
@@ -57,10 +51,12 @@ describe("session 组的 wire 载体", { timeout: 180_000 }, () => {
     const { status, text } = await postSessionList(host.origin);
     // 404 = 没人认领（装配缺行 / descriptor 没登记）；200 才说明「注册 → 认领 → 分派」整条通。
     expect(status, "`/api/session/list` 必须被认领（404 就是没认领）").toBe(200);
-    const body = JSON.parse(text) as ListEnvelope;
-    expect(body.result?.ok, "拦截器的结果面").toBe(true);
+    // 应答是 wire 上的 JSON：读之前先判形状（拦截器的结果面 ⊕ 上游回的值）。
+    const body: unknown = JSON.parse(text);
+    const result = recordFieldOf(body, "result");
+    expect(booleanFieldOf(result, "ok"), "拦截器的结果面").toBe(true);
     // 上游 `session/list` 回裸值（`RemoteResult` 只出现在客户端面 `faceOf` 那一层），所以只钉到 `items`。
-    expect(Array.isArray(body.result?.value?.items), "会话列表里的 `items`").toBe(true);
+    expect(Array.isArray(recordFieldOf(result, "value")?.items), "会话列表里的 `items`").toBe(true);
   });
 
   test("剔掉 `ApiSessionControllerHost` 后同一条请求是 404", async ({ appEnv }) => {

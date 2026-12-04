@@ -12,7 +12,7 @@ import * as HostOpenInAppPlugin from "@deepseek-ai/dsh-host-open-in-app";
 import { inject, Injectable, type Context } from "@morlay/zephyr";
 import { fromCordis } from "@morlay/zephyr/compat";
 import { Connection, WebServer } from "@morlay/zephyr-app";
-import { Subprocess } from "@morlay/dsh-shell";
+import { Subprocess } from "@morlay/dsh-subprocess/contract";
 
 /**
  * \`openInAppHost\` 的契约：这一行只注册 HTTP 路由，**不提供任何服务**。

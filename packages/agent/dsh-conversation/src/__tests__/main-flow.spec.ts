@@ -17,6 +17,7 @@ import { provideAgent } from "@morlay/dsh-agent";
 import { AgentLoopDefault, ToolExecutorNative } from "@morlay/dsh-agent-loop";
 import { CommandEndpointClient } from "@morlay/dsh-command/ui";
 import { provideCommand } from "@morlay/dsh-command/server";
+import { provideSubprocess } from "@morlay/dsh-subprocess/server";
 import { provideShell } from "@morlay/dsh-shell/server";
 import { SessionProjectionStore, SessionStore } from "@morlay/dsh-session";
 import { SessionId } from "@morlay/dsh-session/endpoint";
@@ -27,9 +28,11 @@ import { provideStorage } from "@morlay/dsh-storage";
 import { WorkspaceRegistry } from "@morlay/dsh-workspace";
 import { provideWorkspace } from "@morlay/dsh-workspace/server";
 import { configure, bootstrapApplication, type App } from "@morlay/zephyr";
-import { AppEnv, provideApiGateway } from "@morlay/zephyr-app";
+import { AppEnv, provideApiGateway, provideRemoteGroups } from "@morlay/zephyr-app";
 import { describe } from "@morlay/dsh-conversation/testing";
 import { expect, test } from "./support/fixtures.ts";
+import { peerOf } from "./support/peers.ts";
+import { argsOf, arrayFieldOf, booleanFieldOf, stringFieldOf } from "./support/wire.ts";
 import { provideTypert, TypertGateway } from "@morlay/zephyr-app";
 import { provideApiSession } from "@morlay/dsh-conversation/server";
 import { provideSessionQuerySqlite } from "@morlay/dsh-session/server";
@@ -40,10 +43,11 @@ import { provideUpload } from "@morlay/dsh-upload";
 import { provideWorkingDirectory, WorkingDirectoryDefault } from "@morlay/dsh-agent";
 import { Connection, RemoteAccess, RemoteHandlers } from "@morlay/zephyr-app";
 import { meta, turnLog } from "@morlay/dsh-session/testing";
-import { Remote } from "@morlay/zephyr-app/contract";
 import { hostInvokerOf, LocalRemote, publishingTo } from "@morlay/zephyr-app/testing";
 
-/** 指向临时目录的运行环境（每个用例一份数据根）。 */
+/** 装配结果 + 进程内传输替身（`boot` 挂上去的那一份）。 */
+type BootedApp = App & { readonly remote: LocalRemote };
+
 /** working-directory 的默认目录：本 spec 只要求它存在（`SkillCatalog` 读它）。 */
 function tmpdirForWorkingDirectory(): string {
   return process.cwd();
@@ -102,7 +106,7 @@ function allowAllAccess() {
  * @param root - 本用例的临时数据根（fixture 提供、自动回收）。
  * @returns app。
  */
-async function boot(root: string): Promise<App> {
+async function boot(root: string): Promise<BootedApp> {
   const app = await bootstrapApplication({
     providers: [
       // 装配顺序 = 依赖顺序（适配行的契约面在它自己的 mount 之后才绑上）。
@@ -127,6 +131,7 @@ async function boot(root: string): Promise<App> {
       ...provideSessionProjection(),
       ...provideSessionQuerySqlite(),
       // 子进程 seam 先装：沙箱的 bash 执行器要它。
+      ...provideSubprocess(),
       ...provideShell(),
       // 沙箱整域（含 `FileSystem` 的实现 `FsSandbox`，`working-directory` 要它）。
       ...providePermissionFor("workspace-write"),
@@ -143,13 +148,15 @@ async function boot(root: string): Promise<App> {
       ...provideSandbox(),
       // 端点行 inject 了 agent 域与工作区的适配行契约：必须排在它们之后，否则拿到的是空壳。
       ...provideApiSession(),
+      ...provideRemoteGroups(),
     ],
     timeoutMs: 30_000,
   });
   // 客户端半**不进这个装配**：两套体系两个 ctx。`LocalRemote` 只持有 host 的端点执行面
   // （`hostInvokerOf` 就是那个执行面），相当于进程边界上的传输替身——它与 host 的服务名空间完全隔离。
   const remote = new LocalRemote(hostInvokerOf(app));
-  return Object.assign(app, { remote }) as typeof app & { readonly remote: Remote };
+  // `Object.assign` 的返回类型本身就是两边的交集：不必断言，调用方直接拿到 `remote`。
+  return Object.assign(app, { remote });
 }
 
 /**
@@ -161,15 +168,11 @@ async function boot(root: string): Promise<App> {
  * @param app - 装配结果（`remote` 走它的 `LocalRemote`）。
  * @returns 可以直接 `execute(…)` 的客户端。
  */
-function commandClientOf(app: App): CommandEndpointClient {
-  const { remote } = app as App & { readonly remote: Remote };
+function commandClientOf(app: BootedApp): CommandEndpointClient {
+  const { remote } = app;
   // 传输面：`LocalRemote` 的 `invoke(endpoint, args)` 与 `RemoteTransport.invoke(endpoint, { args })` 差一层包裹。
   const transport = {
-    invoke: async (endpoint: string, payload: object) =>
-      await remote.invoke(
-        endpoint,
-        (payload as { readonly args: Readonly<Record<string, unknown>> }).args,
-      ),
+    invoke: async (endpoint: string, payload: object) => await remote.invoke(endpoint, argsOf(payload)),
   };
   return Object.assign(new CommandEndpointClient(), { transport });
 }
@@ -199,7 +202,9 @@ interface FollowFrame {
 
 /** wire 上的帧是 `unknown`：按判别式收窄，不靠类型断言。 */
 function isFollowFrame(value: unknown): value is FollowFrame {
-  return typeof value === "object" && value !== null && !!(value as { type?: unknown }).type;
+  if (typeof value !== "object" || value === null || !Object.hasOwn(value, "type")) return false;
+  const type: unknown = Reflect.get(value, "type");
+  return typeof type === "string" && type.length > 0;
 }
 
 /**
@@ -211,7 +216,7 @@ function followFrames(app: App): { frames: FollowFrame[]; stop: () => void } {
   const lifetime = new AbortController();
   const frames: FollowFrame[] = [];
   const stream = app.get(RemoteHandlers).stream("workspace/follow", {}, lifetime.signal);
-  const iterator = (stream as AsyncIterable<unknown> | undefined)?.[Symbol.asyncIterator]();
+  const iterator = (stream)?.[Symbol.asyncIterator]();
   void (async () => {
     if (iterator === undefined) return;
     for (;;) {
@@ -257,31 +262,12 @@ describe("主流程（宿主侧）：新建 → 选工作区 → 改权限", () 
     try {
       // 端点由上游 `SessionController` 提供，经 `typertGateway` 分派（与本行 `ui` 半是两条边）。
       const gateway = app.get(TypertGateway);
-      const peer = {
-        id: "spec",
-        signal: new AbortController().signal,
-        interactions: "answer",
-        // 上游分派前读 `peer.principal.kind`（资源准入用）。
-        principal: { kind: "browser", id: "spec" },
-      } as never;
+      const peer = peerOf(app);
       const host = {
-        createSession: async (request: unknown): Promise<{ sessionId?: string }> =>
-          (await gateway.invoke({
-            namespace: "session",
-            method: "create",
-            args: { request },
-            peer,
-          } as never)) as { sessionId?: string },
-        snapshotForRemote: async (): Promise<{
-          ids: readonly string[];
-          byId: Record<string, { cwd?: string }>;
-        }> =>
-          (await gateway.invoke({
-            namespace: "session",
-            method: "list",
-            args: {},
-            peer,
-          } as never)) as never,
+        createSession: async (request: unknown): Promise<unknown> =>
+          await gateway.invoke({ namespace: "session", method: "create", args: { request }, peer }),
+        snapshotForRemote: async (): Promise<unknown> =>
+          await gateway.invoke({ namespace: "session", method: "list", args: {}, peer }),
       };
       const realRoot = await realpath(tmpdir);
 
@@ -289,17 +275,18 @@ describe("主流程（宿主侧）：新建 → 选工作区 → 改权限", () 
       await app.get(WorkspaceRegistry).create(tmpdir);
       // ② 新建会话（指定目录）。
       const created = await host.createSession({ cwd: tmpdir });
-      const sessionId = created.sessionId;
+      const sessionId = stringFieldOf(created, "sessionId");
       expect(sessionId, "宿主必须回一个会话身份").toBeTruthy();
 
       // ② 目录里有这一行，且 cwd 就是刚选的目录（宿主会规范化成 `realpath`）。
       // 上游 `session/list` 的协议是 `{ items: [{ id, cwd }] }`（不是自研端点的 `{ ids, byId }`）。
       // 上游 `sessions/list` 的行是 `SessionSummary`（身份字段是 `sessionId`）；`cwd` 不在行上，
       // 目录归属要看工作区的 `sessionIds`（下一步）。
-      const listed = (await host.snapshotForRemote()) as {
-        items?: readonly { sessionId?: string; blank?: boolean }[];
-      };
-      const rows = listed.items ?? [];
+      const listed = await host.snapshotForRemote();
+      const rows = (arrayFieldOf(listed, "items") ?? []).map((row) => ({
+        sessionId: stringFieldOf(row, "sessionId"),
+        blank: booleanFieldOf(row, "blank"),
+      }));
       expect(
         rows.map((row) => row.sessionId),
         "新建的会话必须进目录（侧栏才有行可点）",
@@ -372,14 +359,9 @@ describe("主流程（宿主侧）：新建 → 选工作区 → 改权限", () 
       const app = await boot(tmpdir);
       try {
         const gateway = app.get(TypertGateway);
-        const peer = {
-          id: "spec",
-          signal: new AbortController().signal,
-          interactions: "answer",
-          principal: { kind: "browser", id: "spec" },
-        } as never;
+        const peer = peerOf(app);
         const invokeSession = async (method: string, request: unknown): Promise<unknown> =>
-          await gateway.invoke({ namespace: "session", method, args: { request }, peer } as never);
+          await gateway.invoke({ namespace: "session", method, args: { request }, peer });
 
         // 源会话所在的工作区：目录登记一次，源会话自己挂上去（`create` 那一跳的归属由上面 ② 判）。
         const registry = app.get(WorkspaceRegistry);
@@ -397,10 +379,8 @@ describe("主流程（宿主侧）：新建 → 选工作区 → 改权限", () 
         const follow = followFrames(app);
         await until(() => follow.frames[0], "`workspace/follow` 的首帧（baseline）没来");
 
-        const forked = (await invokeSession("fork", { sessionId: sourceId, atSeq: 6 })) as {
-          sessionId?: string;
-        };
-        const childId = String(forked.sessionId);
+        const forked = await invokeSession("fork", { sessionId: sourceId, atSeq: 6 });
+        const childId = String(stringFieldOf(forked, "sessionId"));
         expect(childId, "`session/fork` 必须回子会话身份").not.toBe("undefined");
 
         // ① 数据：两边落在同一个工作区（读注册表的 `sessionIds`，不读渲染）。

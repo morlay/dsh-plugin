@@ -8,7 +8,7 @@ import { UiSession } from "../ui-session.token.ts";
 import { UiConversation } from "./conversation.token.ts";
 import { remoteNamespaceKey } from "@morlay/zephyr-app/client/remote";
 import { groupNameOf } from "@morlay/zephyr-app/remote";
-import { ToolResultsEndpoint } from "../../endpoint/tool-results.group.ts";
+import { ToolResultsEndpoint } from "@morlay/dsh-conversation/endpoint";
 
 /**
  * `toolResults` 的 wire 组名：home 是契约类上的 `@RemoteGroup({ name })`。

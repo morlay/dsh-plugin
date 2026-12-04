@@ -15,18 +15,19 @@ import { CommandEndpointClient, RemoteCommandRunner } from "@morlay/dsh-command/
 import { provideCommand } from "@morlay/dsh-command/server";
 import { providePermissionFor } from "@morlay/dsh-permission/server";
 import { BashSandbox, SandboxDefault, SandboxPolicyDefault } from "@morlay/dsh-sandbox";
-import { SubprocessDefault } from "@morlay/dsh-shell";
+import { provideSubprocess } from "@morlay/dsh-subprocess/server";
 import { SessionStore } from "@morlay/dsh-session";
 import { SessionProjectionStore } from "@morlay/dsh-session";
 import { SessionId } from "@morlay/dsh-session/endpoint";
 import { provideSession, provideSessionProjection } from "@morlay/dsh-session/server";
 import { without, Injectable, type App } from "@morlay/zephyr";
-import { AppEnv, RemoteHandlersDefault } from "@morlay/zephyr-app";
+import { AppEnv, RemoteHandlersDefault, provideRemoteGroups } from "@morlay/zephyr-app";
 import { SessionEndpointClient } from "@morlay/dsh-session/ui";
 import { bootTwoSided, clientWithTransport, emptyStream } from "@morlay/zephyr-app/testing";
 import { describe, expect, test, type AppEnvFixture } from "@morlay/dsh-conversation/testing";
 import { SessionController } from "@morlay/dsh-conversation/ui";
 import { provideSessionsStore } from "@morlay/dsh-conversation/ui";
+import { recordFieldOf, stringFieldOf } from "../../__tests__/support/wire.ts";
 
 /** 目录读取的替身：本 spec 的被测面是"那一行命令"，不是列表拉取。 */
 @Injectable()
@@ -88,7 +89,7 @@ async function boot(appEnv: AppEnvFixture): Promise<{
         { provide: AppEnv, useValue: appEnv },
         ...provideAgent(),
         // 顺序即装配顺序：`shell` / `bash` 的适配面要先就位，权限行构造期就读 `ctx.shell.sandboxMode`。
-        SubprocessDefault,
+        ...provideSubprocess(),
         SandboxDefault,
         SandboxPolicyDefault,
         BashSandbox,
@@ -97,6 +98,7 @@ async function boot(appEnv: AppEnvFixture): Promise<{
         // 循环期：要真 `AgentLoop` 建会话、真命令运行时派发这一行（与宿主侧同一份行清单）。
         ToolExecutorNative,
         { provide: AgentLoopDefault, config: { agents: [] } },
+        ...provideRemoteGroups(),
       ],
       // client = sessions + 命令执行器；传输由 `clientWithTransport` 接到 host 的执行面上。
       createClient: (booted) =>
@@ -135,10 +137,9 @@ function permissionOf(app: App, sessionId: string): string | undefined {
   const projections = app.get(SessionProjectionStore);
   const session = app.get(SessionStore).get(SessionId(sessionId));
   if (session === undefined) throw new Error(`会话 "${sessionId}" 不在 store 里`);
-  const values = (
-    projections.snapshot(session) as { values?: Record<string, { currentValue?: string }> }
-  ).values;
-  return values?.permissions?.currentValue;
+  // 投影快照是上游的类型：要读的那两层（`values` → 某个键 → `currentValue`）判过再取。
+  const values = recordFieldOf(projections.snapshot(session), "values");
+  return stringFieldOf(recordFieldOf(values, "permissions"), "currentValue");
 }
 
 /** `binding().session.command` 的调用面（上游 chip 读的就是它；契约面把 `binding` 标成 `unknown`）。 */
@@ -161,7 +162,7 @@ type ChipBinding =
  */
 function bindingOf(sessions: SessionController, id: string): ChipBinding {
   sessions.retain(SessionId(id), { source: "gateway" });
-  return sessions.binding(id) as ChipBinding;
+  return sessions.binding(id);
 }
 
 // 这条曾经是 skip：那时宿主的 `CommandEndpointDefault` 与客户端的 `CommandEndpointClient` 装在同一份清单里，

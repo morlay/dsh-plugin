@@ -29,6 +29,7 @@ import { providePermissionFor } from "@morlay/dsh-permission/server";
 import { provideSandbox } from "@morlay/dsh-sandbox";
 import { provideWorkspaceFiles } from "@morlay/dsh-workspace/server";
 import { provideSessionPersistence } from "@morlay/dsh-session-persistence";
+import { provideSubprocess } from "@morlay/dsh-subprocess/server";
 import { provideShell } from "@morlay/dsh-shell/server";
 import { provideStorage } from "@morlay/dsh-storage";
 import { provideStorageJson } from "@morlay/dsh-storage";
@@ -78,6 +79,7 @@ export async function mountConversationHost(
       ...provideWorkingDirectory(),
       ...provideWorkspace(),
       ...provideWorkspaceFiles(),
+      ...provideSubprocess(),
       ...provideShell(),
       // 沙箱整域（`FileSystem` 的实现 `FsSandbox`）：`FileReferenceServiceRow` 要它。
       ...provideSandbox(),

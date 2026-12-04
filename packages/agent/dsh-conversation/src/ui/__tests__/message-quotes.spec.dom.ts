@@ -22,6 +22,8 @@ import { onTestFinished } from "vitest";
 import { UiConversation } from "../conversation/conversation.token.ts";
 import { MessageQuotesSlot } from "../conversation/message-quotes-slot.ts";
 import { MockHost, MockHostTransport } from "@morlay/zephyr-app/testing";
+import type { PropsRenderSlots } from "@deepseek-ai/dsh-client-ui-slots/client";
+import type { ReactNode } from "react";
 
 /** 等条件成立（槽位注册要等位置声明）。 */
 async function until(check: () => boolean, timeoutMs = 2_000): Promise<void> {
@@ -61,7 +63,6 @@ async function boot(withRow: boolean): Promise<Slots> {
   onTestFinished(() => app.dispose().catch(() => {}));
   const slots = app.get(Slots);
   // 两处位置的形状照抄声明方（`ui-chat` 的 chat 视图 children / `ui-conversation` 的 user.text.node）。
-  // 上游没有 `registerDynamic`：`register` 就是「key 只有运行时才知道」的入口，`as never` 收窄。
   slots.register(
     {
       name: "root",
@@ -69,17 +70,38 @@ async function boot(withRow: boolean): Promise<Slots> {
         "conversation.chat.text-interaction": { kind: "keyed", scope: "session" },
         "conversation.user.text.node": { kind: "keyed", scope: "session", inline: true },
       },
-    } as never,
-    (() => null) as never,
+    },
+    probeRoot,
   );
   return slots;
 }
 
-/** 槽位里注册项的键（keyed 槽位按 `key` 落，见 `slots.register` 的 options）。 */
+/**
+ * 探针组件：占住 `root` 并声明两处键位（本 spec 只判「注册项落在哪」，不渲染）。
+ * `register` 的 `RendersCheck` 要的是「组件真的消费了它声明的子位置」，所以照座位形状读一次。
+ * @param props - 声明了那两个键位的 owner 面。
+ * @returns 子位置（本 spec 不渲染）。
+ */
+function probeRoot(
+  props: PropsRenderSlots<"conversation.chat.text-interaction" | "conversation.user.text.node">,
+): ReactNode {
+  // owner 面照上游 `TextInteractionSurface` 给（本 spec 不渲染，只为满足 `renderSlot` 的签名）。
+  return props.renderSlot("conversation.chat.text-interaction", {
+    trigger: "selection",
+    dismiss: () => {},
+    readText: () => null,
+    clearSelection: () => {},
+  });
+}
+
+/**
+ * 槽位里注册项的键（keyed 槽位按 `key` 落，见 `slots.register` 的 options）。
+ * @param slots - 真 `Slots`。
+ * @param name - 位置 key。
+ * @returns 每个注册项的 `key`。
+ */
 function keysOf(slots: Slots, name: string): (string | undefined)[] {
-  return (
-    slots.entries(name as never) as readonly { readonly options?: { readonly key?: string } }[]
-  ).map((entry) => entry.options?.key);
+  return slots.entries(name).map((entry) => entry.options.key);
 }
 
 describe("选中引用的「引用文本」浮层", () => {

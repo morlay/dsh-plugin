@@ -12,6 +12,8 @@ import { join } from "node:path";
 import { describe, expect, test } from "@morlay/dsh-conversation/testing";
 import { onTestFinished } from "vitest";
 import { deriveGroups } from "@deepseek-ai/dsh-client-ui-workspace/src/client/tree.ts";
+import { brandString } from "@deepseek-ai/dsh-brand";
+import { SessionId } from "@morlay/dsh-session/endpoint";
 
 /** 一条会话在盘上的最小形态：`meta.json` + `events.jsonl`。 */
 async function writeSession(root: string, id: string, events: readonly unknown[]): Promise<void> {
@@ -32,13 +34,49 @@ async function writeSession(root: string, id: string, events: readonly unknown[]
   );
 }
 
-/** `session/list` 的 wire 值。 */
-interface ListValue {
-  readonly ids: readonly string[];
-  readonly byId: Record<
-    string,
-    { id: string; title?: string; blank?: boolean; updatedAt?: number; cwd?: string }
-  >;
+/** 上游树构建的五份入参（唯一一份形状来源：`deriveGroups` 的签名）。 */
+type DeriveArgs = Parameters<typeof deriveGroups>;
+
+/** `session/list` 的快照面。 */
+type ListState = DeriveArgs[0];
+
+/** 会话行在列表里的一项（上游 `SessionSummary`：`id` / `displayTitle` / `running` / `retainedBy` / `blank` / `updatedAt` 都是必填）。 */
+type Summary = ListState["byId"][keyof ListState["byId"]];
+
+/**
+ * 一条会话在 `session/list` 快照里的一行。
+ * @param id - 会话 id（裸字符串来自盘上的目录名）。
+ * @param blank - 是不是空白会话（上游按 `turn/start` 判）。
+ * @param cwd - 会话的工作目录。
+ * @returns 上游要的摘要行。
+ */
+function summaryOf(id: string, blank: boolean, cwd: string): Summary {
+  return {
+    id: SessionId(id),
+    displayTitle: id,
+    cwd,
+    blank,
+    running: false,
+    retainedBy: {},
+    updatedAt: 2,
+  };
+}
+
+/**
+ * 一份工作区视图（本 spec 只造一个：两条会话都归它）。
+ * @param root - 工作区目录。
+ * @param sessionIds - 归到它名下的会话。
+ * @returns 上游要的工作区视图。
+ */
+function workspaceViewOf(root: string, sessionIds: readonly string[]): DeriveArgs[1][number] {
+  return {
+    workspaceId: brandString<DeriveArgs[1][number]["workspaceId"]>("w1"),
+    path: root,
+    title: "dsh-plugin",
+    sessionIds: sessionIds.map((id) => SessionId(id)),
+    createdAt: new Date(1).toISOString(),
+    updatedAt: new Date(2).toISOString(),
+  };
 }
 
 describe("侧栏会话树的数据判据", () => {
@@ -61,54 +99,40 @@ describe("侧栏会话树的数据判据", () => {
       // `SessionSummary.blank` 同义）。不经宿主——这条 spec 的判据是**树构建**，不是端点。
       const sessionsDir = join(root, "sessions");
       const ids = (await readdir(sessionsDir)).sort();
-      const listed = {
-        ids,
-        byId: Object.fromEntries(
-          await Promise.all(
-            ids.map(async (id) => {
-              const events = await readFile(join(sessionsDir, id, "events.jsonl"), "utf8");
-              // `retainedBy` 是上游 `SessionSummary` 的必填面（`mainSessionId` 读 `mainView`）。
-              return [
-                id,
-                { id, cwd: root, blank: !events.includes('"turn/start"'), retainedBy: {} },
-              ] as const;
-            }),
-          ),
-        ),
-      } as ListValue;
+      const rows = await Promise.all(
+        ids.map(async (id) => {
+          const events = await readFile(join(sessionsDir, id, "events.jsonl"), "utf8");
+          // 直接读盘构行：`blank` 的判据是「有没有 `turn/start`」（与上游 `SessionSummary.blank` 同义）。
+          return [id, summaryOf(id, !events.includes('"turn/start"'), root)] as const;
+        }),
+      );
+      const listed: ListState = {
+        ids: ids.map((id) => SessionId(id)),
+        byId: Object.fromEntries(rows),
+        phase: "ready",
+        projectionsBySession: {},
+      };
       expect(Object.keys(listed.byId).sort()).toEqual(["s-blank", "s-engaged"]);
-      expect(listed.byId["s-engaged"]?.blank, "有 turn/start 的会话必须是非 blank").toBe(false);
-      expect(listed.byId["s-blank"]?.blank, "只有 seed 的会话是 blank").toBe(true);
+      expect(listed.byId[SessionId("s-engaged")]?.blank, "有 turn/start 的会话必须是非 blank").toBe(
+        false,
+      );
+      expect(listed.byId[SessionId("s-blank")]?.blank, "只有 seed 的会话是 blank").toBe(true);
 
       // 上游的树构建：工作区声明了这两条会话，非 blank 的那条必须列出来。
       const groups = deriveGroups(
-        {
-          ids: [...listed.ids],
-          byId: listed.byId,
-          phase: "ready",
-          projectionsBySession: {},
-        } as never,
-        [
-          {
-            workspaceId: "w1",
-            path: root,
-            title: "dsh-plugin",
-            sessionIds: ["s-engaged", "s-blank"],
-            createdAt: new Date(1).toISOString(),
-            updatedAt: new Date(2).toISOString(),
-          } as never,
-        ],
+        listed,
+        [workspaceViewOf(root, ["s-engaged", "s-blank"])],
         // `SessionRowState`：没有归档/置顶，默认过滤。
-        { archivedSessionIds: [], pinnedSessionIds: [], archivedFilter: "default" } as never,
-        new Map() as never,
+        { archivedSessionIds: [], pinnedSessionIds: [], archivedFilter: "default" },
+        new Map(),
         // `TreeView`：全展开、无 ungrouped 手排。
-        { expandedGroups: ["w1"], ungroupedOrder: [] } as never,
+        { expandedGroups: ["w1"], ungroupedOrder: [] },
       );
       const members = groups.flatMap((group) => group.sessions.map((session) => session.id));
       expect(members, "有内容的会话必须出现在侧栏树里").toContain("s-engaged");
       expect(members, "空白会话默认不显示（除非它是当前那条）").not.toContain("s-blank");
       // 顺带咬住 attach：会话按 cwd 归到工作区，前端才有可点的行。
-      expect(listed.byId["s-engaged"]?.cwd).toBe(root);
+      expect(listed.byId[SessionId("s-engaged")]?.cwd).toBe(root);
     },
   );
 });

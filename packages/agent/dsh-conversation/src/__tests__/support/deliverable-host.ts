@@ -26,6 +26,7 @@ import { provideRemoteAccess } from "@morlay/zephyr-app/testing";
 import { provideWorkspaceFiles } from "@morlay/dsh-workspace/server";
 import { provideSessionPersistence } from "@morlay/dsh-session-persistence";
 import { provideSetting } from "@morlay/dsh-setting/server";
+import { provideSubprocess } from "@morlay/dsh-subprocess/server";
 import { provideShell } from "@morlay/dsh-shell/server";
 import { provideStorage } from "@morlay/dsh-storage";
 import { provideStorageJson } from "@morlay/dsh-storage";
@@ -65,6 +66,7 @@ export async function mountDeliverablesHost(dataDir: string): Promise<FullApp> {
       ...provideWorkspace(),
       ...provideSandbox(),
       ...provideWorkspaceFiles(),
+      ...provideSubprocess(),
       ...provideShell(),
       ...provideApiSession(),
       ...provideDeliverables(),

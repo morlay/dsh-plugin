@@ -4,10 +4,13 @@ import { inject, Injectable, type Context } from "@morlay/zephyr";
 import { fromCordis } from "@morlay/zephyr/compat";
 import { Locale, Remote, Slots } from "@morlay/zephyr-app/client";
 import { SessionController } from "@morlay/dsh-conversation/contract";
+import {
+  fileReferencesGroupName,
+  sessionReferenceGroupName,
+} from "@morlay/dsh-conversation/endpoint";
 import { UiConversation } from "../conversation/conversation.token.ts";
 import { SidebarRight } from "../ports.ts";
 import { InputTriggers } from "../input/input.token.ts";
-import { fileReferencesGroupName, sessionReferenceGroupName } from "../../endpoint/index.ts";
 import { remoteNamespaceKey } from "@morlay/zephyr-app/client/remote";
 
 @Injectable()

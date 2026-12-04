@@ -7,7 +7,7 @@ import {
 } from "@morlay/dsh-session/server";
 import { OpenInAppHostRow } from "./open-in-app.service.ts";
 import { ToolResultsDefault } from "./tool-results.service.ts";
-import { ToolResultsEndpointRow } from "./tool-results-endpoint.service.ts";
+import { ToolResultsEndpointRow } from "./tool-results.endpoint.ts";
 
 // 上游 wire 的宿主行：`remote.session`（`SessionController`），
 // 外加 `remote.toolResults`（`ui-trajectory` 的 host 入口）与 `remote.fileReferences`（输入框 `@` 的文件候选）。

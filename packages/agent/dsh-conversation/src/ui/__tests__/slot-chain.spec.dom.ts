@@ -52,7 +52,7 @@ describe("会话界面的声明链", { timeout: 60_000 }, () => {
         ConversationSlots,
       ],
       timeoutMs: 60_000,
-    } as never);
+    });
     try {
       const slots = app.get(Slots);
       expect(

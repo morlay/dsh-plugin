@@ -11,7 +11,8 @@ import { Injectable } from "@morlay/zephyr";
 // 四个上游行只用来取**实例类型**（`InstanceType<typeof ...>`，全是类型位置）：
 // 写成 `import type` 才是真的"只取类型"——值导入会被打包图收边，把上游宿主行拖进浏览器 bundle。
 import type FileReferenceServicePlugin from "@deepseek-ai/dsh-file-reference-local";
-import type SessionControllerPlugin from "@deepseek-ai/dsh-api-session-controller";
+// 会话端点面的本地承载者是会话域：上游那四个行里，这个走它的契约出口（另三个是 `/src/*` 源码子路径）。
+import type { SessionControllerPlugin } from "@morlay/dsh-session/contract";
 import type SessionFileReferencesPlugin from "@deepseek-ai/dsh-api-session-controller/src/file-references.ts";
 import type SessionSkillCatalogPlugin from "@deepseek-ai/dsh-api-session-controller/src/skill-catalog.ts";
 

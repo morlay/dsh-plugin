@@ -16,12 +16,17 @@ import {
   SidebarRightTabsHandle,
 } from "@morlay/zephyr-app/client";
 import { createSidebarRightStore } from "@deepseek-ai/dsh-client-ui-sidebar-right/src/client/stores.ts";
+import { clearSidebarLayout } from "@deepseek-ai/dsh-client-ui-sidebar-right/src/client/persistence.ts";
 import { defaultSeed } from "@deepseek-ai/dsh-client-ui-sidebar-right/src/client/contract/seed.ts";
 import {
   RightbarSeat,
   type SidebarRightInjected,
 } from "@deepseek-ai/dsh-client-ui-sidebar-right/src/client/shell/SidebarRight.tsx";
-import { RightbarRoot } from "@deepseek-ai/dsh-client-ui-sidebar-right/src/client/shell/RightbarRoot.tsx";
+import {
+  RightbarRoot,
+  type RightbarRootInjected,
+} from "@deepseek-ai/dsh-client-ui-sidebar-right/src/client/shell/RightbarRoot.tsx";
+import { brandString } from "@deepseek-ai/dsh-brand";
 import { ExpandButton } from "@deepseek-ai/dsh-client-ui-sidebar-right/src/client/shell/ExpandButton.tsx";
 import {
   GuideBody,
@@ -38,7 +43,39 @@ import {
   tabInfoFactory,
 } from "@deepseek-ai/dsh-client-ui-sidebar-right/src/client/tab-info.ts";
 import { SidebarSessionViews } from "@deepseek-ai/dsh-client-ui-sidebar-right/src/client/session-views.ts";
-import { SessionController } from "../../contract/index.ts";
+import { SessionController } from "@morlay/dsh-conversation/contract";
+
+/** 上游的 tab 身份（品牌类型）：从上游注入面的签名派生，不另引一个包只为这个名字。 */
+type TabId = Parameters<SidebarRightInjected["closeTab"]>[0];
+
+/** 上游的 pane 身份（品牌类型），同上。 */
+type PaneId = Parameters<SidebarRightInjected["splitPane"]>[0];
+
+/**
+ * keyed 容器的键 → 上游 `TabId`。
+ *
+ * `keyedHooks.tabNavigation` 给的是**裸字符串**（容器按 tab 记录的 id 索引），而 tab 域要品牌化的
+ * `TabId`。品牌只在编译期（上游 `brandString` 就是 `value as T`），运行期无从校验——所以铸造收在
+ * 这一处，调用点不再 `as never` 中转。空键说明容器的键不是 tab id，那是装配问题，当场抛。
+ * @param key - keyed 容器的键。
+ * @returns 品牌化后的 tab 身份。
+ */
+function tabIdOf(key: string): TabId {
+  if (key === "") throw new Error("右栏 keyed 容器的键为空：它不是 tab id");
+  return brandString<TabId>(key);
+}
+
+/**
+ * 裸字符串 → 上游 `PaneId`。
+ *
+ * 反向的一跳：我们的 `SidebarRightRow.measureRoom` 只声明了 `(paneId: string) => boolean`（框架层不认识
+ * dockkit 的 id），而上游判据收品牌化的 `PaneId`；控制器喂进来的正是布局里的 pane id，所以铸一次。
+ * @param paneId - 从布局取到的 pane id。
+ * @returns 品牌化后的 pane 身份。
+ */
+function paneIdOf(paneId: string): PaneId {
+  return brandString<PaneId>(paneId);
+}
 
 /** 上游右栏文案命名空间（组件内部的 `t` 都读它，字典由框架的 `SidebarRightDefault` 注册）。 */
 const NS = "sidebarRight";
@@ -102,11 +139,25 @@ export class RightbarSeats implements OnInit, OnDispose {
   /** 交给渲染器的 store：`create(key)` 用控制器 adopt 的那一份。 */
   private readonly storeHandle = createSidebarRightStore(() => defaultSeed(this.kernel));
 
+  /**
+   * 交给渲染器的 store：`create(key)` 优先用控制器 adopt 的那一份。
+   *
+   * `clearPersisted` 必须补齐：上游 `StoreHandle` 的实例面带它（`stores.ts:521` 的 `create` 返回值里就有），
+   * 而控制器 adopt 的那一份在我们这边只声明了「动作 + 快照 + 订阅」三面。缺它就等于把一个不完整的实例
+   * 交给渲染器（以前靠 `as never` 盖住，真调到时是 `clearPersisted is not a function`）。
+   */
   private readonly store = {
     ...this.storeHandle,
     create: (scopeKey?: string) => {
       if (scopeKey === undefined) return this.storeHandle.create();
-      return this.row.surfaceOf(scopeKey) ?? this.storeHandle.create(scopeKey);
+      const adopted = this.row.surfaceOf(scopeKey);
+      if (adopted === undefined) return this.storeHandle.create(scopeKey);
+      return {
+        ...adopted,
+        clearPersisted: () => {
+          clearSidebarLayout(scopeKey);
+        },
+      };
     },
   };
 
@@ -126,10 +177,10 @@ export class RightbarSeats implements OnInit, OnDispose {
     };
     this.disposers.push(
       this.row.mounted.subscribe(() => {
-        views.select(this.row.mounted.getSnapshot() as never);
+        views.select(this.row.mounted.getSnapshot());
       }),
     );
-    views.select(this.row.mounted.getSnapshot() as never);
+    views.select(this.row.mounted.getSnapshot());
     this.disposers.push(
       this.slots.inject("rightbar", () => {
         const undo: (() => void)[] = [];
@@ -138,12 +189,12 @@ export class RightbarSeats implements OnInit, OnDispose {
             {
               name: "rightbar",
               children: { "rightbar.session": { kind: "single", scope: "session" } },
-              inject: () => ({
+              inject: (): RightbarRootInjected => ({
                 hooks: { views: views.source },
-                mountView: (reference: never) => views.mount(reference),
+                mountView: (reference) => views.mount(reference),
               }),
-            } as never,
-            RightbarRoot as never,
+            },
+            RightbarRoot,
           ),
         );
         undo.push(
@@ -164,33 +215,37 @@ export class RightbarSeats implements OnInit, OnDispose {
                   inject: { hooks: { tabInfo: tabInfoFactory } },
                 },
               },
-              inject: (sessionId: string) => ({
+              // 注入面按**上游那份类型**写（`SidebarRightInjected`）：参数与返回值全由上游的声明定，
+              // 调用点不再用 `as never` 把它抹平——抹平之后「上游换了签名」就是静默失配。
+              inject: (sessionId): SidebarRightInjected => ({
                 ...injected,
                 // 照上游 `index.ts:250-262`：`measureRoom` 是**按会话**的——规则记进该会话的 rooms 表。
                 // 座位测完（`measureRoom(canSplitPane)`）后，控制器的 `canSplitPane` 就有了结论：
                 // 窄栏时「分栏」不再静默生效。
-                measureRoom: (canSplitPane: (paneId: string) => boolean) => {
-                  this.row.measureRoom(sessionId, canSplitPane);
+                measureRoom: (canSplitPane) => {
+                  // 上游判据的入参是品牌化的 `PaneId`，我们的契约只声明了 `string`（框架层不认识 dockkit 的 id）：
+                  // 控制器拿到的 pane id 本来就来自布局，所以这里按上游那把 `brandString` 铸一次再交回去。
+                  this.row.measureRoom(sessionId, (paneId) => canSplitPane(paneIdOf(paneId)));
                 },
                 hooks: {
                   contextMenuTarget: this.contextMenus.active,
                   shortcuts: this.shortcuts.catalog,
                   tabTypes,
-                  flash: this.row.flashOf(sessionId as never),
+                  flash: this.row.flashOf(sessionId),
                 },
-                closeTab: (tabId: never) => {
-                  this.row.close(tabId as never);
+                closeTab: (tabId) => {
+                  this.row.close(tabId);
                 },
                 keyedHooks: {
-                  tabNavigation: (key: string) =>
-                    this.row.tabDomain.occurrence(sessionId as never, { id: key as never })
-                      .navigation,
+                  // keyed 容器的键是**裸字符串**（tab 记录上的 id），tab 域要品牌化的 `TabId`：
+                  // 铸造走上游那把 `brandString`（品牌只在编译期），调用点不再 `as never` 中转。
+                  tabNavigation: (key) =>
+                    this.row.tabDomain.occurrence(sessionId, { id: tabIdOf(key) }).navigation,
                 },
-                occurrence: (tab: { id: string }) =>
-                  this.row.tabDomain.occurrence(sessionId as never, { id: tab.id as never }),
+                occurrence: (tab) => this.row.tabDomain.occurrence(sessionId, tab),
               }),
-            } as never,
-            RightbarSeat as never,
+            },
+            RightbarSeat,
           ),
         );
         undo.push(
@@ -235,18 +290,18 @@ export class RightbarSeats implements OnInit, OnDispose {
                     },
                     setPinned: this.pins.setPinned,
                   }),
-                } as never,
-                GuideBody as never,
+                },
+                GuideBody,
               ),
             );
             guideUndo.push(
               this.slots.register(
-                { name: "sidebar.right.pane.tab.title", key: GUIDE_ID, locale: NS } as never,
-                GuideTitle as never,
+                { name: "sidebar.right.pane.tab.title", key: GUIDE_ID, locale: NS },
+                GuideTitle,
               ),
             );
             return () => {
-              for (const dispose of guideUndo.splice(0).reverse()) dispose();
+              for (const dispose of guideUndo.splice(0).toReversed()) dispose();
             };
           }),
         );
@@ -258,13 +313,13 @@ export class RightbarSeats implements OnInit, OnDispose {
                 locale: NS,
                 store: this.store,
                 inject: () => ({ hooks: { shortcuts: this.shortcuts.catalog } }),
-              } as never,
-              ExpandButton as never,
+              },
+              ExpandButton,
             ),
           ),
         );
         return () => {
-          for (const dispose of undo.splice(0).reverse()) dispose();
+          for (const dispose of undo.splice(0).toReversed()) dispose();
         };
       }),
     );

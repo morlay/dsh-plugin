@@ -16,14 +16,14 @@ import { SessionStore } from "@morlay/dsh-session";
 import { SessionId } from "@morlay/dsh-session/endpoint";
 import { provideSession, provideSessionProjection } from "@morlay/dsh-session/server";
 import { bootstrapApplication, type App } from "@morlay/zephyr";
-import { RemoteHandlers, provideApiGateway } from "@morlay/zephyr-app";
+import { RemoteHandlers, provideApiGateway, provideRemoteGroups } from "@morlay/zephyr-app";
 import { provideTypert } from "@morlay/zephyr-app";
 import { remoteDescriptorsOf } from "@morlay/zephyr-app/remote";
 import { describe, expect, test } from "@morlay/dsh-conversation/testing";
 import { onTestFinished } from "vitest";
-import { ToolResultsEndpoint } from "../endpoint/tool-results.group.ts";
+import { ToolResultsEndpoint } from "../endpoint/tool-results.endpoint.ts";
 import { ToolResultsDefault } from "../server/tool-results.service.ts";
-import { ToolResultsEndpointRow } from "../server/tool-results-endpoint.service.ts";
+import { ToolResultsEndpointRow } from "../server/tool-results.endpoint.ts";
 
 const SESSION = "s1";
 const SEQ = 7;
@@ -58,6 +58,7 @@ async function boot(): Promise<App> {
       // 两行：适配行装上游 `SessionToolResults`，端点行继承契约把它注册到 wire 上。
       ToolResultsDefault,
       ToolResultsEndpointRow,
+      ...provideRemoteGroups(),
     ],
     timeoutMs: 20_000,
   });
@@ -76,9 +77,10 @@ describe("toolResults/watch 的宿主面", { timeout: 30_000 }, () => {
     const stream = app
       .get(RemoteHandlers)
       .stream(watchEndpoint(), { request: { sessionId: SESSION, seq: SEQ } }, controller.signal);
-    expect(stream).toBeDefined();
+    // `stream` 在端点没接上时是 `undefined`：先判再迭代，不写 `as AsyncIterable`。
+    if (stream === undefined) throw new Error("toolResults/watch 没有接上流式端点");
     const frames: unknown[] = [];
-    for await (const frame of stream as AsyncIterable<unknown>) {
+    for await (const frame of stream) {
       frames.push(frame);
       // 第一帧到手就取消：`watch` 之后会一直等新值，取消即结束这一代。
       controller.abort();

@@ -17,6 +17,7 @@ import {
   provideClientConnection,
   provideClientRemote,
 } from "@morlay/zephyr-app/client";
+import { SessionId } from "@morlay/dsh-session/endpoint";
 import { describe, expect, test } from "@morlay/dsh-conversation/testing";
 import { SessionController } from "@morlay/dsh-conversation/contract";
 import { provideSessionsStore } from "../sessions.provide.ts";
@@ -110,7 +111,7 @@ async function boot(
   await sessions.refresh();
   // 上游 `ClientSessions.binding(id)` 读的是**已物化的 scope**（`scopes.get(id)?.binding`）：
   // 目录里有行还不够，要先 `retain` 一次才会建 scope。`ui-session` 的 `publishMain` 正是这么做的。
-  sessions.retain(String(listRow["id"]) as never, { source: "gateway" });
+  sessions.retain(SessionId(String(listRow["id"])), { source: "gateway" });
   return { app, sessions };
 }
 
@@ -169,7 +170,8 @@ describe("会话数据面的投影读面（faceOf）", { timeout: 10_000 }, () =
   test("faceOf 是 identity-stable 的，且订阅者能收到帧带来的变化", async () => {
     const { app, sessions } = await boot(summaryOf("s1"), { modelSelection: MODEL_SELECTION });
     try {
-      const projections = projectionsOf(sessions, "s1") as ProjectionsFace;
+      const projections = projectionsOf(sessions, "s1");
+      if (projections === undefined) throw new Error("s1 没有投影面：会话没 retain 上？");
       expect(projections.faceOf("modelSelection")).toBe(projections.faceOf("modelSelection"));
       let notified = 0;
       const stop = projections.faceOf("modelSelection").subscribe(() => {

@@ -6,7 +6,6 @@ import { bootstrapApplication, configure } from "@morlay/zephyr";
 import { describe, expect, test } from "@morlay/dsh-conversation/testing";
 import { onTestFinished } from "vitest";
 import { muxTransport, RemoteDefault } from "@morlay/zephyr-app/client";
-import { Remote } from "@morlay/zephyr-app/client";
 import { provideClientRemote } from "@morlay/zephyr-app/client";
 import { ClientConnectionDefault } from "@morlay/zephyr-app/client";
 import { provideClientConnection } from "@morlay/zephyr-app/client";
@@ -14,7 +13,13 @@ import { provideSessionsStore } from "@morlay/dsh-conversation/ui";
 import { SessionController } from "@morlay/dsh-conversation/ui";
 import { SessionId } from "@morlay/dsh-session/endpoint";
 import { closeMux, serveMux } from "./support/mux-serve.ts";
-import { namespaceOf } from "../remote-namespace.ts";
+import { hasNamespaceMembers, namespaceOf } from "../remote-namespace.ts";
+
+/** `session` namespace 面里本 spec 用到的两个方法（挂载后才存在）。 */
+interface SessionFace {
+  list(): Promise<unknown>;
+  create(request: unknown): Promise<unknown>;
+}
 
 describe("会话链路（纯 node：真 WebSocket）", { timeout: 15_000 }, () => {
   test("host 注册的 handler 能被客户端调用，事件也能推回来", async () => {
@@ -53,7 +58,7 @@ describe("会话链路（纯 node：真 WebSocket）", { timeout: 15_000 }, () =
       providers: [
         ...provideClientConnection(
           configure(ClientConnectionDefault, {
-            origin: `http://127.0.0.1:${String(new URL(url).port)}`,
+            origin: `http://127.0.0.1:${new URL(url).port}`,
           }),
         ),
         ...provideClientRemote(),
@@ -64,14 +69,13 @@ describe("会话链路（纯 node：真 WebSocket）", { timeout: 15_000 }, () =
       timeoutMs: 15_000,
     });
     try {
-      const remote = app.get(Remote);
-
-      // `useTransport` 是 `RemoteDefault`（本装配的实现）的成员，契约不列它：按实现类收窄一次。
+      // `useTransport` 是 `RemoteDefault`（本装配的实现）的成员，契约不列它：按实现类取（同一个令牌同一份实例）。
       // 两级 wire：流式与事件流走 socket（`url`），unary 走 HTTP（同一个 server 的 `/api`）。
+      const remote = app.get(RemoteDefault);
       const httpOrigin = url.replace(/^ws/u, "http");
-      (remote as RemoteDefault).useTransport(
+      remote.useTransport(
         muxTransport(
-          () => ({ openWebSocket: (path: string) => new WebSocket(`${url}${path}`) }) as never,
+          () => ({ openWebSocket: (path: string) => new WebSocket(`${url}${path}`) }),
           (input, init) =>
             fetch(`${httpOrigin}${new URL(String(input), httpOrigin).pathname}`, init),
         ),
@@ -82,10 +86,10 @@ describe("会话链路（纯 node：真 WebSocket）", { timeout: 15_000 }, () =
       await remote.whenNamespace("session");
 
       // `session` 是挂载之后才有的 namespace 面（契约不列）：与本包业务代码同一个读法。
-      const face = namespaceOf(remote, "session") as
-        | { list(): Promise<unknown>; create(request: unknown): Promise<unknown> }
-        | undefined;
-      if (face === undefined) throw new Error("`$mount` 之后 remote.session 必须存在");
+      const face = namespaceOf(remote, "session");
+      if (!hasNamespaceMembers<SessionFace>(face, ["list", "create"])) {
+        throw new Error("`$mount` 之后 remote.session 必须答得出 `list` / `create`");
+      }
       // wire 层统一给 `RemoteResult`（上游客户端按 `result.ok` 分流）。
       await expect(face.list()).resolves.toEqual({ ok: true, value: { items: [] } });
       await expect(face.create({})).resolves.toEqual({

@@ -15,26 +15,22 @@ import { join } from "node:path";
 import { onTestFinished } from "vitest";
 import { WELCOME_NOTICE_VERSION } from "@deepseek-ai/dsh-client-ui-settings-models/src/onboarding-copy.ts";
 import { bootstrapApplication, type App } from "@morlay/zephyr";
-import { AppEnv, RemoteHandlers, RemoteHandlersDefault } from "@morlay/zephyr-app";
+import { AppEnv, RemoteHandlers, RemoteHandlersDefault, provideRemoteGroups } from "@morlay/zephyr-app";
 import { createTestingAppEnv } from "@morlay/zephyr-app/testing";
 import { provideSetting } from "@morlay/dsh-setting/server";
 import { describe, expect, test } from "@morlay/zephyr/testing";
 import { ClientRowSettingsDefaults } from "../server/client-settings-defaults.service.ts";
+import { arrayFieldOf, isRecord, recordFieldOf, stringFieldOf } from "./support/wire.ts";
 
 /** `settings/describe` 的一个命名空间视图（只声明本文件读的字段）。 */
 interface DescribeView {
   readonly ns: string;
   /** 生效值：schema 默认 ⊕ base ⊕ 用户层。 */
-  readonly value?: Record<string, unknown>;
+  readonly value?: Record<string, unknown> | undefined;
   /** 装配层（行 config）：没有这个字段表示这一层不存在。 */
-  readonly base?: Record<string, unknown>;
+  readonly base?: Record<string, unknown> | undefined;
   /** 用户层：用户没写过就没有这个键。 */
   readonly user?: unknown;
-}
-
-/** `settings/describe` 的返回值。 */
-interface DescribeValue {
-  readonly namespaces: readonly DescribeView[];
 }
 
 /**
@@ -52,6 +48,7 @@ async function boot(withDefaults: boolean): Promise<App> {
       ...provideSetting(),
       ...(withDefaults ? [ClientRowSettingsDefaults] : []),
       RemoteHandlersDefault,
+      ...provideRemoteGroups(),
     ],
     timeoutMs: 20_000,
   });
@@ -66,10 +63,30 @@ async function boot(withDefaults: boolean): Promise<App> {
  * @returns 视图；没有就是 `undefined`。
  */
 async function viewOf(app: App, ns: string): Promise<DescribeView | undefined> {
-  const described = (await app
-    .get(RemoteHandlers)
-    .invoke("settings/describe", {})) as DescribeValue;
-  return described.namespaces.find((view) => view.ns === ns);
+  const described: unknown = await app.get(RemoteHandlers).invoke("settings/describe", {});
+  const views = arrayFieldOf(described, "namespaces");
+  if (views === undefined) return undefined;
+  for (const view of views) {
+    const found = describeViewOf(view);
+    if (found?.ns === ns) return found;
+  }
+  return undefined;
+}
+
+/**
+ * 把 `describe` 里的一项收成 {@link DescribeView}（只读本文件用到的字段）。
+ * @param value - `namespaces` 里的一项。
+ * @returns 视图；没有 `ns` 时 `undefined`。
+ */
+function describeViewOf(value: unknown): DescribeView | undefined {
+  const ns = stringFieldOf(value, "ns");
+  if (ns === undefined) return undefined;
+  return {
+    ns,
+    value: recordFieldOf(value, "value"),
+    base: recordFieldOf(value, "base"),
+    user: isRecord(value) && Object.hasOwn(value, "user") ? Reflect.get(value, "user") : undefined,
+  };
 }
 
 describe("上游 client 行的展示默认值由宿主侧给", () => {

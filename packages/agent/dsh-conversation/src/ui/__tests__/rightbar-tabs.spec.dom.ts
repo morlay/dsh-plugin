@@ -21,7 +21,6 @@ import {
   provideTheme,
   SidebarRight,
   SidebarRightDefault,
-  type SidebarRightRow,
 } from "@morlay/zephyr-app/client";
 import { MockHost, MockHostTransport } from "@morlay/zephyr-app/testing";
 import {
@@ -30,15 +29,57 @@ import {
   provideSessionStatusUi,
   provideSessions,
 } from "../index.ts";
+import { SessionId } from "@morlay/dsh-session/endpoint";
 import { RightbarSeats } from "../shell/rightbar-seats.ts";
+import { isRecord, recordFieldOf } from "../../__tests__/support/wire.ts";
+import { faceOf, methodOf } from "./support/private-face.ts";
+
+
+/** 会话 surface 里本 spec 用到的两面（`actions` 与它上面两个方法）。 */
+interface SurfaceFace {
+  readonly actions: {
+    setExpanded(id: SessionId, on: boolean): void;
+    openContent(
+      id: SessionId,
+      content: { kind: string; contentId: string; title: string },
+      open: () => void,
+    ): void;
+  };
+}
 
 /**
- * 控制器上的「按会话读/开 tab」两面（上游 `SidebarRightController` 的成员，我们的契约只声明调用面，
- * 这两个是 Tab 域的路径，所以按运行期形状取——与本目录 `rightbar-injected.spec.dom.ts` 同一写法）。
+ * 取某个会话的 surface（`SidebarRightRow.surfaceOf`），判过成员再收窄。
+ * @param surfaceOf - 取 surface 的方法（已经判过可调用）。
+ * @param row - 方法要的 `this`。
+ * @param sessionId - 会话 id。
+ * @returns surface；控制器没建过时 `undefined`。
  */
-interface PerSessionTabs {
-  tabsIn(sessionId: string): readonly { readonly kind: string; readonly contentId: string }[];
-  openTabIn(sessionId: string, kind: string): void;
+function surfaceFaceOf(
+  surfaceOf: (...args: unknown[]) => unknown,
+  row: object,
+  sessionId: string,
+): SurfaceFace | undefined {
+  const value: unknown = Reflect.apply(surfaceOf, row, [SessionId(sessionId)]);
+  if (!isRecord(value)) return undefined;
+  const actions = recordFieldOf(value, "actions");
+  if (actions === undefined || typeof Reflect.get(actions, "setExpanded") !== "function") {
+    throw new Error("surface 上没有 actions.setExpanded：控制器面变了？");
+  }
+  return isSurfaceFace(value) ? value : undefined;
+}
+
+/**
+ * 判一个值是不是本 spec 要的 surface 面。
+ * @param value - `surfaceOf(...)` 的返回值。
+ * @returns 是不是 surface 面。
+ */
+function isSurfaceFace(value: Record<string, unknown>): value is SurfaceFace & Record<string, unknown> {
+  const actions = recordFieldOf(value, "actions");
+  return (
+    actions !== undefined &&
+    typeof Reflect.get(actions, "setExpanded") === "function" &&
+    typeof Reflect.get(actions, "openContent") === "function"
+  );
 }
 
 /** 两个会话 id（各自一份 surface）。 */
@@ -88,33 +129,43 @@ async function mount() {
       RightbarSeats,
     ],
     timeoutMs: 60_000,
-  } as never);
+  });
   // 会话目录是首帧请求拉回来的（微任务级）：切会话前等它落地，否则 `retain` 找不到那个会话。
   await new Promise((resolve) => setTimeout(resolve, 0));
-  const row = app.get(SidebarRight) as unknown as SidebarRightRow & PerSessionTabs;
-  const factory = (row as unknown as { factory: { show(id: string | undefined): void } }).factory;
-  return { app, row, logs, show: (id: string) => factory.show(id) };
+  const row = app.get(SidebarRight);
+  // `factory` 是 `SidebarRightDefault` 的私有成员（切在屏会话的口）：取出来判过再调。
+  const factory = faceOf(row, "factory", "SidebarRightDefault");
+  const show = methodOf(factory, "show", "SidebarRightDefault.factory");
+  const surfaceOf = methodOf(row, "surfaceOf", "SidebarRightDefault");
+  return {
+    app,
+    row,
+    logs,
+    show: (id: string) => Reflect.apply(show, factory, [SessionId(id)]),
+    // `surfaceOf` 是我们那层的扩展面（`SidebarRightRow`），契约不列它：取出来判过再调。
+    surfaceOf: (id: string): SurfaceFace | undefined => surfaceFaceOf(surfaceOf, row, id),
+  };
 }
 
 describe("右栏 tab 状态按会话", { timeout: 60_000 }, () => {
   test("两个会话各开各的 tab；切走再切回，布局还是原来那一份", async () => {
-    const { app, row, logs, show } = await mount();
+    const { app, row, logs, show, surfaceOf } = await mount();
     try {
-      const first = row.surfaceOf(A);
-      const second = row.surfaceOf(B);
+      const first = surfaceOf(A);
+      const second = surfaceOf(B);
       expect(first, "surfaceOf 没给 surface：会话级 store 根本没建").toBeDefined();
       expect(second, "surfaceOf 没给 surface：会话级 store 根本没建").toBeDefined();
       // A：展开（空列会 settle 出一页默认页），再开一条 content tab。
-      first?.actions.setExpanded(A, true);
+      first?.actions.setExpanded(SessionId(A), true);
       first?.actions.openContent(
-        A,
+        SessionId(A),
         { kind: "probe", contentId: "sidebar://probe/one", title: "probe" },
         () => {},
       );
       // B：走**控制器**那条路（`openTabIn` 只在会话的 store 被 adopt 过时才有落点）。
-      row.openTabIn(B, "guide");
-      const inA = row.tabsIn(A).map((tab) => tab.contentId);
-      const inB = row.tabsIn(B).map((tab) => tab.contentId);
+      row.openTabIn(SessionId(B), "guide");
+      const inA = row.tabsIn(SessionId(A)).map((tab) => tab.contentId);
+      const inB = row.tabsIn(SessionId(B)).map((tab) => tab.contentId);
       expect(inA, "A 的 content tab 丢了").toContain("sidebar://probe/one");
       expect(
         inB.length,
@@ -124,9 +175,9 @@ describe("右栏 tab 状态按会话", { timeout: 60_000 }, () => {
       // 切走再切回：surface 必须是**同一个实例**（不是重建后从零开始）。
       show(B);
       show(A);
-      expect(row.surfaceOf(A), "切回来拿到的是另一个 surface：切走时状态被丢了").toBe(first);
+      expect(surfaceOf(A), "切回来拿到的是另一个 surface：切走时状态被丢了").toBe(first);
       expect(
-        row.tabsIn(A).map((tab) => tab.contentId),
+        row.tabsIn(SessionId(A)).map((tab) => tab.contentId),
         "切走再切回后 A 的 tab 变了",
       ).toEqual(inA);
       expect(
@@ -139,11 +190,11 @@ describe("右栏 tab 状态按会话", { timeout: 60_000 }, () => {
   });
 
   test("布局写盘，且能被**下一个** store 句柄读回（关掉再打开 / 换窗口的恢复路径）", async () => {
-    const { app, row } = await mount();
+    const { app, row, surfaceOf } = await mount();
     try {
-      row.surfaceOf(A)?.actions.setExpanded(A, true);
+      surfaceOf(A)?.actions.setExpanded(SessionId(A), true);
       // 页面 tab（contentId = `sidebar://<kind>`）才会被恢复：content tab 是窗口内的临时实例，恢复时按上游规则剔除。
-      row.openTabIn(A, "guide");
+      row.openTabIn(SessionId(A), "guide");
       // 恢复路径就是座位行依赖的那个工厂：`createSidebarRightStore(seed).create(scopeKey)` 读盘。
       const restored = createSidebarRightStore(() => ({ kind: "guide", title: "右栏" })).create(A);
       const saved = restored.getSnapshot().bySession[A];

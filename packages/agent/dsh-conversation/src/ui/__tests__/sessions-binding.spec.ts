@@ -10,7 +10,7 @@
 // 不需要浏览器：`RemoteDefault` 与 `SessionEndpointClient` 都是真实现，只把**传输**换成 mock 宿主
 // （本 spec 的被测面是 `SessionControllerDefault` 自己的目录/binding 逻辑）；`CommandRunner` 是兄弟域端口，
 // 用记录型替身。
-import { CommandId } from "@morlay/dsh-command/endpoint";
+import { CommandId } from "@deepseek-ai/dsh-commands/src/brand.ts";
 import { SessionId } from "@morlay/dsh-session/endpoint";
 import { CommandRunner } from "@morlay/dsh-command/contract";
 import type { CommandExecuteValue } from "@morlay/dsh-command/endpoint";
@@ -18,6 +18,8 @@ import { bootstrapApplication, Injectable, type App } from "@morlay/zephyr";
 import { provideClientRemote } from "@morlay/zephyr-app/client";
 import { describe, expect, test } from "@morlay/dsh-conversation/testing";
 import { onTestFinished } from "vitest";
+import { arrayFieldOf, isRecord, recordFieldOf, stringFieldOf } from "../../__tests__/support/wire.ts";
+import { methodOf } from "./support/private-face.ts";
 import { SessionController } from "@morlay/dsh-conversation/contract";
 import { Projections } from "../projections/projections.service.ts";
 import { provideSessionsStore } from "../sessions.provide.ts";
@@ -145,7 +147,7 @@ async function until(check: () => boolean, timeoutMs = 2_000): Promise<void> {
  * @param signal - 订阅方的中断信号。
  * @returns 帧流。
  */
-async function* followFrames(signal: AbortSignal): AsyncGenerator<unknown> {
+async function* followFrames(signal: AbortSignal): AsyncGenerator {
   yield {
     type: "snapshot",
     // 空窗口的游标是 `-1`（上游 `SessionEventStream` 的 `emptyCursor`）。
@@ -234,9 +236,11 @@ async function boot(): Promise<{
       "session/control": control.handler,
     },
   );
+  // 执行器替身也留一个句柄：断言读的是它自己的记录，不必从 `app.get` 上再收窄一次类型。
+  const runner = new RecordingCommandRunner();
   const app = await bootstrapApplication({
     providers: [
-      { provide: CommandRunner, useFactory: () => new RecordingCommandRunner() },
+      { provide: CommandRunner, useValue: runner },
       { provide: ClientConnection, useFactory: () => new FakeConnection() },
       // 真 `Remote` + 真 `SessionEndpointClient`（本 spec 只换传输）：分派、`whenNamespace`、
       // `faceOf` 包装、`remote.session` 的发布都照真跑。
@@ -249,7 +253,7 @@ async function boot(): Promise<{
     timeoutMs: 20_000,
   });
   onTestFinished(() => app.dispose().catch(() => {}));
-  return { app, runner: app.get(CommandRunner) as RecordingCommandRunner, control };
+  return { app, runner, control };
 }
 
 /**
@@ -274,10 +278,40 @@ function permissionFrame(seq: number, preset: string, type = "projection"): unkn
  * @returns 读面；binding 不存在时 `undefined`。
  */
 function seatFaceOf(sessions: SessionController) {
-  const binding = sessions.binding("s1") as
-    | { session?: { projections: { faceOf(key: string): { getSnapshot(): unknown } } } }
-    | undefined;
-  return binding?.session?.projections.faceOf("permissions");
+  const binding = sessions.binding("s1");
+  // `SessionBinding` 是上游的类型：`session` 那一面按字段判过再取（缺它就是还没物化）。
+  const session = recordFieldOf(binding, "session");
+  const projections = recordFieldOf(session, "projections");
+  if (projections === undefined) throw new Error("binding 没有 projections 面");
+  const faceOf = methodOf(projections, "faceOf", "binding().session.projections");
+  const face = reflectFaceOf(faceOf, projections, "permissions");
+  return face;
+}
+
+/**
+ * 调一次 `faceOf(key)` 并判返回值答得出 `getSnapshot`。
+ * @param faceOf - `faceOf` 方法（已判过可调用）。
+ * @param owner - 方法要的 `this`。
+ * @param key - 投影键。
+ * @returns 读面。
+ */
+function reflectFaceOf(
+  faceOf: (...args: unknown[]) => unknown,
+  owner: object,
+  key: string,
+): { getSnapshot(): unknown } {
+  const face: unknown = Reflect.apply(faceOf, owner, [key]);
+  if (!isProjectionFace(face)) throw new Error(`faceOf("${key}") 没给读面：投影面变了？`);
+  return face;
+}
+
+/**
+ * 判一个值是不是投影读面（`getSnapshot` 在）。
+ * @param value - `faceOf(...)` 的返回值。
+ * @returns 是不是读面。
+ */
+function isProjectionFace(value: unknown): value is { getSnapshot(): unknown } {
+  return isRecord(value) && typeof Reflect.get(value, "getSnapshot") === "function";
 }
 
 /**
@@ -286,8 +320,7 @@ function seatFaceOf(sessions: SessionController) {
  * @returns 档位；还没值就是 `undefined`。
  */
 function seatValueOf(sessions: SessionController): string | undefined {
-  const value = seatFaceOf(sessions)?.getSnapshot() as { currentValue?: string } | undefined;
-  return value?.currentValue;
+  return stringFieldOf(seatFaceOf(sessions).getSnapshot(), "currentValue");
 }
 
 /**
@@ -296,10 +329,8 @@ function seatValueOf(sessions: SessionController): string | undefined {
  * @returns 档位；还没值就是 `undefined`。
  */
 function relayValueOf(projections: Projections): string | undefined {
-  const value = projections.faceOf("s1", "permissions").getSnapshot() as
-    | { currentValue?: string }
-    | undefined;
-  return value?.currentValue;
+  const snapshot: unknown = projections.faceOf("s1", "permissions").getSnapshot();
+  return stringFieldOf(snapshot, "currentValue");
 }
 
 describe("sessions 行的目录与 binding", () => {
@@ -366,23 +397,24 @@ describe("sessions 行的目录与 binding", () => {
       const service = app.get(SessionController);
       // 目录行存在 → 建 binding 时就会开 follow（`startFollow`）。
       service.retain(SessionId("s1"), { source: "gateway" });
-      const binding = service.binding("s1") as {
-        eventSource?: { getSnapshot(): { entries: readonly { type?: string }[] } };
-      };
-      expect(binding.eventSource, "binding 必须带事件源").toBeDefined();
+      const binding = service.binding("s1");
+      const eventSource = recordFieldOf(binding, "eventSource");
+      expect(eventSource, "binding 必须带事件源").toBeDefined();
       // 让 fake 的 follow 推一帧 `{ type:'event', event }`（与宿主侧发的形状一致）。
       await new Promise((resolve) => setTimeout(resolve, 20));
-      const entries = binding.eventSource?.getSnapshot().entries ?? [];
+      const getSnapshot = methodOf(eventSource ?? {}, "getSnapshot", "binding().eventSource");
+      const snapshot: unknown = Reflect.apply(getSnapshot, eventSource ?? {}, []);
+      const entries = arrayFieldOf(snapshot, "entries") ?? [];
       // 窗口里的 `entries` 就是 `SessionEventLikeEntry`（`{ type: 'event', event }`）：
       // 判据是"宿主推的那条事件到了窗口"——投影与对话内容都从这里派生。
       expect(
-        entries.map((entry) => entry.type),
+        entries.map((entry) => stringFieldOf(entry, "type")),
         "事件帧必须是 `event` 包装",
       ).toContain("event");
-      const pushed = entries.find((entry) => entry.type === "event") as
-        | { event?: { type?: string } }
-        | undefined;
-      expect(pushed?.event?.type, "包装里是宿主推的那条事件").toBe("turn/start");
+      const pushed = entries.find((entry) => stringFieldOf(entry, "type") === "event");
+      expect(stringFieldOf(recordFieldOf(pushed, "event"), "type"), "包装里是宿主推的那条事件").toBe(
+        "turn/start",
+      );
     },
   );
 

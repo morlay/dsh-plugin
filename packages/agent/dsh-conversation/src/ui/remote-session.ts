@@ -7,12 +7,19 @@
 //
 // 为什么流式方法反过来走 namespace：`follow` / `control` 这类长流只在真机上有生成面，
 // 契约服务不声明它们——声明了，每个只关心目录的替身都得再实现一遍空流。
-import { RemoteStream, type RemoteStreamOptions } from "@deepseek-ai/dsh-api-gateway/client";
+// 流面（`RemoteStream` / `carrierFailure` / `RemoteStreamOptions`）的承载者是框架层：从它的浏览器 remote 面取。
+import {
+  RemoteStream,
+  carrierFailure,
+  type RemoteStreamOptions,
+} from "@morlay/zephyr-app/client/remote";
 import type { SessionRemotes } from "@deepseek-ai/dsh-api-session-controller/src/client/sessions/remotes.ts";
 import type { CommandRunner } from "@morlay/dsh-command/contract";
 import { splitCommandLine } from "@morlay/dsh-command/endpoint";
 import type { ClientConnection, Remote } from "@morlay/zephyr-app/client";
 import type { SessionEndpointClient } from "@morlay/dsh-session/ui";
+import { failureOf } from "@morlay/zephyr-app/remote";
+import { isForwardedFace } from "./forwarded-face.ts";
 import { namespaceOf } from "./remote-namespace.ts";
 
 /**
@@ -26,10 +33,6 @@ function singleGeneration(): Pick<ClientConnection["generation"], "getSnapshot" 
   };
 }
 
-/** 一次命令调用的结算面：成功给上游要的 `{ matched }`，失败给 `code` / `message`。 */
-type CommandsWireResult =
-  | { readonly ok: true; readonly value: unknown }
-  | { readonly ok: false; readonly error: { readonly code: string; readonly message: string } };
 
 /**
  * 把一次调用结果转发出去：逐帧面（异步迭代器）原样给，一元结果包成上游要的 `RemoteResult`。
@@ -48,11 +51,8 @@ function forwarded(outcome: unknown): unknown {
  * @returns 是不是逐帧面。
  */
 function isAsyncIterable(value: unknown): value is AsyncIterable<unknown> {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    typeof (value as { [Symbol.asyncIterator]?: unknown })[Symbol.asyncIterator] === "function"
-  );
+  if (typeof value !== "object" || value === null) return false;
+  return typeof Reflect.get(value, Symbol.asyncIterator) === "function";
 }
 
 /** 上游 `SessionRemotes` 的活实现。 */
@@ -83,7 +83,7 @@ export class LiveSessionRemotes implements SessionRemotes {
       new RemoteStream<Item>(
         { generation: this.connectionOf()?.generation ?? singleGeneration() },
         options,
-      )) as SessionRemotes["$stream"];
+      ));
   }
 
   /**
@@ -96,7 +96,8 @@ export class LiveSessionRemotes implements SessionRemotes {
   get session(): SessionRemotes["session"] {
     const service = this.sessionRemoteOf();
     // target 是空对象：`get` / `has` 全被下面两个陷阱接住，不会被读。
-    return new Proxy({} as SessionRemotes["session"], {
+    // 这层代理叫 `proxy`：内层读到的上游面才叫 `face`（两层不是一个东西，别用同一个名字）。
+    const proxy: object = new Proxy({}, {
       get: (_target, property) => {
         const value: unknown = Reflect.get(service, property);
         if (typeof value === "function") {
@@ -114,6 +115,13 @@ export class LiveSessionRemotes implements SessionRemotes {
       has: (_target, property) =>
         Reflect.has(service, property) || Reflect.has(this.rawOf("session") ?? {}, property),
     });
+    // 锚是契约服务的一元方法（`ClientSessions` 构造后就拉目录用的那个）：它答得出，说明这一面接上了。
+    if (!isForwardedFace<SessionRemotes["session"]>(proxy, "list")) {
+      throw new Error(
+        "remote.session 面没接上：契约服务缺 `list`——装配顺序或端点契约变了？",
+      );
+    }
+    return proxy;
   }
 
   /**
@@ -124,10 +132,7 @@ export class LiveSessionRemotes implements SessionRemotes {
    * 把处理器的 `{ kind: 'error' }` 吞掉就等于"点了切换、什么都没变"。
    */
   get commands(): SessionRemotes["commands"] {
-    const execute = async (
-      agentId: Parameters<SessionRemotes["commands"]["execute"]>[0],
-      line: string,
-    ): Promise<CommandsWireResult> => {
+    const execute: SessionRemotes["commands"]["execute"] = async (agentId, line) => {
       // 拆名与拼回同一份规则（`splitCommandLine` / `commandLineOf`）：上游传整行，`CommandRunner`
       // 要「名字 + 输入」两段；wire 上又回到整行。规则漂了就是「名字里带斜杠」这类静默错。
       const { name, input } = splitCommandLine(line);
@@ -135,32 +140,22 @@ export class LiveSessionRemotes implements SessionRemotes {
         const executed = await this.commandRunnerOf().run(agentId, name, input);
         // 命令被路由到了（注册表认得这个名字）就是 `matched`——处理器自己的失败走 `ok: false`。
         if (executed.result.kind === "error") {
-          return {
-            ok: false,
-            error: { code: "gateway/invoke-failed", message: executed.result.text },
-          };
+          // 处理器的失败也走**上游那份失败面**（`gateway/internal` 的一行摘要）：自己拼一个同形对象
+          // 就是两套类型（上游那支是 `RemoteError` 实例，`throw result.error` 还得能抛）。
+          return carrierFailure("commands/execute", new Error(executed.result.text));
         }
         return { ok: true, value: { matched: true } };
       } catch (error) {
-        const shaped = error as { code?: unknown; message?: unknown };
-        return {
-          ok: false,
-          error: {
-            code: typeof shaped.code === "string" ? shaped.code : "gateway/invoke-failed",
-            message: typeof shaped.message === "string" ? shaped.message : String(error),
-          },
-        };
+        return carrierFailure("commands/execute", error);
       }
     };
-    // 单断言：上游 `RemoteResult` 的失败面是 `RemoteError` 实例（`code` / `message` / `details`），
-    // 我们这边是从抛出值折出来的**同形**对象（zephyr-app 的 `failureOf` 也是这么折的）——
-    // 上游只读 `ok` / `error.code`，两边的差别只在类型名。
-    return { execute } as SessionRemotes["commands"];
+    return { execute };
   }
 
   /** `subagents` namespace（走 `Remote`）：每次读成员才解析（`$mount` 之前不读）。 */
   get subagents(): SessionRemotes["subagents"] {
-    return new Proxy({} as SessionRemotes["subagents"], {
+    // 同上：外层是代理（`proxy`），内层读到的上游面是 `face`。
+    const proxy: object = new Proxy({}, {
       get: (_target, property) => {
         const face = this.rawOf("subagents");
         if (face === undefined) {
@@ -174,6 +169,13 @@ export class LiveSessionRemotes implements SessionRemotes {
       },
       has: (_target, property) => Reflect.has(this.rawOf("subagents") ?? {}, property),
     });
+    // 锚是这一组的上行方法：`has` 陷阱只看真实 namespace 面认不认得这个名字（未挂载时是 false，不抛）。
+    if (!isForwardedFace<SessionRemotes["subagents"]>(proxy, "prompt")) {
+      throw new Error(
+        "remote.subagents 面没接上：`$mount` 还没跑？先把这一组挂上再读它",
+      );
+    }
+    return proxy;
   }
 
   /**
@@ -199,22 +201,17 @@ async function asRemoteResult(
 ): Promise<{ ok: true; value: unknown } | { ok: false; error: { code: string; message: string } }> {
   try {
     const settled = await outcome;
-    // 已经是 `RemoteResult` 就原样返回：测试替身与真机面在这里可能不一致
-    // （真机给裸值、部分替身给 `{ok, value}`），包装器对两种都成立。
+    // 已经是 `RemoteResult` 就按它的两个分支**逐字段读出来**：测试替身与真机面在这里可能不一致
+    // （真机给裸值、部分替身给 `{ok, value}`），包装器对两种都成立。读字段是判过再取的，不是断言。
     if (settled !== null && typeof settled === "object" && "ok" in settled) {
-      return settled as
-        | { ok: true; value: unknown }
-        | { ok: false; error: { code: string; message: string } };
+      if (Reflect.get(settled, "ok") === true) {
+        return { ok: true, value: Reflect.get(settled, "value") };
+      }
+      const failure: unknown = Reflect.get(settled, "error");
+      return { ok: false, error: failureOf(failure) };
     }
     return { ok: true, value: settled };
   } catch (error) {
-    const shaped = error as { code?: unknown; message?: unknown };
-    return {
-      ok: false,
-      error: {
-        code: typeof shaped.code === "string" ? shaped.code : "gateway/invoke-failed",
-        message: typeof shaped.message === "string" ? shaped.message : String(error),
-      },
-    };
+    return { ok: false, error: failureOf(error) };
   }
 }

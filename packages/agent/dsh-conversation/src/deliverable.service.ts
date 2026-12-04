@@ -13,7 +13,7 @@ import { FileSystem } from "@morlay/dsh-fs";
 import { SandboxPolicy } from "@morlay/dsh-sandbox";
 import { SessionQuery } from "@morlay/dsh-session";
 import { SessionControllerService } from "@morlay/dsh-conversation/contract";
-import { Subprocess } from "@morlay/dsh-shell";
+import { Subprocess } from "@morlay/dsh-subprocess/contract";
 import { WorkspaceFilesDefault } from "@morlay/dsh-workspace/server";
 import { Connection } from "@morlay/zephyr-app";
 import { inject, Injectable, type Context } from "@morlay/zephyr";

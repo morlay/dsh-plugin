@@ -14,6 +14,7 @@ import {
   provideSessionRemote,
 } from "../server/index.ts";
 import { mountConversationHost } from "./support/host.ts";
+import { arrayFieldOf } from "./support/wire.ts";
 
 /** 一次读数：`GET /open-in-app/apps` 的状态与原文。 */
 interface AppsReading {
@@ -39,8 +40,8 @@ describe("open-in-app 的 HTTP 路由", { timeout: 180_000 }, () => {
     const { status, text } = await getApps(host.origin);
     // 404 = 那三条路由没注册（行不在）；200 才说明「行装了 → 路由挂上了」。
     expect(status, "`/open-in-app/apps` 必须被注册（404 就是没注册）").toBe(200);
-    const body = JSON.parse(text) as { apps?: unknown[] };
-    expect(Array.isArray(body.apps), "应用清单的 `apps`").toBe(true);
+    const body: unknown = JSON.parse(text);
+    expect(Array.isArray(arrayFieldOf(body, "apps")), "应用清单的 `apps`").toBe(true);
   });
 
   test("剔掉 `OpenInAppHostRow` 后同一条请求是 404", async ({ appEnv }) => {

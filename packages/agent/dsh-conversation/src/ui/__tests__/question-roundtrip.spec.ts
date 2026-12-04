@@ -9,6 +9,7 @@ import { provideAgentLoop } from "@morlay/dsh-agent-loop";
 import { provideFsTools, provideSandbox, SandboxPolicyDefault } from "@morlay/dsh-sandbox";
 import { provideSession, provideSessionProjection } from "@morlay/dsh-session/server";
 import { provideSessionPersistence } from "@morlay/dsh-session-persistence";
+import { provideSubprocess } from "@morlay/dsh-subprocess/server";
 import { provideShell } from "@morlay/dsh-shell/server";
 import {
   AppEnv,
@@ -52,6 +53,7 @@ async function boot(appEnv: AppEnvFixture): Promise<App> {
       ...provideSessionPersistence(),
       { provide: AppEnv, useValue: appEnv },
       ...provideAgent(),
+      ...provideSubprocess(),
       ...provideShell(),
       ...provideSandbox(
         configure(SandboxPolicyDefault, {
@@ -66,7 +68,7 @@ async function boot(appEnv: AppEnvFixture): Promise<App> {
       ...provideAskUserTool(),
     ],
     timeoutMs: 30_000,
-  } as never);
+  });
   // 卸载跟着 fixture 的清理链走（它早于 `onTestFinished`，见 `fixtures.ts` 文件头）。
   appEnv.onCleanup(() => app.dispose().catch(() => {}));
   return app;
@@ -86,7 +88,7 @@ describe("提问的全链路（真宿主 + 真客户端 transport）", () => {
           ({
             openWebSocket: (path: string) =>
               new WebSocket(`${origin.replace(/^http/u, "ws")}${path}`),
-          }) as never,
+          }),
         (input, init) => fetch(`${origin}${new URL(String(input), origin).pathname}`, init),
       );
 

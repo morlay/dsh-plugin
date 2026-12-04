@@ -17,8 +17,13 @@ import {
 } from "@morlay/zephyr-app/client";
 import { describe, expect, test } from "@morlay/dsh-conversation/testing";
 import { onTestFinished } from "vitest";
-import { SessionReferenceEndpointClient } from "../../session-reference-endpoint.client.ts";
-import { namespaceOf } from "../../remote-namespace.ts";
+import { SessionReferenceEndpointClient } from "../../session-reference-resolver.endpoint.client.ts";
+import { hasNamespaceMembers, namespaceOf } from "../../remote-namespace.ts";
+import {
+  arrayFieldOf,
+  booleanFieldOf,
+  stringFieldOf,
+} from "../../../__tests__/support/wire.ts";
 
 /** `remote.sessionReferenceResolver` 的调用面（namespace 在契约上是动态面：按运行期形状收窄一次）。 */
 interface SessionReferenceFace {
@@ -47,8 +52,8 @@ describe("客户端 @ 会话候选的 remote 绑定", { timeout: 15_000 }, () =>
     const remote = app.get(Remote);
     // `session-controller` 的那份 descriptor 由 `ClientRemoteModule` 自己挂；这里只替传输。
     const calls: { endpoint: string; args: unknown }[] = [];
-    // `useTransport` 是 `RemoteDefault`（本装配的实现）的成员，契约不列它：按实现类收窄一次。
-    (remote as RemoteDefault).useTransport(
+    // `useTransport` 是 `RemoteDefault`（本装配的实现）的成员，契约不列它：按实现类取（同一个令牌同一份实例）。
+    app.get(RemoteDefault).useTransport(
       mockTransport({
         "sessionReferenceResolver/candidates": (payload) => {
           calls.push({ endpoint: "sessionReferenceResolver/candidates", args: payload.args });
@@ -56,16 +61,18 @@ describe("客户端 @ 会话候选的 remote 绑定", { timeout: 15_000 }, () =>
         },
       }),
     );
-    const face = namespaceOf(remote, "sessionReferenceResolver") as
-      | SessionReferenceFace
-      | undefined;
+    const face = namespaceOf(remote, "sessionReferenceResolver");
+    expect(face, "descriptor 没挂上时这里就是 undefined（ui-reference 的 TypeError 来源）").toBeDefined();
+    if (!hasNamespaceMembers<SessionReferenceFace>(face, ["candidates"])) {
+      throw new Error("remote.sessionReferenceResolver 面缺 `candidates`：$mount 没跑？");
+    }
+    const result: unknown = await face.candidates("s1", "hello");
+    expect(booleanFieldOf(result, "ok")).toBe(true);
     expect(
-      face,
-      "descriptor 没挂上时这里就是 undefined（ui-reference 的 TypeError 来源）",
-    ).toBeDefined();
-    const result = await face?.candidates("s1", "hello");
-    expect(result).toMatchObject({ ok: true });
-    expect(result?.value?.map((candidate) => candidate.sessionId)).toContain("s2");
+      (arrayFieldOf(result, "value") ?? []).map((candidate) =>
+        stringFieldOf(candidate, "sessionId"),
+      ),
+    ).toContain("s2");
     // wire 上的键是 descriptor 的 `wire`（`agentId`）而不是调用方的形参名（`agent`）——
     // 用 `agent` 发出去，服务端 schema 会报 `missing "agentId"; unexpected "agent"`。
     expect(calls).toEqual([

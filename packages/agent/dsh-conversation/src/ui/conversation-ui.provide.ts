@@ -1,7 +1,8 @@
 import { type ProviderList } from "@morlay/zephyr";
-import { SubagentsEndpointClient } from "@morlay/dsh-agent/ui";
+import { LlmEndpointClient, SubagentsEndpointClient } from "@morlay/dsh-agent/ui";
 import { AgentScopesDefault } from "./agent-scopes.service.ts";
 import { provideSessionShellSlots } from "./shell/index.ts";
+import { provideSidechatUi } from "./sidechat.provide.ts";
 import { provideSessionInputSlots, provideSessionSlots } from "./session-ui.provide.ts";
 
 /**
@@ -14,6 +15,8 @@ import { provideSessionInputSlots, provideSessionSlots } from "./session-ui.prov
  * 3. `provideSessionSlots()`：主视图 / 内容渲染 / 会话内卡片（产出 `conversation`）；
  * 4. `provideSessionInputSlots()`：输入区触发器、命令 UI 行、`@` 引用——**要 `remote.commands`**，
  *    所以调用方必须把 `provideCommandUi()` 排在本函数之前。
+ * 5. `provideSidechatUi()`：`/side` 命令与右栏旁支会话页签——它往 `commandUi` 与
+ *    `sidebarRightTabs` 两张**别人建的注册表**里注册，所以排在上面两条之后。
  *
  * @returns provider 清单。
  */
@@ -25,8 +28,12 @@ export function provideConversationUi(): ProviderList {
     // `remote.subagents` 的那份 descriptor 由 agent 域的客户端形态自己挂（它的 `onInit`）：
     // 会话界面的子代理入口全读那一面，所以它要排在下面那些界面行之前。
     SubagentsEndpointClient,
+    // `remote.llm` 同理（设置页的模型目录读那一面）：那份上游 remote 令牌的依赖只在 agent 域的
+    // 客户端形态里，设置页不再自己去 `$mount`。
+    LlmEndpointClient,
     ...provideSessionShellSlots(),
     ...provideSessionSlots(),
     ...provideSessionInputSlots(),
+    ...provideSidechatUi(),
   ];
 }

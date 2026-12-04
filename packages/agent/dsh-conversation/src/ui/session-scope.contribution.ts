@@ -7,14 +7,15 @@
 //
 // 判据（`__tests__/session-scope-fallback.spec.ts` 四条）：真 adapter 在就不装；不在才装；
 // **行序两种都成立**（不靠清单顺序碰巧对）；台账漏记时 fail loud（不静默占掉这个 scope）。
+// 承载者是 `@morlay/zephyr-app`（渲染器与 slot 机制在它那儿），这里从它的契约出口取。
 import type {
   RootStandardSourceContribution,
   SlotScopeAdapter,
   StandardSourceBinding,
-} from "@deepseek-ai/dsh-client-ui-slots/client";
+} from "@morlay/zephyr-app/contract";
 import { inject, type Context } from "@morlay/zephyr";
 import { Slot, SlotContribution, SlotScopes } from "@morlay/zephyr-app/client";
-import { UiSession } from "../contract/index.ts";
+import { UiSession } from "@morlay/dsh-conversation/contract";
 
 /** 无会话：标准源全空，绑定不带 scope key。 */
 export function absentSessionAdapter(): SlotScopeAdapter {

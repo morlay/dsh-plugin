@@ -7,7 +7,8 @@
 //
 // 装配约定：它的 `static inject` 是 13 个**上游服务名**，这里逐条按名字交给 `mount` 的 deps，
 // 不向容器发布别名（`fromCordis` 的 deps 就是"上游按名字读"的通道）。
-import SessionControllerPlugin from "@deepseek-ai/dsh-api-session-controller";
+// 上游那面的本地承载者是会话域：宿主实现类从它的宿主值面取。
+import { SessionControllerPlugin } from "@morlay/dsh-session/server";
 import FileReferenceServicePlugin from "@deepseek-ai/dsh-file-reference-local";
 import { AgentDefaultModel, AgentDirectory, Llm } from "@morlay/dsh-agent";
 import { AttachmentStore } from "@morlay/dsh-attachment";
@@ -16,24 +17,18 @@ import { SessionProjectionStore } from "@morlay/dsh-session";
 import { SessionQuery } from "@morlay/dsh-session";
 import { SessionStore, SessionWorkspace } from "@morlay/dsh-session";
 import { SESSION_CONTROLLER_REMOTE } from "./session-controller.remote.ts";
-import { SessionStatusHost } from "./session-status.service.ts";
+import { SessionStatusHost } from "./session-status.endpoint.ts";
 import { SessionId } from "@morlay/dsh-session/endpoint";
 import { FileUploadStore } from "@morlay/dsh-upload";
 import { WorkspaceRegistry } from "@morlay/dsh-workspace";
 import { WorkingDirectory } from "@morlay/dsh-agent";
 import { inject, Injectable, provide, type Context } from "@morlay/zephyr";
 import { fromCordis } from "@morlay/zephyr/compat";
-import {
-  Connection,
-  RemoteAccess,
-  Typert,
-  TypertGateway,
-  remoteDescriptor,
-} from "@morlay/zephyr-app";
+import { Connection, RemoteAccess, Typert, TypertGateway } from "@morlay/zephyr-app";
 import {
   FileReferenceService,
   SessionControllerService,
-} from "../contract/api-session.contract.ts";
+} from "@morlay/dsh-conversation/contract";
 /**
  * 上游 `SessionController`（`session` 组的全部端点）。
  *
@@ -121,16 +116,15 @@ export class ApiSessionControllerHost extends fromCordis(
    */
   private attachWorkspaceOnFork(mounted: unknown): void {
     const workspace = this.depWorkspace;
-    const upstream = mounted as { fork?: unknown } | undefined;
-    if (workspace === undefined || upstream === undefined || typeof upstream.fork !== "function")
-      return;
-    const original = (upstream.fork as (...args: unknown[]) => Promise<unknown>).bind(upstream);
-    upstream.fork = async (...args: unknown[]): Promise<unknown> => {
-      const forked = (await original(...args)) as { sessionId?: string };
-      const childId = forked?.sessionId;
-      const sourceId = (args[0] as { sessionId?: unknown } | undefined)?.sessionId;
+    if (workspace === undefined || !isMethodHost(mounted)) return;
+    const original = mounted.fork;
+    if (typeof original !== "function") return;
+    mounted.fork = async (...args: unknown[]): Promise<unknown> => {
+      const forked: unknown = await original.apply(mounted, args);
+      const childId = stringFieldOf(forked, "sessionId");
+      const sourceId = stringFieldOf(args[0], "sessionId");
       // wire 上的两个 id 都是裸字符串：形状不对就原样返回，不替调用方猜。
-      if (typeof childId !== "string" || typeof sourceId !== "string") return forked;
+      if (childId === undefined || sourceId === undefined) return forked;
       try {
         await workspace.attachDerived(SessionId(childId), SessionId(sourceId));
       } catch (error) {
@@ -159,25 +153,25 @@ export class ApiSessionControllerHost extends fromCordis(
    */
   private attachWorkspaceOnCreate(mounted: unknown): void {
     const workspace = this.depWorkspace;
-    const upstream = mounted as { create?: unknown } | undefined;
-    if (workspace === undefined || upstream === undefined || typeof upstream.create !== "function")
-      return;
-    const original = (upstream.create as (request: unknown) => Promise<unknown>).bind(upstream);
-    upstream.create = async (request: unknown): Promise<unknown> => {
-      const created = (await original(request)) as { sessionId?: string };
-      const sessionId = created?.sessionId;
+    if (workspace === undefined || !isMethodHost(mounted)) return;
+    const original = mounted.create;
+    if (typeof original !== "function") return;
+    mounted.create = async (request: unknown): Promise<unknown> => {
+      const created: unknown = await original.call(mounted, request);
+      const sessionId = stringFieldOf(created, "sessionId");
       if (sessionId === undefined) return created;
-      const asked = request as { workspaceId?: string; cwd?: string } | undefined;
+      const askedWorkspaceId = stringFieldOf(request, "workspaceId");
+      const askedCwd = stringFieldOf(request, "cwd");
       // `SessionCreateValue` 只有 `sessionId`（没有 cwd）：cwd 以会话 header 为准，
       // 拿不到时退回请求里的 `cwd`。
-      const cwd = this.depSessions.get(SessionId(String(sessionId)))?.header.cwd ?? asked?.cwd;
+      const cwd = this.depSessions.get(SessionId(sessionId))?.header.cwd ?? askedCwd;
       try {
         const target = await workspace.resolve(
-          asked?.workspaceId === undefined
+          askedWorkspaceId === undefined
             ? cwd === undefined
               ? {}
               : { cwd }
-            : { workspaceId: asked.workspaceId },
+            : { workspaceId: askedWorkspaceId },
         );
         // wire 上是裸字符串，边界处铸一次品牌（契约按 `SessionId` 索引）。
         await target.attach(SessionId(sessionId));
@@ -227,6 +221,31 @@ export const provideApiSession = provide([
   ApiSessionControllerHost,
   // 「会话已读状态」的宿主半：浏览器半那几条 `sessionStatus/follow` 的 endpoint 由它导出。
   SessionStatusHost,
-  // 这个 remote 的能力来自上面那条宿主行：由提供者登记（装配面不再维护清单）。
-  remoteDescriptor(() => import("@deepseek-ai/dsh-api-session-controller/remote")),
 ]);
+/**
+ * 上游那一层实例的**方法位**（`fork` / `create` 这类）：可读、可写、可调用。
+ *
+ * `mounted` 来自 `fromCordis` 的 `mount()`，静态类型是 `unknown`：这里判一次「是对象」再当表用，
+ * 不写 `mounted as { fork?: unknown }`——那种断言在 `mount` 返回别的东西时会静默走空分支。
+ * @param value - `mount()` 的返回值。
+ * @returns 是不是能按名字读写成员的对象。
+ */
+function isMethodHost(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * 从 wire 值上读一个字符串字段（没有这个字段、或类型不对，给 `undefined`）。
+ *
+ * wire 上的 id 都是裸字符串：先 `Object.hasOwn` 判在不在，再按类型收窄。读不到就是调用方要给别的形状，
+ * 不替它猜、也不断言。
+ * @param value - 上游返回的结果或请求体。
+ * @param key - 字段名（`sessionId` / `workspaceId` / `cwd`）。
+ * @returns 字段值，或 `undefined`。
+ */
+function stringFieldOf(value: unknown, key: string): string | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  if (!Object.hasOwn(value, key)) return undefined;
+  const field: unknown = Reflect.get(value, key);
+  return typeof field === "string" ? field : undefined;
+}

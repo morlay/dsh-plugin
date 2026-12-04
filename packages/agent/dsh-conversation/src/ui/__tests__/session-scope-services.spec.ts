@@ -21,11 +21,13 @@ import {
   provideClientConnection,
   provideClientRemote,
 } from "@morlay/zephyr-app/client";
+import { SessionId } from "@morlay/dsh-session/endpoint";
 import { SessionEndpointClient } from "@morlay/dsh-session/ui";
 import { describe, expect, test } from "@morlay/dsh-conversation/testing";
 import { SessionController } from "@morlay/dsh-conversation/contract";
 import { provideSessionsStore } from "../sessions.provide.ts";
 import { MockHost, MockHostTransport, emptyStream } from "@morlay/zephyr-app/testing";
+import { methodOf } from "./support/private-face.ts";
 
 /** 一行目录（上游 `session/list` 的 `{ items }`，必需字段齐全）。 */
 const ROWS = {
@@ -77,10 +79,6 @@ class ConversationRow extends fromCordis(conversationRow) {
   }
 }
 
-/** scope 的读面（上游 `Context.get` 的最小形状）。 */
-interface ScopeFace {
-  get(name: string): unknown;
-}
 
 /**
  * 起装配并物化一个会话 scope。
@@ -107,7 +105,7 @@ async function boot(): Promise<{ app: App; sessions: SessionController }> {
   const sessions = app.get(SessionController);
   await sessions.refresh();
   // 上游 `binding()` / `scope()` 读的是已物化的 scope：先 retain。
-  sessions.retain("s1" as never, { source: "gateway" });
+  sessions.retain(SessionId("s1"), { source: "gateway" });
   return { app, sessions };
 }
 
@@ -115,10 +113,12 @@ describe("会话 scope 的读面", () => {
   test("兄弟行按名字发布的服务在 `scope(id).get()` 里读得到", { timeout: 20_000 }, async () => {
     const { app, sessions } = await boot();
     try {
-      const scope = (sessions.scope as (id: string) => ScopeFace | undefined)("s1");
-      expect(scope, "retain 之后必须有 scope").toBeDefined();
+      const scope = sessions.scope(SessionId("s1"));
+      if (scope === undefined) throw new Error("retain 之后必须有 scope");
+      // scope 就是上游 `createScope()` 建的那颗 cordis ctx：按名字读服务是 `get`（缺它就抛）。
+      const get = methodOf(scope, "get", "会话 scope 的 ctx");
       expect(
-        scope?.get("conversation"),
+        Reflect.apply(get, scope, ["conversation"]),
         "queue dock / scopedConversation 读的就是这个名字",
       ).toBeDefined();
     } finally {
@@ -145,9 +145,11 @@ describe("会话 scope 的读面", () => {
     async () => {
       const { app, sessions } = await boot();
       try {
-        const scope = (sessions.scope as (id: string) => ScopeFace | undefined)("s1");
-        const id = (sessions.scopeOf as (ctx: unknown) => string | undefined).call(sessions, scope);
-        expect(id, "scope ctx 上的会话身份要透传").toBe("s1");
+        const scope = sessions.scope(SessionId("s1"));
+        if (scope === undefined) throw new Error("retain 之后必须有 scope");
+        // `scopeOf` 的入参就是上游那类 ctx（scope 就是它）：签名照上游声明，不需要收窄。
+        const id = sessions.scopeOf(scope);
+        expect(String(id), "scope ctx 上的会话身份要透传").toBe("s1");
       } finally {
         await app.dispose().catch(() => {});
       }

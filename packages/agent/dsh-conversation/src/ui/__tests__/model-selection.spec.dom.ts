@@ -24,9 +24,18 @@ import {
 } from "@morlay/zephyr-app/client";
 import { CommandUi } from "@morlay/dsh-command/ui";
 import { SessionId } from "@morlay/dsh-session/endpoint";
+import type { PropsRenderSlots } from "@deepseek-ai/dsh-client-ui-slots/client";
+import type { ReactNode } from "react";
 import { SessionController } from "../../contract/index.ts";
 import { provideSessionsStore } from "../sessions.provide.ts";
 import { MockHost, MockHostTransport, type MockStreams } from "@morlay/zephyr-app/testing";
+import {
+  arrayFieldOf,
+  booleanFieldOf,
+  isRecord,
+  recordFieldOf,
+  stringFieldOf,
+} from "../../__tests__/support/wire.ts";
 
 import { describe, expect, test } from "@morlay/dsh-conversation/testing";
 import { ModelSelectionSlots } from "../model-selection-slots.ts";
@@ -287,6 +296,16 @@ interface SeatInjected {
   }) => Promise<{ ok: boolean }>;
 }
 
+
+/**
+ * 探针组件：占住 `root` 并声明座位。本 spec 只判「位置真的声明出来了」，不渲染座位自身，
+ * 但 `register` 的 `RendersCheck` 要的正是「组件真的消费了它声明的子位置」——所以照坐位的形状读一次。
+ * @param props - 声明了 `conversation.input.model` 的 owner 面。
+ * @returns 子位置（本 spec 不渲染）。
+ */
+function probeRoot(props: PropsRenderSlots<"conversation.input.model">): ReactNode {
+  return props.renderSlot("conversation.input.model", { locked: true });
+}
 /**
  * 把座位的位置声明出来并等它注册（声明来自 `ui-conversation` 的 `conversation.composer.bar` children；
  * 这里只装渲染面，所以按下游那行的同一形状声明一次——位置没声明时 `slots.inject` 会一直等）。
@@ -294,21 +313,81 @@ interface SeatInjected {
  * @returns 座位的 `inject` 工厂与撤销声明用的函数。
  */
 async function seatOf(slots: Slots): Promise<{ injected: SeatInjected; undo: () => void }> {
-  // 上游没有 `registerDynamic`：`register` 就是「key 只有运行时才知道」的入口，`as never` 收窄。
+  // 位置声明照下游那行同形写；`register` 的重载按 `SlotMap` 收窄，不需要 `as never`。
   const undo = slots.register(
     {
       name: "root",
       children: { "conversation.input.model": { kind: "single", scope: "session" } },
-    } as never,
-    (() => null) as never,
+    },
+    probeRoot,
   );
-  await until(() => slots.entries("conversation.input.model" as never).length > 0);
-  const entry = slots.entries("conversation.input.model" as never)[0] as
-    | { inject?: (sessionId: unknown) => SeatInjected }
-    | undefined;
-  expect(entry?.inject, "座位注册项必须带上游那一行的 inject 工厂").toBeDefined();
-  // 会话身份在 wire 上就是字符串（`SessionId` 品牌在边界铸）；这里不必为它拖进宿主模块图。
-  return { injected: entry!.inject!("s1" as never), undo };
+  await until(() => slots.entries("conversation.input.model").length > 0);
+  const entry = slots.entries("conversation.input.model")[0];
+  if (entry?.inject === undefined) throw new Error("座位注册项必须带上游那一行的 inject 工厂");
+  // 上游把 `inject` 的入参**按类型擦掉**了（`(...args: never[]) => …`），所以要按渲染器的方式动态调：
+  // 座位拿到的是会话身份（wire 上就是字符串，品牌在这里铸一次）。
+  const face: unknown = Reflect.apply(entry.inject, undefined, [SessionId("s1")]);
+  return { injected: seatInjectedOf(face), undo };
+}
+
+/**
+ * 座位注入面的**收窄**：`StoredEntry.inject` 的返回值是类型擦除后的裸表（`Record<string, unknown>`），
+ * 这里按本 spec 用到的四个成员判一次，缺一个就抛——不 `as` 一个手抄的形状。
+ * @param face - `inject(...)` 的返回值。
+ * @returns 座位注入面。
+ */
+function seatInjectedOf(face: unknown): SeatInjected {
+  if (!isRecord(face)) throw new Error("座位注入面不是一张表");
+  const available: unknown = face.available;
+  const directory: unknown = face.directory;
+  const load: unknown = face.load;
+  const select: unknown = face.select;
+  if (
+    typeof available !== "boolean" ||
+    !isRecord(directory) ||
+    typeof load !== "function" ||
+    typeof select !== "function"
+  ) {
+    throw new Error("座位注入面不完整：`available` / `directory` / `load` / `select` 都得在");
+  }
+  const snapshot = directory.getSnapshot;
+  if (typeof snapshot !== "function") throw new Error("座位目录缺 `getSnapshot`");
+  return {
+    available,
+    directory: { getSnapshot: () => directoryStateOf(snapshot.call(directory)) },
+    // `load` / `select` 原样转（`select` 的结果收窄成 `{ ok }`）。
+    load: () => {
+      load();
+    },
+    select: async (selection) => {
+      const settled: unknown = await select(selection);
+      return { ok: booleanFieldOf(settled, "ok") === true };
+    },
+  };
+}
+
+/**
+ * 座位目录的快照面（只取本 spec 断言的三层）。
+ * @param value - `getSnapshot()` 的返回值。
+ * @returns 目录状态。
+ */
+function directoryStateOf(value: unknown): ReturnType<SeatInjected["directory"]["getSnapshot"]> {
+  const status = stringFieldOf(value, "status") ?? "";
+  const groups = (arrayFieldOf(value, "groups") ?? []).map((group) => ({
+      id: stringFieldOf(group, "id") ?? "",
+      models: (arrayFieldOf(group, "models") ?? []).map((model) => ({
+        id: stringFieldOf(model, "id") ?? "",
+      })),
+    }));
+  const current = recordFieldOf(value, "current");
+  return {
+    status,
+    groups,
+    current:
+      current === undefined
+        ? null
+        : { provider: stringFieldOf(current, "provider") ?? "", model: stringFieldOf(current, "model") ?? "" },
+  };
 }
 // 这一组的**被测面**是「数据一到，座位就跟」：
 //
@@ -324,18 +403,18 @@ describe("模型选择器那一行接上了没有", { timeout: 15_000 }, () => {
   test("`conversation.input.model` 座位注册出来（输入框旁的选择器就靠它上屏）", async () => {
     const { slots, dispose } = await boot();
     try {
-      // 上游没有 `registerDynamic`：`register` 就是「key 只有运行时才知道」的入口，`as never` 收窄。
+      // 位置声明照下游那行同形写；`register` 的重载按 `SlotMap` 收窄，不需要 `as never`。
       const undo = slots.register(
         {
           name: "root",
           children: { "conversation.input.model": { kind: "single", scope: "session" } },
-        } as never,
-        (() => null) as never,
+        },
+        probeRoot,
       );
       try {
-        await until(() => slots.entries("conversation.input.model" as never).length > 0);
+        await until(() => slots.entries("conversation.input.model").length > 0);
         expect(
-          slots.entries("conversation.input.model" as never).length,
+          slots.entries("conversation.input.model").length,
           "座位没注册 = 输入框旁不会出现模型选择器",
         ).toBeGreaterThan(0);
       } finally {
@@ -365,9 +444,9 @@ describe("模型选择器那一行接上了没有", { timeout: 15_000 }, () => {
         expect(result.ok, "选中必须被宿主接受").toBe(true);
         const select = calls.filter((call) => call.endpoint === "session/selectModel");
         expect(select, "选中必须落到 `session/selectModel` 这条 wire 上").toHaveLength(1);
-        const payload = select[0]?.payload as { args: { request: unknown } } | undefined;
-        expect(payload, "要能读到那条 wire 调用的载荷").toBeDefined();
-        expect(payload?.args.request).toMatchObject({
+        const request = recordFieldOf(recordFieldOf(select[0]?.payload, "args"), "request");
+        expect(request, "要能读到那条 wire 调用的载荷").toBeDefined();
+        expect(request).toMatchObject({
           sessionId: "s1",
           provider: "a",
           model: "m2",
@@ -509,9 +588,9 @@ describe("模型选择器那一行接上了没有", { timeout: 15_000 }, () => {
         expect(result.ok, "带强度的选中也必须被宿主接受").toBe(true);
         const select = calls.filter((call) => call.endpoint === "session/selectModel");
         expect(select, "强度走同一条 wire").toHaveLength(1);
-        const payload = select[0]?.payload as { args: { request: unknown } } | undefined;
+        const request = recordFieldOf(recordFieldOf(select[0]?.payload, "args"), "request");
         // 强度**必须**出现在载荷里：选择器里选了强度、宿主却收不到，就是"界面上变了、实际没变"。
-        expect(payload?.args.request).toMatchObject({
+        expect(request).toMatchObject({
           sessionId: "s1",
           provider: "a",
           model: "m2",

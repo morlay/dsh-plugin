@@ -4,50 +4,45 @@
  * 判据在上游 `ConversationMainPanel` 里：`hero = sessionId === undefined
  * || (conversationPhase(session, conversation) === 'blank' && (openState === 'open'
  * || summaryBlank === true))`，其中 `session` 来自我们 `SessionController.binding()` 的
- * `SessionSnapshot`。这一层装配的是**真**上游面板 + **真** `RemoteDefault` + **真** `SessionControllerDefault`，
- * 只换传输（mock 宿主给 wire 行），所以失败点就落在「我们给上游的快照对不对」上。
+ * `SessionSnapshot`。
+ *
+ * 装配方式与生产同形：**真 renderer** 从根渲染，座位（面板 / content 工厂 / composer bar）都是真组件，
+ * 标准 props 由渲染器按作用域合成；本 spec 只注册槽位、并在两条子位置上放**观察者**读它收到的 props。
  */
 import { ConversationContent } from "@deepseek-ai/dsh-client-ui-conversation/src/client/skeleton/ConversationContent.tsx";
-import { ConversationMainPanel } from "@deepseek-ai/dsh-client-ui-conversation/src/client/skeleton/ConversationMainPanel.tsx";
-import { EMPTY_CONVERSATION_SNAPSHOT } from "@deepseek-ai/dsh-client-ui-conversation/src/client/contract/snapshot.ts";
-import type {
-  ConversationContentInputProps,
-  ConversationContentProps,
-  ConversationSlotProps,
-} from "@deepseek-ai/dsh-client-ui-conversation/src/client/contract/slots.ts";
-import type { ComposerBlock } from "@deepseek-ai/dsh-client-ui-conversation/src/client/contract/composer-blocks.ts";
+import { ConversationRoot } from "@deepseek-ai/dsh-client-ui-conversation/src/client/skeleton/ConversationRoot.tsx";
+import type { ConversationContentProps } from "@deepseek-ai/dsh-client-ui-conversation/src/client/contract/slots.ts";
 import { bootstrapApplication, configure } from "@morlay/zephyr";
 import {
   ClientConnectionDefault,
+  ConfigFormsInMemory,
+  Locale,
+  Slots,
+  UiRenderer,
   provideClientConnection,
   provideClientRemote,
+  provideLocale,
+  provideRenderer,
 } from "@morlay/zephyr-app/client";
-import { render } from "@testing-library/react";
-import type { ReactNode } from "react";
+import type {
+  PropsRenderSlots,
+  ScopedStandardSourceBinding,
+  SlotScopeAdapter,
+} from "@deepseek-ai/dsh-client-ui-slots/client";
 import { describe, expect, test } from "@morlay/dsh-conversation/testing";
-import { SessionController, type SessionCatalogState } from "@morlay/dsh-conversation/contract";
-import type { SessionId } from "@morlay/dsh-session/contract";
+import { onTestFinished, vi } from "vitest";
+import type { ReactNode } from "react";
+import { SessionController } from "@morlay/dsh-conversation/contract";
+import { SessionId } from "@morlay/dsh-session/endpoint";
 import { provideSessionsStore } from "../sessions.provide.ts";
 import { MockHost, MockHostTransport, controlStreams } from "@morlay/zephyr-app/testing";
+import { EMPTY_CONVERSATION_SNAPSHOT } from "@deepseek-ai/dsh-client-ui-conversation/src/client/contract/snapshot.ts";
+import { stringFieldOf } from "../../__tests__/support/wire.ts";
 
-/**
- * 把一份现成快照包成席位要的 selector hook：本用例的数据源不变，selector 立即求值。
- * 席位是泛型签名（`<S>(sel: (s: T) => S, eq?) => S`），桩按席位类型断言一次（不是 `as unknown as` 双断言）。
- * @param value - 该席位读的快照。
- * @returns 符合该席位签名的 hook。
- */
-function fixedHook<H>(value: unknown): H {
-  return ((selector: (snapshot: unknown) => unknown) => selector(value)) as H;
-}
-
-/**
- * 把手写的席位桩收成完整席位：上游每版都在加全局席位，桩只提供本用例真的会读的那几个。
- * 参数类型 `Partial<…>` 就是那道检查（写错名字 / 类型不对会红），缺的席位按"未提供"放过。
- * @param props - 本用例提供的席位。
- * @returns 同名的完整席位对象。
- */
-function contentPropsOf(props: Partial<ConversationContentProps>): ConversationContentProps {
-  return props as ConversationContentProps;
+/** 上游面板真正读到的两个席位：`conversation.composer.bar` 的 props 与 content 工厂的入参。 */
+interface Captured {
+  readonly composerBar: { variant?: string | undefined }[];
+  readonly content: { hero?: boolean | undefined; phase?: string | undefined }[];
 }
 
 /** 一行宿主的会话摘要（`session/list` 的 byId 形状）。 */
@@ -66,25 +61,95 @@ function summaryOf(id: string, blank: boolean): Record<string, unknown> {
 }
 
 /**
+ * `session-maybe` 作用域的最小 adapter：绑定里带**真的** `useSession` / `useSessions` / `useProjection`
+ * （读 `SessionController` 的 binding 与目录），`renderArea` 原样放行。
+ * 真装配里这一份由上游 `ui-session` 行装，读的是同一批数据。
+ * @param ctx - 作用域的 cordis ctx（渲染器按它算代际 key）。
+ * @param sessions - 会话契约（数据面）。
+ * @returns 一份 adapter。
+ */
+function sessionMaybeAdapterOf(ctx: ScopedStandardSourceBinding["ctx"], sessions: SessionController): SlotScopeAdapter {
+  const bindingOf = (): ScopedStandardSourceBinding => {
+    const list = sessions.list.getSnapshot();
+    const sessionId = list.ids[0];
+    const session = sessionId === undefined ? undefined : sessions.binding(sessionId)?.session;
+    return {
+      key: String(sessionId ?? ""),
+      ctx,
+      hooks: {},
+      keyedHooks: {},
+      props: {
+        sessionId,
+        // 三个 selector hook：数据源是现成快照，selector 立即求值。
+        useSession: <Selected,>(selector: (snapshot: unknown) => Selected): Selected =>
+          selector(session?.getSnapshot()),
+        useSessions: <Selected,>(selector: (snapshot: unknown) => Selected): Selected =>
+          selector(list),
+        useProjection: (key: string, selector?: (value: unknown) => unknown): unknown => {
+          const face = session?.projections.faceOf(key);
+          const value = face?.getSnapshot();
+          return selector === undefined ? value : selector(value);
+        },
+      },
+    };
+  };
+  // 绑定**只算一次**：`useSyncExternalStore` 按 `getSnapshot()` 的返回身份比较，每次新建对象会无限重渲染。
+  const binding = bindingOf();
+  const source = { getSnapshot: () => binding, subscribe: () => () => {} };
+  return { current: source, bindingSource: () => source, renderArea: (_binding, props) => props.children };
+}
+
+/**
+ * content 工厂的占据者：**真** `ConversationContent`，外加把面板算出的结论记一笔。
+ *
+ * 判据是「面板给 content 的那一次调用的结论」（`hero` / `phase`），所以在这里读自己的入参；
+ * 渲染照旧交给上游组件（`conversation.composer.bar` 的形态由它决定）。
+ * @param props - 工厂的完整 props（标准席位、注入面与入参都由渲染器合成）。
+ * @returns content 节点。
+ */
+function ContentHost(props: ConversationContentProps): ReactNode {
+  capturedContent.push({ hero: props.hero, phase: props.phase });
+  return <ConversationContent {...props} />;
+}
+
+/** 观察者：`conversation.composer.bar`。记下 owner props 里的 `variant`。 */
+const capturedContent: Captured["content"] = [];
+const capturedBar: Captured["composerBar"] = [];
+
+/**
+ * 观察者：composer bar 座位。
+ * @param props - 座位拿到的 owner props。
+ * @returns 不渲染。
+ */
+function BarProbe(props: unknown): ReactNode {
+  capturedBar.push({ variant: stringFieldOf(props, "variant") });
+  return null;
+}
+
+/**
+ * 根位置的占据者：把会话主面板渲染出来（owner props 照 `ConversationShellInjected` 的注入面给）。
+ * @param props - 根位置的 props（子位置的 `renderSlot` 由渲染器给）。
+ * @returns 主面板节点。
+ */
+function RootShell(props: PropsRenderSlots<"main.conversation">): ReactNode {
+  return props.renderSlot("main.conversation", {});
+}
+
+/**
  * 起真 store + mock 宿主，并把目录预置成一行。
  * @param blank - 该行在 wire 上的 `blank`（空白会话为 true）。
- * @returns 应用、契约实例。
+ * @returns 应用、契约实例与渲染挂载点。
  */
-async function boot(
-  blank: boolean,
-): Promise<{ app: Awaited<ReturnType<typeof bootstrapApplication>>; sessions: SessionController }> {
+async function boot(blank: boolean): Promise<{ app: Awaited<ReturnType<typeof bootstrapApplication>>; sessions: SessionController; container: HTMLElement }> {
   const host = new MockHost(
     {
-      // 上游 `session/list` 的响应是 `{ items }`（每项带 `sessionId`）。
       "session/list": () => ({ items: [{ sessionId: "s1", ...summaryOf("s1", blank) }] }),
-      // 宿主收下 prompt（`RemoteResultWire` 的成功形态）。
       "session/prompt": () => ({ ok: true }),
     },
     { ...controlStreams, "session/follow": async function* () {} },
   );
   const app = await bootstrapApplication({
     providers: [
-      // 真 `Remote`（只换传输）：换装行排在 store 之前，装配期那次拉目录也走 mock 宿主。
       ...provideClientConnection(
         configure(ClientConnectionDefault, { origin: "http://127.0.0.1:1" }),
       ),
@@ -92,179 +157,164 @@ async function boot(
       { provide: MockHost, useValue: host },
       MockHostTransport,
       ...provideSessionsStore(),
+      // 渲染面：座位由真 renderer 从根渲染，标准 props 由它按作用域合成。
+      ...provideRenderer(),
+      ConfigFormsInMemory,
+      ...provideLocale(),
     ],
     timeoutMs: 8_000,
   });
+  onTestFinished(() => app.dispose().catch(() => {}));
   const sessions = app.get(SessionController);
   // 装配时的那次目录拉取是 fire-and-forget：先等它落地，否则下面的 `ids[0]` 是空的（也就 retain 不到）。
   await sessions.refresh();
-  // 上游 `ClientSessions.binding(id)` 读的是**已物化的 scope**（`scopes.get(id)?.binding`）：
-  // 目录里有行还不够，要先 `retain` 一次才会建 scope。`ui-session` 的 `publishMain` 正是这么做的。
-  const sessionId = (sessions.list.getSnapshot() as SessionCatalogState).ids[0];
-  if (sessionId !== undefined) sessions.retain(sessionId as never, { source: "gateway" });
-  return { app, sessions };
-}
-
-/** 上游面板真正读到的两个席位：`conversation.composer.bar` 的 props 与 factory 的入参。 */
-interface Captured {
-  readonly composerBar: { variant?: string }[];
-  readonly content: { hero?: boolean; phase?: string }[];
+  // 上游 `ClientSessions.binding(id)` 读的是**已物化 scope**：先 retain 一次。
+  const sessionId = sessions.list.getSnapshot().ids[0];
+  if (sessionId !== undefined) sessions.retain(sessionId, { source: "gateway" });
+  document.body.innerHTML = '<div id="root"></div>';
+  const container = document.getElementById("root");
+  if (container === null) throw new Error("夹具缺 #root");
+  return { app, sessions, container };
 }
 
 /**
- * 用真 store 的数据面装出上游面板，记录它交给席位的东西。
- * @param sessions - 真 `SessionController`。
- * @param captured - 记录器。
- * @returns 渲染结果。
+ * 一份恒定的可观察源（标准席位的空投影用）。
+ * @param value - 快照值。
+ * @returns `HostObservable`。
  */
-function renderPanel(sessions: SessionController, captured: Captured): ReturnType<typeof render> {
-  const list = sessions.list.getSnapshot() as SessionCatalogState;
-  const sessionId = list.ids[0];
-  const binding = sessionId === undefined ? undefined : sessions.binding(sessionId);
-  const session = binding as { session?: { getSnapshot(): unknown } } | undefined;
+function observableOf<T>(value: T): { getSnapshot(): T; subscribe(listener: () => void): () => void } {
+  return { getSnapshot: () => value, subscribe: () => () => {} };
+}
 
-  // 上游 `useSession` / `useSessions` / `useConversation` 都是 snapshot selector hook：
-  // 数据源分别是 binding 的会话快照、目录快照与 Conversation 快照（没有 active target）。
-  // 三个 selector hook 按席位给：数据源是现成的快照，selector 立即求值。
-  const useSession = fixedHook<ConversationContentProps["useSession"]>(
-    session?.session?.getSnapshot(),
-  );
-  const useSessions = fixedHook<ConversationContentProps["useSessions"]>(list);
-  const useConversation = fixedHook<ConversationContentProps["useConversation"]>(
-    EMPTY_CONVERSATION_SNAPSHOT,
-  );
-
-  const renderSlot = (name: string, slotProps: unknown, options?: { fallback?: ReactNode }) => {
-    if (name === "conversation.composer.bar")
-      captured.composerBar.push(slotProps as { variant?: string });
-    return options?.fallback ?? null;
-  };
-  // 本装配没有 `conversation.composer` 链上的接管者（取景器 / 审批面板），所以链渲染的就是 fallback ——
-  // 那个 fallback 里才有 `conversation.composer.bar` 这一次 renderSlot 调用。
-  const renderSlotChain = (
-    _name: string,
-    _chainProps: unknown,
-    options?: { fallback?: ReactNode; fallbackOnly?: boolean },
-  ) => options?.fallback ?? null;
-
-  // `conversation.content` 的 standard props：只给 hero / active 两条布局分支真的会读的那几个席位——
-  // 上游每版都在加全局席位（0.2.3 加了 `useResource` / `useRemoteAccess` / `SessionProvider` …），
-  // 桩不跟着列全（`contentPropsOf` 的 `Partial` 参数就是那道类型检查）。
-  // factory 的入参（`hero` / `phase` / `onWorkspaceSelected` …）由上游运行时给，见下面的 spread。
-  const contentProps = contentPropsOf({
-    // 席位要的是品牌化的会话 id（目录快照给的是裸字符串）。
-    sessionId: sessionId as SessionId | undefined,
-    useSession,
-    useSessions,
-    useConversation,
-    useSessionStatus: fixedHook<ConversationContentProps["useSessionStatus"]>(new Map()),
-    useWorkspaces: fixedHook<ConversationContentProps["useWorkspaces"]>({
-      phase: "ready",
-      items: [],
-    }),
-    useInput: fixedHook<ConversationContentProps["useInput"]>({ text: "", attachmentIds: [] }),
-    // 席位签名是 `SnapshotSelectorHook<ComposerBlock | undefined>`：本装配没有块来源，恒读 `undefined`。
-    useComposerBlock: <T,>(selector: (block: ComposerBlock | undefined) => T): T =>
-      selector(undefined),
-    // session-maybe 的标准席位：没有当前会话时它也是 `undefined`。
-    inputActions: undefined,
-    // 0.2.3 新增的 session 作用域席位（renderer 注入）：这里直接透传，等于继承外层 binding。
-    SessionProvider: ({ children }: { children: ReactNode }) => children,
-    // ui-session 合并进来的两个标准席位（0.2.3）：本用例不读投影、也不做端点授权判断。
-    useProjection: () => undefined,
-    useAccess: () => undefined,
-    // 0.2.3 新增的注入回调：把这一处的草稿移到另一个会话（本用例不切会话）。
-    moveDraft: () => {},
-    // 这条 content 自己没有 local 席位要选，Factory 槽位一律不渲染。
-    renderFactorySlot: () => null,
-    // 全局标准席位里本用例用不到的：给"没有值 / 一律允许"的桩。
-    useResource: fixedHook<ConversationContentProps["useResource"]>(undefined),
-    useRemoteAccess: fixedHook<ConversationContentProps["useRemoteAccess"]>(false),
-    useSessionRetainInfo: fixedHook<ConversationContentProps["useSessionRetainInfo"]>(undefined),
-    useSessionAccess: () => false,
-    usePanelInfo: fixedHook<ConversationContentProps["usePanelInfo"]>(undefined),
-    useWorkspaceAccess: () => false,
-    renderSlot,
-    renderSlotChain,
-    t: (key: string) => key,
-    // factory 的本地实现（views）由运行时注入 standard props；这里只补它用到的 `renderSlot`。
-    useFactorySlot: ((
-      _slot: string,
-      fallback: (localProps: Record<string, unknown>) => ReactNode,
-    ) =>
-      (localProps: Record<string, unknown>) =>
-        fallback({ renderSlot, ...localProps })) as ConversationContentProps["useFactorySlot"],
-  });
-
-  const props = {
-    sessionId,
-    useSession,
-    useSessions,
-    useConversation,
-    renderSlot,
-    renderSlotChain,
-    // factory 的那一次渲染要落到真 `ConversationContent`：`variant` 是它在 hero 分支上决定的。
-    renderFactorySlot: (name: string, input: unknown) => {
-      if (name !== "conversation.content") return null;
-      // 上游给 factory 的入参就是 `ConversationContentInputProps`（0.2.3 起含 `onWorkspaceSelected`）。
-      const content = input as ConversationContentInputProps;
-      captured.content.push(content);
-      const panelInput: ConversationContentProps = { ...contentProps, ...content };
-      return <ConversationContent {...panelInput} />;
+/**
+ * 把会话主面板装配出来并从根渲染。
+ * @param app - 装配结果。
+ * @param sessions - 会话契约（作用域绑定的数据面）。
+ * @param container - 渲染挂载点。
+ * @returns 卸载函数。
+ */
+function mountPanel(
+  app: Awaited<ReturnType<typeof bootstrapApplication>>,
+  sessions: SessionController,
+  container: HTMLElement,
+): () => void {
+  capturedContent.length = 0;
+  capturedBar.length = 0;
+  const slots = app.get(Slots);
+  const locale = app.get(Locale);
+  // 面板与工厂都声明 `locale: 'conversation'`：注册一份空字典并由本 spec 切到中文。
+  locale.register("conversation", { zh: {} });
+  locale.setLocale("zh");
+  // 根标准源：面板读的全局席位（`useConversation` / `useWorkspaces` / `useSessionStatus` …）都从这里来。
+  // 真装配里由各 UI 行经 `slots.provideRoot({ hooks })` 发布；本 spec 给它们的**空投影**。
+  slots.provideRoot({
+    hooks: {
+      conversation: observableOf(EMPTY_CONVERSATION_SNAPSHOT),
+      workspaces: observableOf({ phase: "ready", items: [] }),
+      sessionStatus: observableOf(new Map()),
+      input: observableOf({ text: "", attachmentIds: [] }),
     },
-  } as unknown as ConversationSlotProps;
+  });
+  const scopeCtx = sessions.binding(SessionId("s1"))?.ctx;
+  if (scopeCtx === undefined) throw new Error("binding 没有 ctx：会话作用域没物化");
+  // `session-maybe` 与 `session` 解析同一个 adapter（上游 `installScope` 只收 `session`）。
+  slots.installScope("session", sessionMaybeAdapterOf(scopeCtx, sessions));
+  // content 工厂：面板按它算出的 `hero` / `phase` 调它（观察者记下入参）。
+  slots.registerFactory(
+    {
+      name: "conversation.content",
+      scope: "session-maybe",
+      locale: "conversation",
+      // 声明表照上游 `apply.ts` 的那一份（`SlotMap` 把九个子位置都钉住了）。
+      children: {
+        "conversation.session": { kind: "single", scope: "session" },
+        "conversation.composer": { kind: "chain", scope: "session" },
+        "conversation.composer.bar": { kind: "single", scope: "session-maybe" },
+        "conversation.input.dock": { kind: "list", scope: "session" },
+        "conversation.hero.frame": { kind: "hoc", scope: "root" },
+        "conversation.hero.brand.mark": { kind: "single", scope: "root" },
+        "conversation.hero.workspace": { kind: "single", scope: "root" },
+        "conversation.hero.agentPreset": { kind: "single", scope: "session-maybe" },
+        "conversation.hero.options": { kind: "list", scope: "session" },
+      },
+      slots: { views: { scope: "session" }, widthControls: { scope: "root" } },
+      // 注入面：本 spec 不读草稿块、不切会话，给最小面。
+      inject: () => ({
+        hooks: { composerBlock: { getSnapshot: () => undefined, subscribe: () => () => {} } },
+        moveDraft: () => {},
+      }),
+    },
+    ContentHost,
+  );
+  slots.register({ name: "conversation.composer.bar" }, BarProbe);
+  slots.register(
+    {
+      name: "root",
+      children: {
+        "main.conversation": {
+          kind: "single",
+          scope: "session-maybe",
+          inject: { openWorkspace: async () => {} },
+        },
+      },
+    },
+    RootShell,
+  );
+  // 被测的就这一行：上游会话主面板（它的 hero/active 分支决定两个席位的形态）。
+  slots.register(
+    {
+      name: "main.conversation",
+      children: { "conversation.header": { kind: "single", scope: "session-maybe" } },
+      inject: () => ({ openWorkspace: async () => {} }),
+    },
+    ConversationRoot,
+  );
+  return app.get(UiRenderer).mount(container);
+}
 
-  return render(<ConversationMainPanel {...props} />);
+/**
+ * 等观察者收到面板的那一次调用（根渲染是异步的）。
+ * @returns 上屏后解析。
+ */
+async function panelMounted(): Promise<void> {
+  await vi.waitFor(() => {
+    expect(capturedContent.length, "面板没有调 content 工厂").toBeGreaterThan(0);
+    expect(capturedBar.length, "面板没有渲染 composer bar").toBeGreaterThan(0);
+  });
 }
 
 describe("空白会话的主区形态（hero vs 底部输入栏）", { timeout: 10_000 }, () => {
   test("wire 行 blank=true 的会话渲染成 hero：居中输入（variant='hero'）", async () => {
-    const { app, sessions } = await boot(true);
-    try {
-      const captured: Captured = { composerBar: [], content: [] };
-      const view = renderPanel(sessions, captured);
-
-      expect(captured.content[0]?.hero, "空白会话应走 hero 形态").toBe(true);
-      expect(captured.content[0]?.phase).toBe("hero");
-      expect(captured.composerBar[0]?.variant, "空白会话的输入框是居中 hero").toBe("hero");
-      view.unmount();
-    } finally {
-      await app.dispose().catch(() => {});
-    }
+    const { app, sessions, container } = await boot(true);
+    const unmount = mountPanel(app, sessions, container);
+    onTestFinished(() => unmount());
+    await panelMounted();
+    expect(capturedContent[0]?.hero, "空白会话应走 hero 形态").toBe(true);
+    expect(capturedContent[0]?.phase).toBe("hero");
+    expect(capturedBar[0]?.variant, "空白会话的输入框是居中 hero").toBe("hero");
   });
 
   test("有消息的会话（行 blank=false）仍是底部常驻输入栏（variant='composer'）", async () => {
-    const { app, sessions } = await boot(false);
-    try {
-      const captured: Captured = { composerBar: [], content: [] };
-      const view = renderPanel(sessions, captured);
-
-      expect(captured.content[0]?.hero).toBe(false);
-      expect(captured.content[0]?.phase).toBe("active");
-      expect(captured.composerBar[0]?.variant).toBe("composer");
-      view.unmount();
-    } finally {
-      await app.dispose().catch(() => {});
-    }
+    const { app, sessions, container } = await boot(false);
+    const unmount = mountPanel(app, sessions, container);
+    onTestFinished(() => unmount());
+    await panelMounted();
+    expect(capturedContent[0]?.hero).toBe(false);
+    expect(capturedContent[0]?.phase).toBe("active");
+    expect(capturedBar[0]?.variant).toBe("composer");
   });
-  test("空白会话发出第一条 prompt 被收下后，立刻切到常驻输入栏（不再居中）", async () => {
-    const { app, sessions } = await boot(true);
-    try {
-      const binding = sessions.binding("s1") as
-        | { session: { prompt(content: unknown[], mode: "queue"): Promise<unknown> } }
-        | undefined;
-      expect(binding).toBeDefined();
-      // 行在 wire 上仍是 blank=true（宿主还没回推新行）：本端首发就必须把它翻成「非空白」，
-      // 否则 hero 会把刚发过消息的会话继续居中。
-      await binding?.session.prompt([], "queue");
 
-      const captured: Captured = { composerBar: [], content: [] };
-      const view = renderPanel(sessions, captured);
-      expect(captured.content[0]?.hero).toBe(false);
-      expect(captured.composerBar[0]?.variant).toBe("composer");
-      view.unmount();
-    } finally {
-      await app.dispose().catch(() => {});
-    }
+  test("空白会话发出第一条 prompt 被收下后，立刻切到常驻输入栏（不再居中）", async () => {
+    const { app, sessions, container } = await boot(true);
+    const binding = sessions.binding(SessionId("s1"));
+    expect(binding).toBeDefined();
+    // 行在 wire 上仍是 blank=true（宿主还没回推新行）：本端首发就必须把它翻成「非空白」，
+    // 否则 hero 会把刚发过消息的会话继续居中。
+    await binding?.session.prompt([], "queue");
+    const unmount = mountPanel(app, sessions, container);
+    onTestFinished(() => unmount());
+    await panelMounted();
+    expect(capturedContent[0]?.hero).toBe(false);
+    expect(capturedBar[0]?.variant).toBe("composer");
   });
 });

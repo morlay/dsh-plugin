@@ -18,7 +18,7 @@ import {
 } from "@morlay/dsh-session/server";
 import { provideSessionPersistence } from "@morlay/dsh-session-persistence";
 import { provideStorageJson } from "@morlay/dsh-storage";
-import { SubprocessDefault } from "@morlay/dsh-shell";
+import { provideSubprocess } from "@morlay/dsh-subprocess/server";
 import { provideStorage } from "@morlay/dsh-storage";
 import { provideUpload } from "@morlay/dsh-upload";
 import { provideWorkingDirectory } from "@morlay/dsh-agent";
@@ -38,6 +38,7 @@ import { FakeConnectionHost, publishingTo } from "@morlay/zephyr-app/testing";
 import { describe, expect, test } from "@morlay/dsh-conversation/testing";
 import { onTestFinished } from "vitest";
 import { provideApiSession } from "../server/api-session.provide.ts";
+import { peerOf } from "./support/peers.ts";
 
 /** 连接替身：上传行要它（生成下载地址）；本 spec 不触发上传。 */
 @Injectable()
@@ -61,14 +62,18 @@ class FakeConnection extends ClientConnection {
 
   /**
    * 上传行往 `rpc` 上注册下载端点；上游 `api-gateway` 拿到 `connection` 后注册 `/api` 的 rpc 拦截。
-   * 形状与契约不同，本 spec 只需这几个方法存在（不发起调用，也不建 socket）。
+   *
+   * 契约（`ClientConnectionRpc`）只要 `call`，多出来的三个是**宿主侧**那张同名 rpc 面
+   * （`HostConnectionRpc`）——本 spec 不发起任何调用，所以 `call` 直接抛，不编一个假结果。
    */
-  readonly rpc = {
+  readonly rpc: ClientConnection["rpc"] & Record<string, unknown> = {
+    call: async (): Promise<never> => {
+      throw new Error("本 spec 不走 RPC：上传行只注册端点");
+    },
     register: () => () => {},
-    call: async () => undefined,
     intercept: () => async () => {},
     handle: () => async () => {},
-  } as unknown as ClientConnection["rpc"];
+  };
 
   readonly fetch = {
     register: () => () => {},
@@ -137,7 +142,7 @@ async function boot(): Promise<App> {
       // 上游浏览器行按 `ctx.connection` 严格读：把浏览器面按那个名字发布。
       // 装了 upload 行：它构造期往**宿主**连接登记路由，所以宿主面也要有。
       { provide: Connection, useFactory: () => new FakeConnectionHost() },
-      SubprocessDefault,
+      ...provideSubprocess(),
       // 被测面：上游会话端点（`session` 组的全部方法）。
       ...provideApiSession(),
     ],
@@ -178,13 +183,7 @@ describe("上游会话端点经自研 discovery", () => {
       namespace: "session",
       method: "list",
       args: {},
-      peer: {
-        id: "p",
-        signal: new AbortController().signal,
-        interactions: "answer",
-        // 上游分派前读 `peer.principal.kind`（资源准入）。
-        principal: { kind: "browser", id: "spec" },
-      } as never,
+      peer: peerOf(app),
     });
     expect(listed, "上游协议是 `{ items }`，不是自研端点的 `{ ids, byId }`").toMatchObject({
       items: expect.any(Array),

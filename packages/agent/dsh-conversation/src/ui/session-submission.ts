@@ -1,5 +1,6 @@
 // 提交路径上的两个**形状转换**：上游组件给的是它自己的 `PromptContentPart[]` / `QueueAction`，
 // 我们的端点契约是自声明的同形类型。这里逐字段校验并复制，不用断言。
+import { brandString } from "@deepseek-ai/dsh-brand";
 import type { PromptContentPart, QueueAction } from "@morlay/dsh-session/endpoint";
 
 /** 上游 `PromptContentPart` 里 `file` 那一支的 receipt id（品牌类型）。 */
@@ -8,12 +9,12 @@ type FileReceiptId = Extract<PromptContentPart, { readonly type: "file" }>["rece
 /**
  * 裸字符串 → 上游 `FileUploadReceiptId`。
  *
- * 上游没有给这个品牌导出工厂（`client/file-upload/src/types.ts:39` 只有类型），品牌又只在编译期
- * （与上游 `brandString` 同一步：`value as T`）——所以在这一处边界铸造一次，值原样不动。
+ * 上游没给这个品牌导出工厂（`client/file-upload/src/types.ts:39` 只有类型），铸造走上游自己那把
+ * `brandString`（**Host 铸的收据**，wire 上就是裸字符串：品牌只在编译期，值原样不动）。
  * @param raw - 上游组件传来的裸字符串。
  * @returns 品牌化的 receipt id。
  */
-const receiptIdOf = (raw: string): FileReceiptId => raw as FileReceiptId;
+const receiptIdOf = (raw: string): FileReceiptId => brandString<FileReceiptId>(raw);
 
 /** 一段文本（`QueueAction` 的 `edit` 内容）。 */
 interface TextBlockLike {

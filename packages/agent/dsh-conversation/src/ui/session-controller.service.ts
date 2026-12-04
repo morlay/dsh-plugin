@@ -24,7 +24,7 @@ import {
   type SessionCatalogState,
   type SessionRetainHandle,
 } from "@morlay/dsh-conversation/contract";
-import { sessionGroupName } from "@morlay/dsh-session/endpoint";
+import { SessionId, sessionGroupName } from "@morlay/dsh-session/endpoint";
 import { SessionEndpointClient } from "@morlay/dsh-session/ui";
 import { LiveSessionRemotes } from "./remote-session.ts";
 import { asUpstreamContext } from "./upstream-context.ts";
@@ -51,9 +51,6 @@ const EMPTY_CATALOG: SessionController["list"] = {
   getSnapshot: () => EMPTY_CATALOG_STATE,
   subscribe: () => () => {},
 };
-
-/** 上游 `session/control` 的帧形状（本行只把它转交给 `ClientSessions.handleControlFrame`）。 */
-type ControlFrame = Parameters<ClientSessions["handleControlFrame"]>[0];
 
 @Injectable()
 export class SessionControllerDefault extends SessionController implements OnInit, OnDispose {
@@ -220,7 +217,7 @@ export class SessionControllerDefault extends SessionController implements OnIni
         // 要的是 branded 的同一份帧——同一条 wire 的两种声明，这里按上游那一份转一次。
         const frames = this.sessionEndpoint.control(
           controller.signal,
-        ) as AsyncIterable<ControlFrame>;
+        );
         for await (const frame of frames) {
           sessions.handleControlFrame(frame);
         }
@@ -306,15 +303,16 @@ export class SessionControllerDefault extends SessionController implements OnIni
   }
 
   get(id: string): ReturnType<SessionController["get"]> {
-    return this.sessions.binding(id as Parameters<ClientSessions["binding"]>[0]);
+    // 契约的入参是裸字符串（wire 上就是这么走的），上游按品牌索引：在这一处铸一次（上游那把 `SessionId()`）。
+    return this.sessions.binding(SessionId(id));
   }
 
   binding(id: string): ReturnType<SessionController["binding"]> {
-    return this.sessions.binding(id as Parameters<ClientSessions["binding"]>[0]);
+    return this.sessions.binding(SessionId(id));
   }
 
   retainInfo(id: string): ReturnType<SessionController["retainInfo"]> {
-    return this.sessions.retainInfo(id as Parameters<ClientSessions["retainInfo"]>[0]);
+    return this.sessions.retainInfo(SessionId(id));
   }
 
   retain(
