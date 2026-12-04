@@ -1,0 +1,782 @@
+diff --git a/packages/api/session-controller/src/history.ts b/packages/api/session-controller/src/history.ts
+index 91cc3508da..30fda76453 100644
+--- a/packages/api/session-controller/src/history.ts
++++ b/packages/api/session-controller/src/history.ts
+@@ -24,6 +24,21 @@ import type {
+ 
+ /** Message budget applied when a history request omits `maxMessages`. */
+ export const DEFAULT_MAX_MESSAGES = 50
++
++/**
++ * Empirical upper bound on stored events per page message, used to size a history read window
++ * before the log is read.
++ *
++ * A page budget counts **messages** while a stored read window counts **events**: one message
++ * drags its turn, step, request and tool records along. Measured on this repository's stored
++ * sessions: mean 7.07 events per message, P90 11, P99 17, max 39.
++ *
++ * 10 (above the mean, under P90) keeps the common page inside one window. Adjust it from measured
++ * logs: too small only costs one fallback re-read (the page stays correct), too large only reads
++ * events the page never shows.
++ */
++export const EVENTS_PER_MESSAGE = 10
++
+ const MESSAGE_TYPES = new Set(['user/message', 'assistant/message'])
+ 
+ /**
+@@ -120,6 +135,60 @@ export function rejectNotFound(address: SessionAddress): never {
+   })
+ }
+ 
++/**
++ * One stored-event read window: `fromSeq` inclusive, `toSeq` exclusive, each omitted meaning that end
++ * of the log.
++ */
++export interface SessionReadWindow {
++  /** Inclusive seq of the first readable event; omitted reads from seq 0. */
++  readonly fromSeq?: number
++  /** Exclusive seq one past the last readable event; omitted reads to the stored tail. */
++  readonly toSeq?: number
++}
++
++/**
++ * Size the stored-event window that can satisfy one history page, or undefined when the cut is
++ * unknowable before the read.
++ *
++ * The upper bound is the caller's exclusive `beforeSeq`; the lower bound is that end minus the events
++ * this page may consume. The end of the read is, in order: `beforeSeq`, one past `throughSeq`, or one
++ * past `headSeq` (the stored log head a backend reports through `stat`), so a first page is windowed
++ * too; without any of the three the log has to be read to learn its own end.
++ * @param spec - validated request with an explicit message budget.
++ * @param headSeq - stored last seq, when the backend reports it cheaply.
++ * @returns a stored-event window, or undefined to read the whole log.
++ */
++export function historyWindow(
++  spec: SessionPageRequest & { readonly maxMessages: number },
++  headSeq?: number,
++): (SessionReadWindow & { readonly fromSeq: number }) | undefined {
++  const end = spec.beforeSeq
++    ?? (spec.throughSeq === undefined ? undefined : spec.throughSeq + 1)
++    ?? (headSeq === undefined ? undefined : headSeq + 1)
++  // `-1` is the empty cut (`throughSeq: -1`, so `end` 0): there is nothing to page, so no window to size.
++  if (end === undefined || end <= 0) return undefined
++  const fromSeq = Math.max(0, end - spec.maxMessages * EVENTS_PER_MESSAGE)
++  return spec.beforeSeq === undefined ? { fromSeq } : { fromSeq, toSeq: spec.beforeSeq }
++}
++
++/**
++ * Random access to one contiguous stored-event window.
++ *
++ * Absolute seqs index this window, so a caller that read a seq interval from
++ * persistence never materializes the events outside it.
++ */
++export interface EventRange {
++  /** Inclusive seq of the first readable event. */
++  readonly fromSeq: SessionLogOffsetType
++  /** Exclusive seq one past the last readable event. */
++  readonly toSeq: SessionLogOffsetType
++  /**
++   * @param seq - absolute event seq.
++   * @returns the event at that seq, or undefined when it lies outside this window.
++   */
++  eventAt(seq: number): SessionEvent | undefined
++}
++
+ /**
+  * Cut one message-aligned backwards page from a contiguous event prefix.
+  * @param events - contiguous events starting at seq 0.
+@@ -136,12 +205,43 @@ export function paginate(
+   throughSeq: SessionSeqCursor,
+   turnWindow?: SessionPageRequest['turnWindow'],
+ ): { readonly events: SessionEvent[]; readonly hasMore: boolean } {
+-  const end = SessionLogOffset(Math.min(throughSeq + 1, beforeSeq ?? throughSeq + 1))
++  return paginateRange(
++    { fromSeq: SessionLogOffset(0), toSeq: SessionLogOffset(events.length), eventAt: (seq) => events[seq] },
++    beforeSeq,
++    maxMessages,
++    throughSeq,
++    turnWindow,
++  )
++}
++
++/**
++ * Cut one message-aligned backwards page from a readable event window.
++ *
++ * Same cut as the array form; only the source differs, so a windowed read
++ * pages identically to a full read that covers the same events. `hasMore`
++ * answers "older events remain inside this window", so the caller that chose
++ * the window also owns the older history it left out.
++ * @param range - readable window addressed by absolute seq.
++ * @param beforeSeq - exclusive upper offset of an older page.
++ * @param maxMessages - message budget.
++ * @param throughSeq - inclusive log cut.
++ * @param turnWindow - optional turn-boundary stop rule.
++ * @returns the page events and whether older events remain in the window.
++ */
++export function paginateRange(
++  range: EventRange,
++  beforeSeq: SessionLogOffsetType | undefined,
++  maxMessages: number,
++  throughSeq: SessionSeqCursor,
++  turnWindow?: SessionPageRequest['turnWindow'],
++): { readonly events: SessionEvent[]; readonly hasMore: boolean } {
++  const end = SessionLogOffset(Math.min(throughSeq + 1, beforeSeq ?? throughSeq + 1, range.toSeq))
+   let count = 0
+   let turns = 0
+-  let cut = SessionLogOffset(0)
+-  for (let index = end - 1; index >= 0; index--) {
+-    const event = events[index] as SessionEvent
++  let cut = SessionLogOffset(range.fromSeq)
++  for (let index = end - 1; index >= range.fromSeq; index--) {
++    const event = range.eventAt(index)
++    if (event === undefined) break
+     if (turnWindow !== undefined && event.type === 'turn/start') {
+       turns++
+       if (count >= turnWindow.minMessages && turns >= turnWindow.minTurns) {
+@@ -163,7 +263,12 @@ export function paginate(
+       break
+     }
+   }
+-  return { events: events.slice(cut, end), hasMore: cut > 0 }
++  const page: SessionEvent[] = []
++  for (let index = Math.max(cut, range.fromSeq); index < end; index++) {
++    const event = range.eventAt(index)
++    if (event !== undefined) page.push(event)
++  }
++  return { events: page, hasMore: cut > range.fromSeq }
+ }
+ 
+ /**
+diff --git a/packages/api/session-controller/src/history/controller.ts b/packages/api/session-controller/src/history/controller.ts
+index 1899aff823..c8bb3452eb 100644
+--- a/packages/api/session-controller/src/history/controller.ts
++++ b/packages/api/session-controller/src/history/controller.ts
+@@ -6,9 +6,10 @@ import type { SessionId, SessionEvent } from '@deepseek-ai/dsh-session'
+ import type { SessionObservation } from '@deepseek-ai/dsh-session-query'
+ import { RemoteError, remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
+ import {
+-  DEFAULT_MAX_MESSAGES, paginate, pageRecords, entryFor, addressId,
++  DEFAULT_MAX_MESSAGES, paginate, paginateRange, pageRecords, entryFor, addressId, historyWindow,
+   validateHistoryWindow, validateAddress, rejectNotFound,
+ } from '../history.ts'
++import type { SessionReadWindow } from '../history.ts'
+ import { EventListener, ProjectionListener } from './listener.ts'
+ import { SessionAssistantStreamsListener } from './assistant-stream.ts'
+ import type {
+@@ -18,6 +19,22 @@ import type {
+ } from '../types.ts'
+ 
+ 
++/** One borrowed-read request: identity, projection need and an optional stored-event window. */
++interface ObservationRequest {
++  readonly sessionId: SessionId
++  readonly projection: boolean
++  /**
++   * `cache` serves projections from the stored checkpoint row instead of folding the log, which only a
++   * windowed read can do (no prepared Session exists to fold). Omitted folds every projection exactly.
++   */
++  readonly projectionMode?: 'cache'
++  /**
++   * Read only this stored-event window instead of the whole log (`toSeq` omitted reads to the tail).
++   * Omitted keeps today's complete-log read; a window skips Session preparation, caching and projections.
++   */
++  readonly window?: SessionReadWindow
++}
++
+ /** Session snapshots do not share lifetime with passive subscriptions. */
+ export class HistoryController {
+ 
+@@ -31,23 +48,88 @@ export class HistoryController {
+ 
+   /**
+    * Read a passive page of Session events at an exact cut.
++   *
++   * The page is read through a stored-event window sized from the request; when that window floor
++   * cuts the page (older history than the window holds is needed), the complete log is read once
++   * and the page recomputed, so the answer never depends on the window guess.
+    * @param request - Session identity and optional cut and page window.
+    * @param signal - read cancellation.
+    * @returns a page at the supplied cut, or the observed log end when omitted.
+    */
+   async events(request: SessionPageRequest, signal: AbortSignal): Promise<SessionEventsPage> {
+     const spec = resolveHistoryRequest(request)
++    const sessionId = addressId(request.address)
++    const subagent = request.address.kind === 'subagent'
++    const window = await this.readWindow(spec, request.address, signal)
+     try {
+-      return await this.usingObservation({ sessionId: addressId(request.address), projection: request.address.kind === 'subagent' }, signal, (observation) => {
+-        validateObservationAddress(request.address, observation)
+-        return history(observation, spec)
+-      })
++      const first = await this.usingObservation(
++        { sessionId, projection: subagent, ...window === undefined ? {} : { window } },
++        signal,
++        (observation) => {
++          validateObservationAddress(request.address, observation)
++          return historyPage(observation, spec)
++        },
++      )
++      if (!first.clipped) return first.page
++      // The window floor cut this page: `hasMore` cannot answer for history below the floor, so read the
++      // complete log once and recompute (a second, explicit pass — never a wider-window retry).
++      return await this.usingObservation(
++        { sessionId, projection: subagent },
++        signal,
++        (observation) => {
++          validateObservationAddress(request.address, observation)
++          return history(observation, spec)
++        },
++      )
+     } catch (error: unknown) {
+       if (remoteErrorOf(error)?.code === 'session/not-found') rejectNotFound(request.address)
+       throw error
+     }
+   }
+ 
++  /**
++   * Size the stored-event window for one page of a Session log.
++   *
++   * A request with neither `beforeSeq` nor `throughSeq` has no cut to anchor on, so the stored tail is
++   * asked instead (one row, no events) and an opening read is windowed too. A subagent address keeps the
++   * complete read: its descriptor is validated from `projections`, which a window cannot serve.
++   * @param spec - validated request with an explicit message budget.
++   * @param address - Session address the page is read for.
++   * @param signal - read cancellation.
++   * @returns the window that can satisfy this page, or undefined to read the complete log.
++   */
++  async readWindow(
++    spec: SessionPageRequest & { readonly maxMessages: number },
++    address: SessionAddress,
++    signal: AbortSignal,
++  ): Promise<SessionReadWindow | undefined> {
++    if (address.kind === 'subagent') return undefined
++    const anchorless = spec.beforeSeq === undefined && spec.throughSeq === undefined
++    const headSeq = anchorless ? await this.storedHeadSeq(addressId(address), signal) : undefined
++    return historyWindow(spec, headSeq)
++  }
++
++  /**
++   * Last stored seq of one Session, when persistence reports its event count cheaply.
++   *
++   * A stat failure is not this call's to report: the observation that follows fails with its own
++   * taxonomy, and an absent anchor only means the page is read complete — always correct, just wider.
++   * @param sessionId - Session whose stored tail anchors a window.
++   * @param signal - read cancellation.
++   * @returns the stored last seq, or undefined when the backend cannot say.
++   */
++  private async storedHeadSeq(sessionId: SessionId, signal: AbortSignal): Promise<number | undefined> {
++    signal.throwIfAborted()
++    try {
++      const snapshot = await this.ctx.get('sessionPersistence')?.stat(sessionId, { signal })
++      const eventCount = snapshot?.eventCount
++      return eventCount === undefined || eventCount <= 0 ? undefined : eventCount - 1
++    } catch (_statFailure) {
++      // See the doc comment: a missing anchor degrades to a complete read, never to a wrong page.
++      return undefined
++    }
++  }
++
+   /**
+    * Subscribe to Session events without reading or activating the Session.
+    * @param request - Session address to subscribe.
+@@ -150,7 +232,7 @@ export class HistoryController {
+    * @returns a lease the caller must dispose.
+    */
+   usingObservation(
+-    request: { readonly sessionId: SessionId; readonly projection: boolean }, signal: AbortSignal, callback?: undefined,
++    request: ObservationRequest, signal: AbortSignal, callback?: undefined,
+   ): Promise<SessionObservation>
+   /**
+    * Keep the borrowed lease alive until the callback settles, then dispose it.
+@@ -160,16 +242,20 @@ export class HistoryController {
+    * @returns the callback result; read and callback failures propagate.
+    */
+   usingObservation<T>(
+-    request: { readonly sessionId: SessionId; readonly projection: boolean }, signal: AbortSignal,
++    request: ObservationRequest, signal: AbortSignal,
+     callback: (observation: SessionObservation) => T,
+   ): Promise<Awaited<T>>
+   async usingObservation<T>(
+-    { sessionId, projection }: { readonly sessionId: SessionId; readonly projection: boolean }, signal: AbortSignal,
++    { sessionId, projection, projectionMode, window }: ObservationRequest, signal: AbortSignal,
+     callback?: (observation: SessionObservation) => T,
+   ): Promise<SessionObservation | Awaited<T>> {
+     let observation: SessionObservation
+     try {
+-      observation = await this.ctx.sessionQuery.observeSession(sessionId, { signal, projectionMode: projection ? 'all' : 'none' })
++      observation = await this.ctx.sessionQuery.observeSession(sessionId, {
++        signal,
++        projectionMode: projection ? projectionMode ?? 'all' : 'none',
++        ...window === undefined ? {} : { window },
++      })
+     } catch (error: unknown) {
+       const code = (error as { readonly code?: unknown } | null | undefined)?.code
+       if (code === 'SESSION_QUERY_SESSION_NOT_FOUND') {
+@@ -204,26 +290,64 @@ export function validateObservationAddress(address: SessionAddress, observation:
+   validateAddress(address, observation.header, observation.inheritedEventCount, observation.projections)
+ }
+ 
++/** One page plus whether a windowed read stopped at its floor. */
++export interface HistoryPage {
++  readonly page: SessionEventsPage
++  /**
++   * True when a windowed read cut the page at the window floor (`hasMore` is then only about the
++   * window, so history below the floor is unknown and the caller must re-read the complete log).
++   */
++  readonly clipped: boolean
++}
++
+ /**
+  * Convert a borrowed observation to one page without acquiring or retaining it.
++ *
++ * A windowed observation is paged through its seq range, so the page sees exactly the events that
++ * read materialized; a complete observation keeps the array form.
+  * @param observation - exact read cut owned by the caller.
+  * @param request - validated page window and optional inclusive cut.
+- * @returns a chronological page at the requested cut.
++ * @returns the chronological page at the requested cut, plus whether the window floor cut it.
+  */
+-export function history(observation: SessionObservation, request: Omit<SessionPageRequest, 'address'> & { readonly maxMessages: number }): SessionEventsPage {
++export function historyPage(observation: SessionObservation, request: Omit<SessionPageRequest, 'address'> & { readonly maxMessages: number }): HistoryPage {
+   const cursor = request.throughSeq === undefined ? observation.cursor
+     : request.throughSeq === -1 ? -1 : SessionSeq(request.throughSeq)
+   if (cursor > observation.cursor) {
+     throw new RemoteError('gateway/bad-request', `session history cut ${String(cursor)} exceeds ${String(observation.cursor)}`, {})
+   }
+-  const page = paginate(
+-    observation.events,
+-    request.beforeSeq === undefined ? undefined : SessionLogOffset(request.beforeSeq),
+-    request.maxMessages,
+-    cursor,
+-    request.turnWindow,
+-  )
+-  return { cursor, records: pageRecords(page.events), hasMore: page.hasMore }
++  const beforeSeq = request.beforeSeq === undefined ? undefined : SessionLogOffset(request.beforeSeq)
++  const fromSeq = observation.windowFromSeq
++  const page = fromSeq === undefined
++    ? paginate(observation.events, beforeSeq, request.maxMessages, cursor, request.turnWindow)
++    : paginateRange(
++      {
++        fromSeq,
++        toSeq: SessionLogOffset(fromSeq + observation.events.length),
++        eventAt: (seq) => observation.events[seq - fromSeq],
++      },
++      beforeSeq,
++      request.maxMessages,
++      cursor,
++      request.turnWindow,
++    )
++  return {
++    page: { cursor, records: pageRecords(page.events), hasMore: page.hasMore },
++    // The scan stopped at the floor, so the page may be missing messages that live below it — unless the
++    // floor is an authoritative boundary (a compaction segment): nothing readable lives below it, so
++    // `hasMore: false` is the answer and a complete re-read would only re-read compacted history.
++    clipped: fromSeq !== undefined && fromSeq > 0 && !page.hasMore
++      && observation.windowFloorAuthoritative !== true,
++  }
++}
++
++/**
++ * Convert a borrowed observation to one page without acquiring or retaining it.
++ * @param observation - exact read cut owned by the caller.
++ * @param request - validated page window and optional inclusive cut.
++ * @returns a chronological page at the requested cut.
++ */
++export function history(observation: SessionObservation, request: Omit<SessionPageRequest, 'address'> & { readonly maxMessages: number }): SessionEventsPage {
++  return historyPage(observation, request).page
+ }
+ 
+ /**
+diff --git a/packages/api/session-controller/src/web/controller.ts b/packages/api/session-controller/src/web/controller.ts
+index 7e849e4cca..1a347d4e5f 100644
+--- a/packages/api/session-controller/src/web/controller.ts
++++ b/packages/api/session-controller/src/web/controller.ts
+@@ -5,9 +5,10 @@ import { remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
+ import type { SessionObservation } from '@deepseek-ai/dsh-session-query'
+ import type { HistoryController } from '../history/controller.ts'
+ import { addressId, rejectNotFound } from '../history.ts'
++import type { SessionReadWindow } from '../history.ts'
+ import { EventListener, ListenerBuffer } from '../history/listener.ts'
+-import { history, projections, resolveHistoryRequest, validateObservationAddress } from '../history/controller.ts'
+-import type { SessionFollowFrame, SessionFollowRequest } from '../types.ts'
++import { historyPage, projections, resolveHistoryRequest, validateObservationAddress } from '../history/controller.ts'
++import type { SessionEventsPage, SessionFollowFrame, SessionFollowRequest, SessionPageRequest } from '../types.ts'
+ 
+ /** Combines opening data and consumes transformed listener output from one queue. */
+ export class WebController {
+@@ -38,41 +39,97 @@ export class WebController {
+     using assistantListener = request.assistantStream === true
+       ? streams.bind(sessionId, signal, queue)
+       : undefined
+-    using observation = await this.historyController.usingObservation({ sessionId, projection: true }, signal)
+-      .catch((error: unknown) => {
+-        if (remoteErrorOf(error)?.code === 'session/not-found') rejectNotFound(request.address)
+-        throw error
+-      })
+-    validateObservationAddress(request.address, observation)
+-    let opening: SessionFollowFrame = {
+-      type: 'snapshot',
+-      header: { ...observation.header },
+-      projections: projections(observation),
+-      ...history(observation, spec),
+-    }
+-    listener.setCursor(opening.cursor)
+-    if (assistantListener !== undefined) {
+-      const { baseline: assistantStream, ordinal } = assistantListener.snapshot()
+-      opening = { ...opening, assistantStream }
+-      assistantListener.setOrdinalCut(ordinal)
+-    }
+-    // Increments come from the queue, so the opening ends this lease in every branch;
+-    // activation continues on its own retained lease. Promotion starts before the opening is
+-    // delivered, so a consumer that stops after the snapshot still gets the activation it asked for.
+-    if (request.activate === true && !signal.aborted
+-      && observation.header.origin !== 'subagent' && observation.source === 'prepared') {
+-      const promotion = observation.retain()
+-      observation[Symbol.dispose]()
+-      try {
+-        this.promote(promotion)
+-      } catch (error: unknown) {
+-        promotion[Symbol.dispose]()
+-        throw error
++    // The opening *is* one history page, so it is read like a first page: through a stored-event window
++    // and, being windowed, with projections served from the checkpoint row instead of folded from the log.
++    const window = await this.historyController.readWindow(spec, request.address, signal)
++    const reading = await this.openingReading(request, spec, window, signal)
++    let opening: SessionFollowFrame
++    {
++      // Increments come from the queue, so the opening ends this lease when the block does; activation
++      // continues on its own retained lease. Promotion starts before the opening is delivered, so a
++      // consumer that stops after the snapshot still gets the activation it asked for.
++      using observation = reading.observation
++      validateObservationAddress(request.address, observation)
++      opening = {
++        type: 'snapshot',
++        header: { ...observation.header },
++        projections: projections(observation),
++        ...reading.page,
++      }
++      listener.setCursor(opening.cursor)
++      if (assistantListener !== undefined) {
++        const { baseline: assistantStream, ordinal } = assistantListener.snapshot()
++        opening = { ...opening, assistantStream }
++        assistantListener.setOrdinalCut(ordinal)
++      }
++      if (request.activate === true && !signal.aborted
++        && observation.header.origin !== 'subagent' && observation.source === 'prepared') {
++        const promotion = observation.retain()
++        try {
++          this.promote(promotion)
++        } catch (error: unknown) {
++          promotion[Symbol.dispose]()
++          throw error
++        }
+       }
+-    } else {
+-      observation[Symbol.dispose]()
+     }
+     yield opening
+     yield* queue.items()
+   }
++
++  /**
++   * Read the opening page through a stored-event window, falling back to the complete log when it is cut.
++   *
++   * The window floor is an estimate (`maxMessages × EVENTS_PER_MESSAGE`): a page that needs events older
++   * than the window holds comes back `clipped`, and the complete log is read once and cut again, so the
++   * opening never depends on the guess. Without a window (no stored tail to anchor on) the read is the
++   * complete log as before.
++   * @param request - Session identity, page budget and assistant output.
++   * @param spec - validated request with an explicit message budget.
++   * @param window - stored-event window sized for this page, or undefined to read the complete log.
++   * @param signal - cancellation for the read.
++   * @returns the page and the lease it was cut from; the caller owns that lease.
++   */
++  private async openingReading(
++    request: SessionFollowRequest,
++    spec: SessionPageRequest & { readonly maxMessages: number },
++    window: SessionReadWindow | undefined,
++    signal: AbortSignal,
++  ): Promise<{ readonly observation: SessionObservation; readonly page: SessionEventsPage }> {
++    if (window !== undefined) {
++      using windowed = await this.read(request, window, signal)
++      const page = historyPage(windowed, spec)
++      // A windowed cut is usable only when it also carries this frame's baseline: an implementation that
++      // cannot serve one (`projectionMode: 'cache'`) is read complete instead of serving a frame without
++      // projections. `retain()` hands the cut past this block scope, whose `using` releases the read.
++      if (!page.clipped && windowed.projections !== undefined) {
++        return { observation: windowed.retain(), page: page.page }
++      }
++    }
++    const observation = await this.read(request, undefined, signal)
++    return { observation, page: historyPage(observation, spec).page }
++  }
++
++  /**
++   * Borrow one read for the opening, mapping absent Sessions to the address-specific error.
++   * @param request - Session identity whose opening is read.
++   * @param window - stored-event window, or undefined for the complete log.
++   * @param signal - cancellation for the read.
++   * @returns the lease; the caller disposes it.
++   */
++  private async read(
++    request: SessionFollowRequest,
++    window: SessionReadWindow | undefined,
++    signal: AbortSignal,
++  ): Promise<SessionObservation> {
++    return await this.historyController.usingObservation({
++      sessionId: addressId(request.address),
++      projection: true,
++      // A windowed read has no Session to fold, so its baseline comes from the stored checkpoint row.
++      ...window === undefined ? {} : { projectionMode: 'cache' as const, window },
++    }, signal).catch((error: unknown) => {
++      if (remoteErrorOf(error)?.code === 'session/not-found') rejectNotFound(request.address)
++      throw error
++    })
++  }
+ }
+diff --git a/packages/session-query/session-query/src/cold-read.ts b/packages/session-query/session-query/src/cold-read.ts
+index 5412ec4fe9..3bb8bf3930 100644
+--- a/packages/session-query/session-query/src/cold-read.ts
++++ b/packages/session-query/session-query/src/cold-read.ts
+@@ -29,18 +29,22 @@ export interface ColdSessionLog {
+  * @param persistence - the mounted persistence service.
+  * @param sessionId - the stored session to read.
+  * @param signal - optional cancellation for the open and read work.
++ * @param range - optional stored-event window (`fromSeq` inclusive, `toSeq` exclusive); omitted reads the whole log.
+  * @returns an adoptable seed in a caller-owned outer array, ready for in-place Session restoration.
+  */
+ export async function readColdSessionLog(
+   persistence: SessionPersistence,
+   sessionId: SessionId,
+   signal?: AbortSignal,
++  range?: { readonly fromSeq?: number; readonly toSeq?: number },
+ ): Promise<ColdSessionLog> {
+   const options = signal === undefined ? undefined : { signal }
++  const from = range?.fromSeq ?? 0
++  const to = range?.toSeq
+   const handle = await persistence.open(sessionId, 'read', options)
+   let read: SessionHandleReadResult
+   try {
+-    read = await handle.read(0, undefined, options)
++    read = await handle.read(from, to, options)
+   } catch (error: unknown) {
+     try {
+       await handle.close()
+@@ -51,11 +55,14 @@ export async function readColdSessionLog(
+   }
+   await handle.close()
+   const { events } = read
++  // A window that stops before the log end cannot judge the final turn: closers are only appended when the read
++  // reached the stored tail (`to === undefined`).
++  const atStoredTail = to === undefined
+   return {
+     eventState: read.eventState,
+     header: handle.header,
+     inheritedEventCount: handle.inheritedEventCount,
+-    persistedEventCount: SessionLogOffset(events.length),
+-    events: [...events, ...interruptedTurnClosers(events)],
++    persistedEventCount: SessionLogOffset(from + events.length),
++    events: atStoredTail ? [...events, ...interruptedTurnClosers(events)] : [...events],
+   }
+ }
+diff --git a/packages/session-query/session-query/src/observation.ts b/packages/session-query/session-query/src/observation.ts
+index 6f7a140af5..ed61d6db9c 100644
+--- a/packages/session-query/session-query/src/observation.ts
++++ b/packages/session-query/session-query/src/observation.ts
+@@ -39,6 +39,19 @@ export interface SessionObservation extends Disposable {
+   readonly revision?: SessionPersistenceRevision
+   /** Exact projection baseline at {@link cursor}, when the registry is mounted. */
+   readonly projections?: ProjectionSnapshot
++  /**
++   * Inclusive seq where {@link events} starts when the read was a window (`options.window`).
++   * Absent means {@link events} is the complete log from seq 0, as before. A windowed lease keeps
++   * {@link cursor} at the stored log head, so the cut matches a complete read of the same session.
++   */
++  readonly windowFromSeq?: SessionLogOffsetType
++  /**
++   * True when the window floor is an **authoritative** read boundary (a compaction segment start)
++   * rather than this read's own estimate: history below the floor is compacted away, so a page that
++   * stops at the floor has no older events — `hasMore: false` is the answer, not a page too small.
++   * Absent means the floor (if any) was chosen by the caller and stays advisory.
++   */
++  readonly windowFloorAuthoritative?: boolean
+   /**
+    * Retain the same immutable cut for another Host owner.
+    * @returns an independently disposable lease over this observation.
+@@ -50,8 +63,32 @@ export interface SessionObservation extends Disposable {
+ export interface SessionObservationOptions {
+   /** Optional cancellation while resolving a cold source. */
+   readonly signal?: AbortSignal
+-  /** Whether to compute every projection or leave projection state untouched. */
+-  readonly projectionMode?: 'all' | 'none'
++  /**
++   * Which projections this read serves: every one folded to the observation cut (`all`), none at all
++   * (`none`), or — for a windowed read only — the stored checkpoint row (`cache`).
++   *
++   * A window has no prepared Session to fold, so `cache` serves
++   * `sessionProjectionCache.cachedSnapshot(header)` instead: a zero-I/O view of the rows the last write
++   * path checkpointed, as stale as its `asOfSeq` but never wrong and never from another lifecycle. A read
++   * with neither `window` nor a usable row falls back to `all`: every other path has an exact baseline
++   * for the price of no extra stored read, so `cache` only changes what a windowed read costs.
++   */
++  readonly projectionMode?: 'all' | 'none' | 'cache'
++  /**
++   * Read only this stored-event window instead of the whole log (`toSeq` omitted reads to the tail).
++   * Omitted keeps the complete-log behavior byte for byte.
++   */
++  readonly window?: {
++    readonly fromSeq?: number
++    readonly toSeq?: number
++    /**
++     * Which floor this window may adopt. `estimate` (the default) keeps the caller's own start, so a
++     * pager still sees history the backend considers compacted and can page into it. `segment` lets the
++     * backend raise the start to a compaction segment boundary, which is what context-assembly reads
++     * want: nothing below that boundary is readable.
++     */
++    readonly floor?: 'estimate' | 'segment'
++  }
+ }
+ 
+ /**
+@@ -107,24 +144,38 @@ export class SessionObservationReader {
+     options: SessionObservationOptions = {},
+   ): Promise<SessionObservation> {
+     const { signal, projectionMode = 'all' } = options
++    // Only a windowed stored read can be served from the checkpoint row; every other read folds exactly.
++    const foldMode = projectionMode === 'none' ? 'none' : 'all'
+     for (;;) {
+       throwIfObservationAborted(signal)
+       const live = this.ctx.sessions.get(sessionId)
+-      if (live !== undefined) return this.live(live, projectionMode)
++      if (live !== undefined) return this.live(live, foldMode)
+       const persistence = this.ctx.get('sessionPersistence')
+       if (persistence === undefined) throw notFound(sessionId)
+ 
+       const snapshot = await this.statSource(persistence, sessionId, signal)
++      // A window is only worth reading when the stored tail is cheaply known: the lease then reports the
++      // log head as its cursor, so a windowed page carries the same cut as a complete one.
++      const eventCount = snapshot.eventCount
++      if (options.window !== undefined && eventCount !== undefined) {
++        const cached = projectionMode === 'cache' ? this.cachedProjection(snapshot.header) : undefined
++        // Without a checkpoint row a window cannot serve projections, so the read falls through to the
++        // complete log, which folds them: slower, always correct.
++        if (projectionMode !== 'cache' || cached !== undefined) {
++          const head = { ...snapshot, eventCount }
++          return await this.windowLease(persistence, sessionId, head, options.window, signal, cached)
++        }
++      }
+       const attachedDuringStat = this.ctx.sessions.get(sessionId)
+       if (attachedDuringStat !== undefined) {
+-        return this.live(attachedDuringStat, projectionMode)
++        return this.live(attachedDuringStat, foldMode)
+       }
+       let entry = this.cachedEntry(persistence.identity, sessionId, snapshot.revision)
+       if (entry === undefined) {
+         const loaded = await this.loadSource(persistence, sessionId, signal)
+         throwIfObservationAborted(signal)
+         const attached = this.ctx.sessions.get(sessionId)
+-        if (attached !== undefined) return this.live(attached, projectionMode)
++        if (attached !== undefined) return this.live(attached, foldMode)
+         // The handle marks persisted events as adoptable; synthetic closers
+         // are owned by this read, so the combined seed needs no copy.
+         const seed = loaded.events
+@@ -160,7 +211,7 @@ export class SessionObservationReader {
+ 
+       let projections: ProjectionSnapshot | undefined
+       try {
+-        projections = projectionMode === 'none' ? undefined : this.preparedProjections(entry)
++        projections = foldMode === 'none' ? undefined : this.preparedProjections(entry)
+       } catch (error: unknown) {
+         throw new SessionQueryError(
+           `failed to project session "${sessionId}": ${errorMessage(error)}`,
+@@ -201,15 +252,64 @@ export class SessionObservationReader {
+     persistence: SessionPersistence,
+     sessionId: SessionId,
+     signal: AbortSignal | undefined,
++    range?: { readonly fromSeq?: number; readonly toSeq?: number },
+   ): Promise<ColdSessionLog> {
+     try {
+-      return await readColdSessionLog(persistence, sessionId, signal)
++      return await readColdSessionLog(persistence, sessionId, signal, range)
+     } catch (error: unknown) {
+       throwIfObservationAborted(signal)
+       throw mapPersistenceFailure(sessionId, error)
+     }
+   }
+ 
++  /**
++   * Read one explicit window without preparing a Session: no log-wide validation, no projection fold.
++   *
++   * The cursor is the **log head** rather than the window end, so a windowed page reports the same cut
++   * a complete read would; `snapshot.eventCount` is what makes that knowable before the read.
++   * @param persistence - the mounted persistence service.
++   * @param sessionId - the stored session to read.
++   * @param snapshot - the stat result the window was requested against; its `eventCount` is required.
++   * @param window - stored-event range (`fromSeq` inclusive, `toSeq` exclusive).
++   * @param signal - optional cancellation.
++   * @param projections - checkpoint row served as this read's baseline, when the caller asked for one.
++   * @returns a lease over just that window.
++   */
++  private async windowLease(
++    persistence: SessionPersistence,
++    sessionId: SessionId,
++    snapshot: SessionPersistenceSnapshot & { readonly eventCount: number },
++    window: { readonly fromSeq?: number; readonly toSeq?: number },
++    signal: AbortSignal | undefined,
++    projections: ProjectionSnapshot | undefined,
++  ): Promise<SessionObservation> {
++    const loaded = await this.loadSource(persistence, sessionId, signal, window)
++    const head = snapshot.eventCount
++    const cursor = head > 0 ? SessionSeq(head - 1) : -1
++    const events = Object.freeze(loaded.events)
++    const from = SessionLogOffset(window.fromSeq ?? 0)
++    // TODO: once the session-rdb segment table exposes a read face, a caller that knows the
++    // compacted segment may prepare a windowed Session here with `baseSeq: segment.endSeq + 1`
++    // instead of returning a bare lease, so context assembly folds only the retained tail.
++    // Until then a window has no Session: `restore`/`hydrate` would need every checkpoint row.
++    function lease(): SessionObservation {
++      return {
++        source: 'prepared',
++        header: structuredClone(loaded.header),
++        inheritedEventCount: loaded.inheritedEventCount,
++        persistedEventCount: loaded.persistedEventCount,
++        events,
++        cursor,
++        revision: snapshot.revision,
++        ...projections === undefined ? {} : { projections },
++        windowFromSeq: from,
++        retain: lease,
++        [Symbol.dispose]: () => undefined,
++      }
++    }
++    return lease()
++  }
++
+   /** Return a still-valid cached entry and mark it most recently used. */
+   private cachedEntry(
+     persistenceIdentity: symbol,
+@@ -285,7 +385,7 @@ export class SessionObservationReader {
+ 
+   private live(
+     session: Session,
+-    projectionMode: NonNullable<SessionObservationOptions['projectionMode']>,
++    projectionMode: 'all' | 'none',
+   ): SessionObservation {
+     // The cut is the log length now. The log only appends, so the prefix
+     // below `seq` is the same array whenever a consumer first reads `events`.
+@@ -326,6 +426,15 @@ export class SessionObservationReader {
+     return lease()
+   }
+ 
++  /**
++   * Serve projections from the stored checkpoint row without reading the log.
++   * @param header - stored Session header; the lifecycle witness this face matches on.
++   * @returns the checkpointed block, or undefined when no row exists for this lifecycle.
++   */
++  private cachedProjection(header: SessionHeader): ProjectionSnapshot | undefined {
++    return this.ctx.get('sessionProjectionCache')?.cachedSnapshot(header)
++  }
++
+   private preparedProjections(entry: PreparedEntry): ProjectionSnapshot | undefined {
+     const registry = this.ctx.get('sessionProjections')
+     if (registry === undefined) return undefined

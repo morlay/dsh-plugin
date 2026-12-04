@@ -1,0 +1,25 @@
+diff --git a/packages/client/ui-primitives/src/client/Menu.tsx b/packages/client/ui-primitives/src/client/Menu.tsx
+index 9a359960fc..b02179a4bc 100644
+--- a/packages/client/ui-primitives/src/client/Menu.tsx
++++ b/packages/client/ui-primitives/src/client/Menu.tsx
+@@ -303,6 +303,11 @@ export function Menu({ open, anchor, items = [], children, submenuBackLabel, sel
+   const positioned = !portal || anchorRef === undefined || externalAnchor !== null
+   // External refs can attach after this component or replace their element
+   // without changing ref identity. Publish the anchor after all refs commit.
++  // The publish is a state write, so the effect declares its dependencies: an
++  // absent array re-ran it after every render and turned the write into
++  // `Maximum update depth exceeded` wherever Menu stays mounted (a composer
++  // trigger that never unmounts). `anchorName` derives from `menuId`, so it
++  // changes only when that id does.
+   useEffect(() => {
+     if (!open || !portal || anchorRef === undefined) {
+       setExternalAnchor(null)
+@@ -315,7 +320,7 @@ export function Menu({ open, anchor, items = [], children, submenuBackLabel, sel
+     const priority = element.style.getPropertyPriority('anchor-name')
+     element.style.setProperty('anchor-name', anchorName)
+     return () => { element.style.setProperty('anchor-name', previous, priority) }
+-  })
++  }, [open, portal, anchorRef, anchorName])
+   useEffect(() => {
+     if (!open || !portal || exiting !== undefined) return
+     const currentAnchor = (): HTMLElement | null => returnFocus?.() ?? (anchorRef === undefined ? rootRef.current : anchorRef.current)
