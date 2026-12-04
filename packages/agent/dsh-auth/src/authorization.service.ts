@@ -2,7 +2,7 @@
 import { AuthorizationService } from "@deepseek-ai/dsh-authorization";
 import { Injectable, inject, type Context } from "@morlay/zephyr";
 import { fromCordis } from "@morlay/zephyr/compat";
-import { Authorization } from "./contract/authorization.contract.ts";
+import { Authorization } from "@morlay/dsh-auth/contract";
 import { Credentials } from "@morlay/zephyr-app";
 
 @Injectable()

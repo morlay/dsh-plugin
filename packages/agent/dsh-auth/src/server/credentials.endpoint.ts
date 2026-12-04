@@ -2,13 +2,12 @@
 //
 // 与上游 `CredentialsController` 的三条 wire 义务对齐：批量读的**字段投影**（只带 `CredentialInfo`
 // 声明的字段）、引用名语法、以及「没有任何读取路径回传密钥值」。
-import { credentialRef } from "../index.ts";
+import { credentialRef } from "@morlay/dsh-auth";
 import type { CredentialInfo } from "@deepseek-ai/dsh-credentials";
 import { Credentials } from "@morlay/zephyr-app";
-import { inject, type OnDispose, type OnInit } from "@morlay/zephyr";
-import { RemoteHandlers } from "@morlay/zephyr-app";
-import { RemoteGroup, registerRemoteGroup } from "@morlay/zephyr-app/remote";
-import { CredentialsEndpoint } from "../endpoint/credentials-endpoint.ts";
+import { inject } from "@morlay/zephyr";
+import { RemoteGroup } from "@morlay/zephyr-app/remote";
+import { CredentialsEndpoint } from "@morlay/dsh-auth/endpoint";
 
 /** 一次 `describe` 的扇出上限（上游同值：`credentials.ts:36`）。 */
 const MAX_DESCRIBE_REFS = 64;
@@ -47,21 +46,9 @@ function checkedRefs(refs: readonly string[]): readonly string[] {
 }
 
 /** `credentials` 组的宿主实现。 */
-@RemoteGroup({ name: "credentials" })
-export class CredentialsEndpointDefault extends CredentialsEndpoint implements OnInit, OnDispose {
-  private readonly handlers = inject(RemoteHandlers);
-
+@RemoteGroup()
+export class CredentialsEndpointDefault extends CredentialsEndpoint {
   private readonly credentials = inject(Credentials);
-
-  private stop = (): void => {};
-
-  onInit(): void {
-    this.stop = registerRemoteGroup(this.handlers, this);
-  }
-
-  onDispose(): void {
-    this.stop();
-  }
 
   override async describe(refs: string[]): Promise<Record<string, CredentialInfo>> {
     const checked = checkedRefs(refs);

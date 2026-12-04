@@ -10,7 +10,7 @@ import { describe, expect, test, type AppEnvFixture } from "@morlay/zephyr-app/t
 import { AppEnv } from "@morlay/zephyr-app";
 import { vi } from "vitest";
 import { Credentials, RemoteHandlers } from "@morlay/zephyr-app";
-import { RemoteHandlersDefault } from "@morlay/zephyr-app";
+import { RemoteHandlersDefault, provideRemoteGroups } from "@morlay/zephyr-app";
 import { Authorization, credentialRef } from "../index.ts";
 import { provideAuth } from "../server/index.ts";
 // `Authorization` 没有模块覆盖（本应用的授权消费方还没装）：装配面只能显式列这一行。
@@ -27,6 +27,7 @@ async function boot(
       ...provideAuth(),
       AuthorizationDefault,
       RemoteHandlersDefault,
+      ...provideRemoteGroups(),
     ],
     timeoutMs: 10_000,
   });

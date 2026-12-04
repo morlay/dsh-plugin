@@ -6,7 +6,7 @@ import { DeepSeekAuth } from "@deepseek-ai/dsh-deepseek-auth";
 import { inject, Injectable, type Context } from "@morlay/zephyr";
 import { fromCordis } from "@morlay/zephyr/compat";
 import { Credentials } from "@morlay/zephyr-app";
-import { DeepSeekAuthToken } from "./contract/deepseek-auth.contract.ts";
+import { DeepSeekAuthToken } from "@morlay/dsh-auth/contract";
 
 @Injectable()
 export class DeepSeekAuthDefault extends fromCordis(DeepSeekAuthToken, DeepSeekAuth) {
