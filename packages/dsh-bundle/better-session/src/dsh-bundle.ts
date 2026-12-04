@@ -14,7 +14,12 @@ import { dshHomePath } from "@deepseek-ai/dsh-home-paths";
 import { SessionPersistenceRdb, type RdbConfig } from "@morlay/session-rdb";
 import { bootstrapApplication, configure, type Context, type ProviderEntry } from "@morlay/zephyr";
 import { provideBetterSession, provideSessionBalance } from "@morlay/session-rdb/server";
-import { AppEnvDefault, provideAppEnv, RemoteHandlersDefault } from "@morlay/zephyr-app";
+import {
+  AppEnvDefault,
+  provideAppEnv,
+  provideRemoteGroups,
+  RemoteHandlersDefault,
+} from "@morlay/zephyr-app";
 
 /**
  * 本行的配置：会话落盘后端的方言与连接参数。
@@ -29,6 +34,8 @@ const providers = (config?: Config): readonly ProviderEntry[] => [
   // 部署参数是 dsh 的 home（DSH_HOME）：值由装配层给，AppEnv 自己不去读环境变量。
   ...provideAppEnv(configure(AppEnvDefault, { dataDir: dshHomePath(), profileDir: dshHomePath() })),
   RemoteHandlersDefault,
+  // remote 组的装载入口（紧跟路由表）：本 bundle 的行里带 `@RemoteGroup` 声明的那些由它统一注册。
+  ...provideRemoteGroups(),
   // 行配置是调用方的 feature（`configure(实现类, patch)`），不是清单的事。
   // 空分支的适用面只剩两类：仓内直接调 `providers()`（用例）、以及行没有 config 的装配——
   // dsh 形态不是这两类：`rows` 的 insert 行带着默认值，Loader 每次都把那份 config 传进来。
@@ -62,7 +69,7 @@ export const inject: readonly string[] = [
 export async function apply(ctx: Context, config?: Config): Promise<() => Promise<void>> {
   // 多行装配：行与行之间的服务互相可见（令牌表 + 依赖序），并且挂在宿主传入的 ctx 上——
   // dispose 只拆本次装配，不销毁宿主的 ctx。
-  const app = await bootstrapApplication({ providers: providers(config), ctx: ctx as never });
+  const app = await bootstrapApplication({ providers: providers(config), ctx });
   return async () => {
     await app.dispose();
   };

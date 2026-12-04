@@ -7,7 +7,8 @@
 // 否则 fiber 永远 PENDING（比报错更难查）。两条判据合起来才是完整的。
 //
 // 与 `dsh-bundle/dsh-session-mode-profile` 的同名判据同族；用 `clientProviders()` 保证「测试 = 发布线」。
-import { tokenMetaOf } from "@morlay/zephyr";
+import { tokenMetaOf, type ProviderEntry } from "@morlay/zephyr";
+import { providedOf } from "./support/providers.ts";
 import { describe, expect, test } from "@morlay/zephyr/testing";
 import { mountBundleAlone } from "@morlay/zephyr-app/testing";
 import { clientProviders, inject } from "../dsh-bundle.client.ts";
@@ -35,14 +36,13 @@ const UPSTREAM_CLIENT_SERVICES = [
  * @param providers - `clientProviders()` 的返回值。
  * @returns 服务名集合。
  */
-function selfProvidedNames(providers: readonly unknown[]): string[] {
+function selfProvidedNames(providers: readonly ProviderEntry[]): string[] {
   const names: string[] = [];
   for (const entry of providers) {
-    const impl =
-      typeof entry === "function" ? entry : (entry as { provide?: unknown } | null)?.provide;
+    const impl = providedOf(entry);
     if (typeof impl !== "function") continue;
     try {
-      names.push(tokenMetaOf(impl as never).name);
+      names.push(tokenMetaOf(impl).name);
     } catch {
       // 没有令牌元数据的条目（值 / 工厂条目）不产生服务名。
     }

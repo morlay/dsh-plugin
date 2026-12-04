@@ -21,8 +21,9 @@
 // 与 `self-sufficiency.spec.ts` 同族：清单同样取 `clientProviders()`，测试与发布线装的是同一个东西。
 import { bootstrapApplication } from "@morlay/zephyr";
 import { describe, expect, test } from "@morlay/zephyr/testing";
-import { Locale, Slots, provideRenderer } from "@morlay/zephyr-app/client";
+import { Locale, Slots, provideRenderer, registerAtRuntime } from "@morlay/zephyr-app/client";
 import { apply as clientApply, inject } from "../dsh-bundle.client.ts";
+import { requireContext } from "./support/context.ts";
 
 /** 宿主根 ctx（`bootstrapApplication` 的产物）：行装上去的那个面。 */
 type HostCtx = Awaited<ReturnType<typeof bootstrapApplication>>["ctx"];
@@ -109,15 +110,20 @@ function upstreamService(name: string, value: unknown) {
   };
 }
 
+/** 一条空的占位组件（本 spec 只看账本与条目身份，不渲染）。 */
+const Blank = (): null => null;
+
 /**
  * 按生产声明方的形状声明本 bundle 要用到的三个位置。
  *
- * 形状照抄声明方（`ui-chat` 的 chat 视图 `children`；`ui-layout` 的 `main` / `sidebar.panellist`）：
- * 上游没有 `registerDynamic`，「key 只有运行时才知道」的注册也走 `register`，这里用 `as never` 收窄。
+ * 形状照抄声明方（`ui-chat` 的 chat 视图 `children`；`ui-layout` 的 `main` / `sidebar.panellist`），
+ * 走框架为「位置名只有运行期才知道」准备的适配口（`registerAtRuntime`：内部核形状，调用点不断言）。
+ * 这三个位置不归本包所有：它们的 `inject` 面由声明它们的上游行给，我们只是先声明出来。
  * @param slots - 宿主注册表。
  */
 function declareUpstreamPositions(slots: Slots): void {
-  slots.register(
+  registerAtRuntime(
+    slots,
     {
       name: "root",
       children: {
@@ -125,8 +131,8 @@ function declareUpstreamPositions(slots: Slots): void {
         main: { kind: "keyed", scope: "root" },
         "sidebar.panellist": { kind: "list", scope: "root" },
       },
-    } as never,
-    (() => null) as never,
+    },
+    Blank,
   );
 }
 
@@ -136,12 +142,9 @@ function declareUpstreamPositions(slots: Slots): void {
  * @returns 位置 → 条目身份，按注册顺序。
  */
 function entriesByPosition(slots: Slots): Record<string, (string | undefined)[]> {
+  // `entries(key: string)` 在投影契约上已经放宽到运行期 key（`Slots` 的 `Key`），条目就是上游的 `StoredEntry`。
   const of = (name: string): (string | undefined)[] =>
-    (
-      slots.entries(name as never) as readonly {
-        readonly options?: { readonly key?: string; readonly id?: string };
-      }[]
-    ).map((entry) => entry.options?.key ?? entry.options?.id);
+    slots.entries(name).map((entry) => entry.options.key ?? entry.options.id);
   return {
     "conversation.chat.node": of("conversation.chat.node"),
     main: of("main"),
@@ -179,8 +182,8 @@ describe("上游换实现时本 bundle 的 client 行重挂", () => {
       const ours = host.ctx.plugin({
         name: "@morlay/better-session",
         inject: [...inject],
-        // cordis 把行 ctx 交给插件；`bootstrapApplication` 要我们的面，收窄与 `dsh-bundle.client.ts` 同一处。
-        apply: (ctx: HostCtx) => clientApply(ctx as never),
+        // cordis 把行 ctx 交给插件：运行期就是本仓 `Context` 的那个对象，按形状判一次再交进去。
+        apply: (ctx: HostCtx) => clientApply(requireContext(ctx, "行 ctx")),
       });
       await ours;
 

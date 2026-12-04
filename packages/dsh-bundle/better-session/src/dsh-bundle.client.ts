@@ -35,7 +35,7 @@ export const inject: readonly string[] = [
 ];
 
 export async function apply(ctx: Context): Promise<() => Promise<void>> {
-  const app = await bootstrapApplication({ providers: clientProviders(), ctx: ctx as never });
+  const app = await bootstrapApplication({ providers: clientProviders(), ctx });
   return async () => {
     await app.dispose();
   };
