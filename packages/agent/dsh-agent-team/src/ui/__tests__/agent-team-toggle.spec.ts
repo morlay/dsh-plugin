@@ -14,6 +14,8 @@
  * 那份 descriptor 的提供者登记），client 侧是真 `Remote`（`LocalRemote` 接 host 的执行面）。
  */
 import { type App } from "@morlay/zephyr";
+import type { ReactNode } from "react";
+import type { PropsRenderSlots } from "@deepseek-ai/dsh-client-ui-slots/client";
 import {
   ConfigFormsInMemory,
   provideLocale,
@@ -26,6 +28,18 @@ import { provideApiGateway, provideRemoteAccess, provideTypert } from "@morlay/z
 import { bootTwoSided, clientWithTransport } from "@morlay/zephyr-app/testing";
 import { describe, expect, test } from "@morlay/zephyr/testing";
 import { AgentTeamUi } from "../agent-team.ui.ts";
+
+/**
+ * 根位置的占据者：把三个位置声明出来（本 spec 不断它们的渲染结果，只断注册有没有发生）。
+ *
+ * props 只按 `shell.overlay` 收窄：它是这棵子树的最外层门（不渲染它，里面那层的注册不会跑）；
+ * 另外两个位置的声明由同一份 `children` 表给出。
+ * @param props - 根位置的 props（子位置的 `renderSlot` 由渲染器给）。
+ * @returns 子位置节点。
+ */
+function RootShell(props: PropsRenderSlots<"shell.overlay">): ReactNode {
+  return props.renderSlot("shell.overlay", {});
+}
 
 /** 等条件成立（槽位注册与上游 `ctx.inject` 都是异步的）。 */
 async function until(check: () => boolean, timeoutMs = 5_000): Promise<void> {
@@ -61,7 +75,8 @@ async function boot(): Promise<App> {
   //   位置不声明，里面那层 `conversation.input.model.options` 的注册根本不会跑；
   // - `conversation.input.model.options`：`ui-model-selection` 声明的菜单槽位（开关落在它下面）；
   // - `conversation.session.header.actions.subagent.footer`：任务板那一格（顺带钉它一起注册）。
-  // 上游没有 `registerDynamic`：`register` 就是「key 只有运行时才知道」的入口，`as never` 收窄。
+  // 根位置由本 spec 自己占（`RootShell` 只声明这三个位置）：`register` 收组件，不收「一个占位」——
+  // 组件要真消费声明的子位置，`RendersCheck` 才过。
   slots.register(
     {
       name: "root",
@@ -70,8 +85,8 @@ async function boot(): Promise<App> {
         "conversation.input.model.options": { kind: "list", scope: "session" },
         "conversation.session.header.actions.subagent.footer": { kind: "list", scope: "session" },
       },
-    } as never,
-    (() => null) as never,
+    },
+    RootShell,
   );
   return two.client;
 }
@@ -87,8 +102,8 @@ describe("模型菜单里的「启用智能体团队协作」开关", () => {
       "AgentTeamUi 必须自己 `$mount` 这组 descriptor（否则上游的 ctx.inject 永不触发）",
     ).toBeDefined();
     const slots = app.get(Slots);
-    await until(() => slots.entries("conversation.input.model.options" as never).length > 0);
-    const entries = slots.entries("conversation.input.model.options" as never) as readonly {
+    await until(() => slots.entries("conversation.input.model.options").length > 0);
+    const entries = slots.entries("conversation.input.model.options") as readonly {
       readonly options?: { readonly id?: string };
     }[];
     expect(

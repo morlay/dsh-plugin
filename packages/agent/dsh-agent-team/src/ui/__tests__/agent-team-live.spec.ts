@@ -22,6 +22,7 @@ import {
 } from "@morlay/dsh-session/server";
 import { SessionId } from "@morlay/dsh-session/endpoint";
 import { provideSessionPersistence } from "@morlay/dsh-session-persistence";
+import { provideSubprocess } from "@morlay/dsh-subprocess/server";
 import { provideShell } from "@morlay/dsh-shell/server";
 import { SandboxPolicyDefault, provideSandbox } from "@morlay/dsh-sandbox";
 import {
@@ -51,6 +52,20 @@ import { provideAgentTeamUi } from "../agent-team.provide.ts";
 
 const SESSION_ID = SessionId("team-live");
 
+/** `remote.agentTeams` 上本 spec 要调的那一面（按 descriptor 动态挂上去的 namespace）。 */
+interface AgentTeamsFace {
+  setEnabled(sessionId: string, enabled: boolean): Promise<{ ok: boolean }>;
+}
+
+/**
+ * 判一个值是不是 `remote.agentTeams` 那一面。
+ * @param value - 按名字读到的 namespace 面。
+ * @returns `setEnabled` 可调用时为 `true`。
+ */
+function isAgentTeamsFace(value: unknown): value is AgentTeamsFace {
+  return typeof value === "object" && value !== null && typeof Reflect.get(value, "setEnabled") === "function";
+}
+
 describe("智能体团队开关（真宿主 + 真浏览器半）", { timeout: 120_000 }, () => {
   test("浏览器调 remote.agentTeams.setEnabled 之后，宿主的 agentTeam 投影翻过来", async () => {
     const root = await mkdtemp(join(tmpdir(), "dsh-agent-team-live-"));
@@ -74,6 +89,7 @@ describe("智能体团队开关（真宿主 + 真浏览器半）", { timeout: 12
         { provide: AppEnv, useValue: createTestingAppEnv({ root: root }) },
         ...provideAgent(),
         ...provideAgentLoop(),
+        ...provideSubprocess(),
         ...provideShell(),
         ...provideSandbox(
           configure(SandboxPolicyDefault, { mode: "workspace-write", workspaceRoot: root }),
@@ -83,7 +99,7 @@ describe("智能体团队开关（真宿主 + 真浏览器半）", { timeout: 12
         ...provideAgentTeam(),
       ],
       timeoutMs: 60_000,
-    } as never);
+    });
     onTestFinished(() => host.dispose().catch(() => {}));
     const origin = `http://127.0.0.1:${String(host.get(WebServer).port)}`;
 
@@ -118,7 +134,7 @@ describe("智能体团队开关（真宿主 + 真浏览器半）", { timeout: 12
           ({
             openWebSocket: (path: string) =>
               new WebSocket(`${origin.replace(/^http/u, "ws")}${path}`),
-          }) as never,
+          }),
         (input, init) => fetch(`${origin}${new URL(String(input), origin).pathname}`, init),
       ),
     );
@@ -131,11 +147,10 @@ describe("智能体团队开关（真宿主 + 真浏览器半）", { timeout: 12
 
     // 浏览器半的 `AgentTeamUi` 自己 $mount 那份 descriptor：等 `remote.agentTeams` 真的发布出来。
     // `Remote` 契约不列 namespace（它们是按 descriptor 动态挂上去的）：按名字取那一面。
-    type AgentTeamsFace = {
-      setEnabled(sessionId: string, enabled: boolean): Promise<{ ok: boolean }>;
+    const agentTeamsOf = (): AgentTeamsFace | undefined => {
+      const face: unknown = Reflect.get(client.get(RemoteDefault), "agentTeams");
+      return isAgentTeamsFace(face) ? face : undefined;
     };
-    const agentTeamsOf = (): AgentTeamsFace | undefined =>
-      Reflect.get(client.get(RemoteDefault), "agentTeams") as AgentTeamsFace | undefined;
     await vi.waitFor(
       () => expect(agentTeamsOf(), "remote.agentTeams 要由 AgentTeamUi 挂上").toBeDefined(),
       { timeout: 30_000 },

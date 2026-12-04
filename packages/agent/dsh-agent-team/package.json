@@ -12,6 +12,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./server": "./src/server/index.ts",
+    "./endpoint": "./src/endpoint/index.ts",
     "./ui": "./src/ui/index.ts",
     "./package.json": "./package.json"
   },
@@ -24,6 +25,10 @@
       "./server": {
         "types": "./dist/server.d.mts",
         "default": "./dist/server.mjs"
+      },
+      "./endpoint": {
+        "types": "./dist/endpoint.d.mts",
+        "default": "./dist/endpoint.mjs"
       },
       "./ui": {
         "types": "./dist/ui.d.mts",
@@ -43,6 +48,8 @@
     "@morlay/zephyr-app": "workspace:^"
   },
   "devDependencies": {
+    "@morlay/dsh-subprocess": "workspace:^",
+    "@deepseek-ai/dsh-client-ui-slots": "workspace:^",
     "@morlay/dsh-agent": "workspace:^",
     "@morlay/dsh-agent-loop": "workspace:^",
     "@morlay/dsh-sandbox": "workspace:^",
@@ -50,7 +57,9 @@
     "@morlay/dsh-session-persistence": "workspace:^",
     "@morlay/dsh-shell": "workspace:^",
     "@morlay/session-mode": "workspace:^",
-    "@morlay/zephyr-app": "workspace:^"
+    "@morlay/zephyr-app": "workspace:^",
+    "react": "catalog:",
+    "vitest": "5.x"
   },
   "peerDependencies": {
     "@deepseek-ai/dsh-agent-team": "workspace:^",
