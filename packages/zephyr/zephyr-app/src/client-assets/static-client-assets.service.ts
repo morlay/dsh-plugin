@@ -5,10 +5,15 @@
 // 目录由装配面给（`configure(StaticClientAssets, { dir })`）：`AppEnv` 只放两种形态都成立的事实，
 // `client_modules/` 只有生产态才有。
 import { readFile, stat } from "node:fs/promises";
-import type { IncomingMessage, ServerResponse } from "node:http";
+
 import { extname, join, normalize, sep } from "node:path";
 import { Injectable } from "@morlay/zephyr";
-import { CLIENT_MODULES_PREFIX, ClientAssets } from "./client-assets.contract.ts";
+import {
+  CLIENT_MODULES_PREFIX,
+  ClientAssets,
+  type ClientAssetsRequest,
+  type ClientAssetsResponse,
+} from "./client-assets.contract.ts";
 
 /** 扩展名 → MIME。**只认产出里会出现的那些**，其余一律 404（不做八面玲珑的 MIME 表）。 */
 const MIME: Readonly<Record<string, string>> = {
@@ -66,7 +71,7 @@ export class StaticClientAssets extends ClientAssets {
    * @param res - 应答的对象。
    * @returns 已应答为 `true`；不归它（不存在 / 不认识的扩展名）为 `false`。
    */
-  async serve(req: IncomingMessage, res: ServerResponse): Promise<boolean> {
+  async serve(req: ClientAssetsRequest, res: ClientAssetsResponse): Promise<boolean> {
     const path = (req.url ?? "/").split("?")[0] ?? "/";
     const relative = this.relativeOf(path);
     if (relative === undefined) return false;

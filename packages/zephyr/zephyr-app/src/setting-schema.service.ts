@@ -11,6 +11,7 @@
 // 默认值树仍从序列化结果里读：视图的 `value` 是「schema 默认值 ⊕ base ⊕ 用户值」，默认值只有一个
 // home（schema 自己），不在这里再手写一份。
 import { Injectable } from "@morlay/zephyr";
+import { isRecord } from "@morlay/zephyr-app/contract";
 
 /** 一个可序列化的配置 schema（上游 `Config` 的形状）。 */
 export interface ConfigSchema {
@@ -112,12 +113,23 @@ export class SettingSchema {
  * @returns 默认值树；形状不认识时 `{}`。
  */
 function defaultsOf(schema: unknown): Record<string, unknown> {
-  const envelope = schema as { readonly uid?: unknown; readonly refs?: unknown } | null | undefined;
-  if (typeof envelope !== "object" || envelope === null) return {};
-  const refs = envelope.refs;
-  if (typeof refs !== "object" || refs === null) return {};
-  const root = (refs as Record<string, SchemaNode>)[String(envelope.uid)];
-  return root === undefined ? {} : fieldDefaults(root, refs as Record<string, SchemaNode>);
+  if (!isRecord(schema)) return {};
+  const refs = schema["refs"];
+  if (!isSchemaNodeTable(refs)) return {};
+  const root = refs[String(schema["uid"])];
+  return root === undefined ? {} : fieldDefaults(root, refs);
+}
+
+/**
+ * 序列化节点表的形状判据。
+ *
+ * `SchemaNode` 的成员**全是可选的**（`type?` / `meta?` / `dict?`），所以「每个值都是对象」就是它的全部
+ * 判据——再往下查就是把 `unknown` 当成已知形状读（那正是断言在干的事）。
+ * @param value - `schema.toJSON().refs`。
+ * @returns 能不能当节点表读。
+ */
+function isSchemaNodeTable(value: unknown): value is Record<string, SchemaNode> {
+  return isRecord(value) && Object.values(value).every((node) => isRecord(node));
 }
 
 /**

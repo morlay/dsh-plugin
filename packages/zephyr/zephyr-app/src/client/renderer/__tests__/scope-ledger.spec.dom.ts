@@ -6,7 +6,13 @@
 //
 // 座位那一段照真装配同形写（`rightbar` 槽 + 上游 `RightbarRoot` + 上游 `SidebarSessionViews`），
 // 唯一的替身是 `ISessions`：框架层不认识会话域（红线①），`retain()` 的产物只用它的 `ready` 与 `release()`。
-import type { SlotScopeAdapter } from "@deepseek-ai/dsh-client-ui-slots/client";
+import type {
+  SlotScopeAdapter,
+  StandardSourceBinding,
+} from "@deepseek-ai/dsh-client-ui-slots/client";
+import { registerAtRuntime } from "../slot-registration.ts";
+import { isObjectLike } from "../../shape.ts";
+import { slotsOfCtx } from "./support/ctx-slots.ts";
 import { SidebarSessionViews } from "@deepseek-ai/dsh-client-ui-sidebar-right/src/client/session-views.ts";
 import { RightbarRoot } from "@deepseek-ai/dsh-client-ui-sidebar-right/src/client/shell/RightbarRoot.tsx";
 import {
@@ -16,6 +22,7 @@ import {
   Injectable,
   type Context,
   type OnInit,
+  type ProviderEntry,
 } from "@morlay/zephyr";
 import { describe, expect, test } from "@morlay/zephyr/testing";
 import { onTestFinished, vi } from "vitest";
@@ -35,6 +42,29 @@ import {
   UiRenderer,
 } from "@morlay/zephyr-app/client";
 
+/** 座位视图构造参数（上游 `ISessions`）：框架层不认识会话域，这里只用到它的 `retain`。 */
+type SessionsFace = ConstructorParameters<typeof SidebarSessionViews>[0];
+
+/**
+ * 会话面的替身：判据是「`retain` 是函数」（本 spec 走到的最深处就是它）。
+ * @param value - 候选替身。
+ * @returns 能不能当 `ISessions` 用。
+ */
+function isSessionsFace(value: unknown): value is SessionsFace {
+  return isObjectLike(value) && typeof Reflect.get(value, "retain") === "function";
+}
+
+/**
+ * 造一份会话面替身。
+ * @param candidate - 候选（只给 `retain`）。
+ * @returns 上游 `ISessions` 面。
+ * @throws 形状不对。
+ */
+function sessionsOf(candidate: unknown): SessionsFace {
+  if (!isSessionsFace(candidate)) throw new TypeError("[spec] 会话替身缺 retain");
+  return candidate;
+}
+
 /** 在屏的那个会话。 */
 const SESSION = "scope-ledger-probe";
 
@@ -49,12 +79,7 @@ class ScopeLog {
 /** 一个能推 key 的 `session` 作用域源（等价于上游 `ui-session` 换选中会话）。 */
 @Injectable()
 class SessionScopeProbe implements OnInit {
-  private binding = { key: undefined, hooks: {}, keyedHooks: {}, props: {} } as {
-    key: string | undefined;
-    hooks: Record<string, never>;
-    keyedHooks: Record<string, never>;
-    props: Record<string, never>;
-  };
+  private binding: StandardSourceBinding = { key: undefined, hooks: {}, keyedHooks: {}, props: {} };
 
   private readonly listeners = new Set<() => void>();
 
@@ -84,7 +109,7 @@ class SessionScopeProbe implements OnInit {
       // 上游 `ui-session` 的 adapter 提供这一位（渲染器要求它，缺了渲染期就抛）；这一层不重排会话内容，直接透传。
       renderArea: (_binding, props) => props.children,
     };
-    (ctx as unknown as { slots: Slots }).slots.installScope("session" as never, adapter);
+    slotsOfCtx(ctx).installScope("session", adapter);
     this.log.after = this.scopes?.scopeOf("session");
   }
 
@@ -109,24 +134,28 @@ class RightbarSeatProbe implements OnInit {
 
   private readonly row = inject(SidebarRight);
 
-  private readonly views = new SidebarSessionViews({
-    retain: () => ({ ready: Promise.resolve(), release: () => {} }),
-  } as never);
+  // `SidebarSessionViews` 只读 `retain()` 的 `ready` 与 `release()`（框架层不认识会话域，红线①）：
+  // 替身按这一面造，形状判据见 `sessionsOf`。
+  private readonly views = new SidebarSessionViews(
+    sessionsOf({ retain: () => ({ ready: Promise.resolve(), release: () => {} }) }),
+  );
 
   onInit(): void {
-    this.row.mounted.subscribe(() => this.views.select(this.row.mounted.getSnapshot() as never));
-    this.views.select(this.row.mounted.getSnapshot() as never);
+    this.row.mounted.subscribe(() => this.views.select(this.row.mounted.getSnapshot()));
+    this.views.select(this.row.mounted.getSnapshot());
     this.slots.inject("rightbar", () =>
-      this.slots.register(
+      registerAtRuntime(
+        this.slots,
         {
           name: "rightbar",
           children: { "rightbar.session": { kind: "single", scope: "session" } },
           inject: () => ({
             hooks: { views: this.views.source },
-            mountView: (reference: never) => this.views.mount(reference),
+            mountView: (reference: Parameters<SidebarSessionViews["mount"]>[0]) =>
+              this.views.mount(reference),
           }),
-        } as never,
-        RightbarRoot as never,
+        },
+        RightbarRoot,
       ),
     );
   }
@@ -137,7 +166,7 @@ class RightbarSeatProbe implements OnInit {
  * @param extra - 用例自己追加的行（座位探针）。
  * @returns 装配结果与观测面。
  */
-async function boot(extra: readonly object[] = []) {
+async function boot(extra: readonly ProviderEntry[] = []) {
   onTestFinished(installMemoryStorage());
   const app = await bootstrapApplication({
     providers: [
@@ -151,7 +180,7 @@ async function boot(extra: readonly object[] = []) {
       ...extra,
     ],
     timeoutMs: 60_000,
-  } as never);
+  });
   // 每会话 store 的默认页由 `defaultSeed` 播种，它要求 guide 类型已注册（真装配里由座位行注册）。
   app.get(SidebarRightTabs).register({ id: "spec-guide", kind: "guide", title: () => "guide" });
   return {

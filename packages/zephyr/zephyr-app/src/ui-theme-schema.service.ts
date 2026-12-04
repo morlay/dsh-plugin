@@ -4,7 +4,9 @@
 // 本装配没有 profile，主题只装了浏览器半（`provideTheme`），所以 durable schema 由这一行注册。
 //
 // 不抄字段：默认值（`preference: "system"`、三项字号、三项字体 `''`）只有一个 home —— 上游 schema。
-// 视图的 `value` 就是从它算出来的默认层；缺了它，浏览器里 `normalizeFontFamily(undefined)` 会崩。
+// 视图的 `value` 就是从它算出来的默认层（`viewOf` 的 schema 默认 ⊕ base ⊕ 用户层）。缺了这次注册，设置服务面
+// 拿不出默认层——旧文档只写了 `preference` 时三个字体字段就没有值，浏览器侧 `ThemeRuntime.adopt` 读到的 section
+// 缺字段。补齐只能发生在**拥有 schema 的这一侧**：消费方的归一化不再收 `undefined`（上游原签名 `value: string`）。
 import {
   THEME_SETTINGS_NAMESPACE,
   ThemeSettingsSchema,

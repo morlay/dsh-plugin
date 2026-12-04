@@ -11,9 +11,11 @@
 //   （去掉 `agent` / `signal`）后投给浏览器，浏览器的 `ctx.remote.$on(...)` 返回值经 unary 端点
 //   `$events/result` 回到这里，再喂回那条 waterfall。
 import { API_REMOTE_FORWARDED_EVENTS } from "@deepseek-ai/dsh-api-remotes";
-import { carrierKeyOf, scopeTarget } from "@deepseek-ai/dsh-scope";
+// 框架侧复用上游走**源码子路径**（不引公开实现、不引上层包）：这两个纯函数只在这里用到。
+import { carrierKeyOf, scopeTarget } from "@deepseek-ai/dsh-scope/src/index.ts";
 import { homedir } from "node:os";
 import { inject, Injectable, Logger, type Context } from "@morlay/zephyr";
+import { isObjectLike, isRecord, propertyOf } from "@morlay/zephyr-app/contract";
 import { TypertGateway } from "../typert/gateway.contract.ts";
 import { RemoteQuestions, type ScopedAgentRef } from "./remote-questions.contract.ts";
 
@@ -21,6 +23,31 @@ import { RemoteQuestions, type ScopedAgentRef } from "./remote-questions.contrac
 interface ScopedAgent {
   readonly id: string;
   readonly ctx: object;
+}
+
+/**
+ * 请求上的 agent（转发事件必须**直接**带它：上游用它做归属校验）。
+ *
+ * 判据就是 `ScopedAgent` 的两个必填成员（`id` 字符串 + 对象形的 `ctx`）：缺一个就当没带。
+ * @param request - 上游递进来的请求面。
+ * @returns agent 面，或 `undefined`。
+ */
+function agentOf(request: unknown): ScopedAgent | undefined {
+  const agent = propertyOf(request, "agent");
+  return isScopedAgent(agent) ? agent : undefined;
+}
+
+/**
+ * `ScopedAgent` 的形状判据。
+ * @param value - 反射读到的值。
+ * @returns 是不是 agent 面。
+ */
+function isScopedAgent(value: unknown): value is ScopedAgent {
+  return (
+    isObjectLike(value) &&
+    typeof Reflect.get(value, "id") === "string" &&
+    isObjectLike(Reflect.get(value, "ctx"))
+  );
 }
 
 /** 一条要答复的请求，交给 gateway 的那份记录。 */
@@ -88,7 +115,7 @@ class ForwardQueue {
    * @param signal - 这次登记的寿命。
    * @returns 帧序列。
    */
-  async *iterate(signal: AbortSignal): AsyncGenerator<unknown> {
+  async *iterate(signal: AbortSignal): AsyncGenerator {
     const abort = (): void => this.end(signal.reason);
     signal.addEventListener("abort", abort, { once: true });
     try {
@@ -169,19 +196,23 @@ export class RemoteEventsSource extends RemoteQuestions {
     const disposers = API_REMOTE_FORWARDED_EVENTS.map((entry) => {
       const event = entry.event;
       if (entry.mode === "emit") {
-        return ctx.on(event, ((...args: readonly unknown[]) => {
+        return ctx.on(event, (...args: unknown[]): void => {
           const frame: EmitDispatch = { type: "emit", event, args };
           queue.push(frame);
-        }) as never);
+        });
       }
-      return ctx.on(event, function (
+      // `this` 是上游派发时的 scope carrier：显式声明成 `unknown`（它是 waterfall 的 thisArg，不是我们的面）。
+      return ctx.on(event, function forwardScopedEvent(
         this: unknown,
         request: unknown,
         next: () => unknown,
       ): unknown {
         const carrier = carrierKeyOf(this);
         if (carrier === undefined) return next();
-        const agent = (request as { readonly agent?: ScopedAgent }).agent;
+        // 请求面是上游 waterfall 递进来的：要的两个成员（`agent` 与「可按 key 读」）先判再读。
+        if (!isRecord(request))
+          throw new TypeError(`forwarded scoped event ${event} must carry its Agent directly`);
+        const agent = agentOf(request);
         if (agent === undefined || agent !== carrier) {
           throw new TypeError(`forwarded scoped event ${event} must carry its Agent directly`);
         }
@@ -201,7 +232,7 @@ export class RemoteEventsSource extends RemoteQuestions {
           event,
           // gateway 自己按 `source.context.subject` 投影（它还要用 `request.agent` 做归属校验），
           // 这里交**原始请求**，不要提前把 `agent` 抹掉。
-          request: request as Record<string, unknown>,
+          request,
           context: { value: agent.ctx, subject: agent, agentId: agent.id },
           resolve: (outcome) => {
             if (outcome.kind === "result") {
@@ -214,10 +245,10 @@ export class RemoteEventsSource extends RemoteQuestions {
         };
         if (!queue.push(dispatch)) void delegate();
         return settled.promise;
-      } as never);
+      });
     });
     return {
-      async *[Symbol.asyncIterator](): AsyncGenerator<unknown> {
+      async *[Symbol.asyncIterator](): AsyncGenerator {
         try {
           yield* queue.iterate(signal);
         } finally {

@@ -64,7 +64,7 @@ function clientOf(port: number) {
     () =>
       ({
         openWebSocket: (path: string) => new WebSocket(`${origin.replace(/^http/u, "ws")}${path}`),
-      }) as never,
+      }),
     fetchOf,
   );
 }

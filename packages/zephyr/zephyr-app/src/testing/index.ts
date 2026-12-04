@@ -7,6 +7,8 @@
 // 有的名字在装配期变成 `undefined`。清单 = 测试实际用到的那些（`grep` 生成，不手写猜测）。
 export { ApiGatewayDefault } from "../api-gateway/api-gateway.service.ts";
 export { provideApiGateway } from "../api-gateway/provide.ts";
+export { RemoteGroupsDefault } from "../api-remotes/remote-groups.service.ts";
+export { provideRemoteGroups } from "../api-remotes/provide.ts";
 export { provideMuxServer } from "../api-gateway/provide.ts";
 export { AppEnv, type AppEnvValues } from "../app-env/app-env.contract.ts";
 export { AppEnvDefault } from "../app-env/app-env.service.ts";

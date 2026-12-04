@@ -11,6 +11,7 @@ import { bootstrapApplication, inject, Injectable } from "@morlay/zephyr";
 import { describe, expect, test } from "@morlay/zephyr/testing";
 import type { ReactNode } from "react";
 import { vi } from "vitest";
+import { registerAtRuntime } from "../slot-registration.ts";
 import { Slots } from "../slots.contract.ts";
 import { provideAbsentScope } from "../../../testing/absent-scope.ts";
 import { provideRenderer } from "../slots.provide.ts";
@@ -63,13 +64,14 @@ async function boot(tag: string) {
     timeoutMs: 10_000,
   });
   const slots = app.get(Slots);
-  slots.register(
+  registerAtRuntime(
+    slots,
     {
       name: "root",
       id: `probe-shell-${tag}`,
       children: { "probe.area": { kind: "single", scope: "root" } },
-    } as never,
-    Shell as never,
+    },
+    Shell,
   );
   const unmount = app.get(UiRenderer).mount(container);
   return { app, slots, container, unmount };

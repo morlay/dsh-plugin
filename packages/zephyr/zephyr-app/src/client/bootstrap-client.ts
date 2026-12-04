@@ -60,8 +60,8 @@ export async function bootstrapClient(options: BootstrapClientOptions): Promise<
   // 未捕获错误的**长期观测**：`pageerror` 只给 message，栈要靠这里打出来。
   // 组件树里异步回调抛的错不会走 `console.error`，没有这一条就只能看到一句干巴巴的消息。
   window.addEventListener("error", (event) => {
-    const error = event.error as Error | undefined;
-    console.error("[dsh] 未捕获错误：", error ?? event.message);
+    // `event.error` 在浏览器里就是抛出来的那个值（`any`）：原样打出去，不在这里替它猜类型。
+    console.error("[dsh] 未捕获错误：", event.error ?? event.message);
   });
   window.addEventListener("unhandledrejection", (event) => {
     console.error("[dsh] 未处理的 rejection：", event.reason);
@@ -109,10 +109,7 @@ export async function bootstrapClient(options: BootstrapClientOptions): Promise<
   // 公共调试钩子（不是临时探针）：自动化与人工排查从这里取容器与已解析的服务。
   // `app.get` 要 token 类而不是名字，所以这里直接把常用的几个实例一并给出。
   try {
-    (globalThis as { __dsh?: { app: App; remote: unknown } }).__dsh = {
-      app,
-      remote: app.get(Remote),
-    };
+    Reflect.set(globalThis, "__dsh", { app, remote: app.get(Remote) });
   } catch (error) {
     // 调试钩子拿不到 `Remote` 不该让整页挂掉：记一笔，页面照常。
     console.warn("[dsh] 调试钩子没能取到 Remote：", error);

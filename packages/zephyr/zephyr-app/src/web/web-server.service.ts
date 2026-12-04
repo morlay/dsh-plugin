@@ -6,13 +6,46 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { Duplex } from "node:stream";
 import { createGzip, type Gzip } from "node:zlib";
 import { inject, Injectable, Logger, type OnDispose, type OnInit } from "@morlay/zephyr";
+import { errnoCodeOf, isObjectLike, propertyOf } from "@morlay/zephyr-app/contract";
 import { Connection } from "../connection/contract.ts";
 import { trustRequestOf } from "../connection/connection.service.ts";
 import type { WebRoute, WebUpgradeRoute } from "./route.types.ts";
+import { ApiTiming, isApiTiming } from "./api-timing.service.ts";
 import { WebServer, type RegisteredRoute } from "./web-server.contract.ts";
 import { WebStartup } from "./web-startup.contract.ts";
 
 type FallbackHandler = (req: IncomingMessage, res: ServerResponse) => void | Promise<void>;
+
+/** 响应体的一块（handler 直接写 res 时能给的那几种）。 */
+type ResponseChunk = string | Buffer | Uint8Array;
+
+/**
+ * `res` 上被 gzip 包装接管的三个方法，按**本模块要的宽松签名**看。
+ *
+ * 放宽而不是收窄：`ServerResponse` 的重载方法接不住 `unknown[]`，而这里做的是「原样转发参数」，
+ * 所以只要能拿同一份参数调过去就够。`ServerResponse` 满足这份签名（形参放宽、返回同型）。
+ */
+interface ResponseMethods {
+  writeHead(...args: unknown[]): ServerResponse;
+
+  write(chunk: ResponseChunk, ...rest: unknown[]): boolean;
+
+  end(...args: unknown[]): ServerResponse;
+}
+
+/**
+ * `writeHead` 的实参里那个 headers 表的 `content-type`（两种写法都认）。
+ * @param headerArg - 实参里第一个对象（headers 表或 headers 数组）。
+ * @returns `content-type` 的值（没有就是空串，与原来 `?? ""` 同口径）。
+ */
+function contentTypeOf(headerArg: unknown): string {
+  const value = propertyOf(headerArg, "content-type") ?? propertyOf(headerArg, "Content-Type");
+  if (typeof value === "string") return value;
+  if (typeof value === "number") return String(value);
+  // headers 表里的一栏也可以是数组（多值头）：按 node 的口径拼成逗号分隔。
+  if (Array.isArray(value)) return value.filter((item) => typeof item === "string").join(", ");
+  return "";
+}
 
 interface HandlerEntry {
   readonly kind: "exact" | "prefix";
@@ -30,6 +63,22 @@ export class WebServerDefault extends WebServer implements OnInit, OnDispose {
   private readonly startup = inject(WebStartup);
 
   private readonly logger = inject(Logger);
+
+  /**
+   * 通道级的首字节 / total 计时（每个 HTTP 请求一行）。
+   *
+   * **可选注入**：`provideWeb()` 会装这一行，但有些装配（别的包的 spec、dev 的自建 web 行）直接列
+   * `WebServerDefault`；那时用自己造的一份——它无状态，行为一致。
+   */
+  private readonly providedTiming = inject.optional(ApiTiming);
+
+  /** 没有装配那一行时自己造一份（无状态，行为一致）。 */
+  private readonly ownTiming = new ApiTiming();
+
+  /** 首字节 / total 的计时面（装配给了就用装配那份；构造期拿到的是占位符，见 `isApiTiming`）。 */
+  private get apiTiming(): ApiTiming {
+    return isApiTiming(this.providedTiming) ? this.providedTiming : this.ownTiming;
+  }
 
   /** 宿主连接面：`auth: "required"` 的路由要靠它做准入。`optional` 是为了断开与 `connection` 行的环。 */
   private readonly connection = inject.optional(Connection);
@@ -127,15 +176,11 @@ export class WebServerDefault extends WebServer implements OnInit, OnDispose {
     this.host = this.startup.values.host ?? "127.0.0.1";
     const requestedPort = this.startup.values.port ?? 3080;
     const server = createServer((req, res) => {
-      // 访问日志的唯一 home：每个请求一行（方法 / 路径 / 状态 / 耗时）。dev 形态下它就是排查入口，
-      // 所以直接写 stdout（不受 logger 级别过滤）。
-      const startedAt = Date.now();
+      // 访问日志与首字节计时的**唯一 home**：每个请求恰好一行结构化记录（方法 / 路径 / 状态 / 耗时 /
+      // 正文大小 / 首字节），走 `LogSink`（默认 OTLP Logs JSON）。`404` 没有 handler 也照样有一行——
+      // 计时挂在通道上，不挂在 handler 上。
+      this.apiTiming.track(req, res);
       const path = pathOf(req);
-      res.on("finish", () => {
-        process.stdout.write(
-          `[web] ${req.method ?? "GET"} ${path} → ${res.statusCode} ${Date.now() - startedAt}ms\n`,
-        );
-      });
       void this.dispatch(gzipIfAcceptable(req, res), req).catch((error: unknown) => {
         // **500 不许静默**：以前这里只是 `res.end()`，正文空、日志无——真因（`connection.admit is not
         // a function`）就这么被藏了一轮。现在连路径一起落一条 error。
@@ -238,15 +283,16 @@ function gzipIfAcceptable(req: IncomingMessage, res: ServerResponse): ServerResp
   const accepts = (req.headers["accept-encoding"] ?? "").includes("gzip");
   if (!accepts) return res;
   let gzip: Gzip | undefined;
-  const writeHead = res.writeHead.bind(res) as (...args: unknown[]) => ServerResponse;
-  const write = res.write.bind(res) as (chunk: never, ...rest: never[]) => boolean;
-  const end = res.end.bind(res) as (...args: unknown[]) => ServerResponse;
+  // `res` 上那三个方法按**我们要的宽松签名**看一次：`writeHead` / `end` 是重载（`bind` 之后一个都接不住
+  // `unknown[]`），`write` 收的是 `string | Buffer | Uint8Array`。这是放宽（赋值即可，不需要断言）。
+  // **先把原件取下来再接管**：`res.writeHead` 等会儿就被换掉了，晚一步读到的是自己（无限递归）。
+  const raw: ResponseMethods = res;
+  const writeHead = raw.writeHead.bind(raw);
+  const write = raw.write.bind(raw);
+  const end = raw.end.bind(raw);
 
   res.writeHead = ((...args: unknown[]) => {
-    const headers = args.find((arg) => typeof arg === "object" && arg !== null) as
-      | Record<string, string | number | readonly string[]>
-      | undefined;
-    const contentType = String(headers?.["content-type"] ?? headers?.["Content-Type"] ?? "");
+    const contentType = contentTypeOf(args.find((arg) => isObjectLike(arg) && !Array.isArray(arg)));
     if (COMPRESSIBLE.test(contentType)) {
       res.setHeader("content-encoding", "gzip");
       res.removeHeader("content-length");
@@ -261,16 +307,16 @@ function gzipIfAcceptable(req: IncomingMessage, res: ServerResponse): ServerResp
         stream.destroy();
       });
       stream.on("data", (chunk: Buffer) => {
-        write(chunk as never);
+        write(chunk);
       });
       stream.on("end", () => {
         end();
       });
     }
     return out;
-  }) as ServerResponse["writeHead"];
+  });
 
-  res.write = ((chunk: never, ...rest: never[]) => {
+  res.write = ((chunk: ResponseChunk, ...rest: unknown[]) => {
     if (gzip !== undefined) {
       if (gzip.writableEnded || gzip.destroyed) return false;
       return gzip.write(chunk);
@@ -281,12 +327,13 @@ function gzipIfAcceptable(req: IncomingMessage, res: ServerResponse): ServerResp
   res.end = ((chunk?: unknown, ...rest: unknown[]) => {
     if (gzip !== undefined) {
       if (gzip.writableEnded || gzip.destroyed) return res;
-      if (chunk !== undefined) gzip.write(chunk as never);
+      // 只有字符串与二进制块能进 gzip 流（handler 事实上也只写这两种）；其余原样丢掉，不在这里抛。
+      if (typeof chunk === "string" || chunk instanceof Uint8Array) gzip.write(chunk);
       gzip.end();
       return res;
     }
     // eslint-disable-next-line no-undefined -- node 的 `end(chunk?, cb?)` 允许缺省
-    return end(...([chunk, ...rest] as unknown[]));
+    return end(chunk, ...rest);
   }) as ServerResponse["end"];
 
   return res;
@@ -334,7 +381,7 @@ async function listenWithFallback(
         server.listen(port, host);
       });
     } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
+      const code = errnoCodeOf(error);
       if (code !== "EADDRINUSE" || offset === MAX_OFFSET) throw error;
       onFallback(requested, port + 1);
     }

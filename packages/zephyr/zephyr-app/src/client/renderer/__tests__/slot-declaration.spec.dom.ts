@@ -9,6 +9,8 @@ import { Slot, SlotContribution, Slots, provideRenderer } from "@morlay/zephyr-a
 import { Injectable } from "@morlay/zephyr";
 import { describe, expect, test } from "@morlay/zephyr/testing";
 import { onTestFinished } from "vitest";
+import { registerAtRuntime } from "../slot-registration.ts";
+import { ctxOfApp } from "./support/ctx-slots.ts";
 
 /** 一条空的占位组件（本 spec 只看账本，不渲染）。 */
 const Blank = (): null => null;
@@ -45,13 +47,14 @@ async function boot(): Promise<{ app: App; slots: Slots }> {
 describe("位置声明与 inject 注册", () => {
   test("父行声明 children 后，子行的 `inject` 会就地注册", async () => {
     const { slots } = await boot();
-    const declared = slots.register(
-      { name: "root", children: { sidebar: { kind: "single", scope: "root" } } } as never,
-      Blank as never,
+    const declared = registerAtRuntime(
+      slots,
+      { name: "root", children: { sidebar: { kind: "single", scope: "root" } } },
+      Blank,
     );
 
     let registered = 0;
-    const undo = slots.inject("sidebar" as never, () => {
+    const undo = slots.inject("sidebar", () => {
       registered += 1;
       return () => {};
     });
@@ -70,15 +73,16 @@ describe("位置声明与 inject 注册", () => {
    * 功能静默缺失。这条诊断由 L2 补（它是绕过上游的那一层，也是唯一知道「这行声明了什么」的地方）。
    */
   test("L2 补的诊断：位置从没声明时，行卸载必须留下一条 warn（不静默）", async () => {
-    @Slot({ register: [{ at: "sidebar.workspaces", inject: true, component: Blank as never }] })
+    @Slot({ register: [{ at: "sidebar.workspaces", inject: true, component: Blank }] })
     class Waiting extends SlotContribution {}
 
     const { app } = await boot();
     const logged = app.get(Logger);
     expect(logged).toBeInstanceOf(RecordingLogger);
-    const mounted = await mountRow(app.ctx as never, Waiting);
+    if (!(logged instanceof RecordingLogger)) throw new Error("[spec] 日志替身没装上");
+    const mounted = await mountRow(ctxOfApp(app), Waiting);
     await mounted.dispose();
-    expect((logged as RecordingLogger).warns).toEqual([
+    expect(logged.warns).toEqual([
       expect.stringContaining('位置 "sidebar.workspaces" 从未被声明'),
     ]);
   });

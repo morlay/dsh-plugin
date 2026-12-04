@@ -23,6 +23,7 @@ export type {
   AssertCoveredStrict,
   AssertTrue,
   AssertWireFace,
+  ExtraWireMembers,
   MismatchedWireMembers,
   Unassignable,
   Uncovered,
@@ -51,10 +52,9 @@ export { ServeStatic } from "./web/serve-static.service.ts";
 export * from "./connection/contract.ts";
 export * from "./connection/client.contract.ts";
 export * from "./remote/remote.contract.ts";
-export * from "./api-remotes/remote-descriptor.contract.ts";
-// remote 的**装载机制**（按提供者登记的清单逐个 `$mount`）：它只认 `Remote` 的 `$mount`，
-// 是运行时事实，所以留在本包；开发运行时的路由装配是它的消费方。
-export { mountRemotes, type RemotesContext } from "./api-remotes/mount.ts";
+// remote 组的**唯一消费入口**：一个 `@RemoteGroup` 声明就够（执行面 + API 面各按自己那一半）。
+export { RemoteGroupsDefault } from "./api-remotes/remote-groups.service.ts";
+export { provideRemoteGroups } from "./api-remotes/provide.ts";
 export * from "./remote/remote-result.ts";
 export * from "./remote-access/remote-access.contract.ts";
 export * from "./typert/typert.contract.ts";

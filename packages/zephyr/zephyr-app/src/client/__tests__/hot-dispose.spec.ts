@@ -48,6 +48,7 @@ describe("HMR dispose 接线", { timeout: 10_000 }, () => {
       void resolve;
     }).then(() => {
       settled = true;
+      return undefined;
     });
     attachHotDispose(hot, () => pending);
     expect(() => fire(), "回调立刻返回，不抛").not.toThrow();

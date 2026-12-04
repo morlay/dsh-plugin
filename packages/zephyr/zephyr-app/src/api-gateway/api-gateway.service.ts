@@ -5,6 +5,7 @@ import type { ConnectionRpcResult } from "@deepseek-ai/dsh-client-connection";
 import { inject, Injectable, Logger, type Context } from "@morlay/zephyr";
 import { fromCordis } from "@morlay/zephyr/compat";
 import { Connection } from "../connection/contract.ts";
+import { isObjectLike } from "@morlay/zephyr-app/contract";
 import { RemoteAccess } from "../remote-access/remote-access.contract.ts";
 import { Typert } from "../typert/typert.contract.ts";
 import { TypertGateway, type InvokeRemoteRequest } from "../typert/gateway.contract.ts";
@@ -19,6 +20,30 @@ interface UpstreamRpcDispatch {
     signal: AbortSignal,
     peer: InvokeRemoteRequest["peer"],
   ): Promise<ConnectionRpcResult<unknown>>;
+}
+
+/**
+ * `mount` 的返回值 → 上游那一条私有分派面。
+ *
+ * 判据就是「`dispatchRpc` 在不在」——它不在的话 `$events/result` 永不结算，那是运行期静默错，
+ * 所以这里当场抛（文案与原来一致）。
+ * @param value - `mount` 的返回值。
+ * @returns 分派面。
+ * @throws 上游实例没有 `dispatchRpc`。
+ */
+function dispatchFaceOf(value: unknown): UpstreamRpcDispatch {
+  if (!isUpstreamRpcDispatch(value))
+    throw new Error("api-gateway: 上游实例没有 dispatchRpc，$events/result 无处结算");
+  return value;
+}
+
+/**
+ * 上游私有分派面的形状判据（`dispatchRpc` 在就算：它是这条面唯一被用到的成员）。
+ * @param value - `mount` 的返回值。
+ * @returns 是不是分派面。
+ */
+function isUpstreamRpcDispatch(value: unknown): value is UpstreamRpcDispatch {
+  return isObjectLike(value) && typeof Reflect.get(value, "dispatchRpc") === "function";
 }
 /**
  * 上游 `api/gateway` 的适配行。
@@ -71,10 +96,8 @@ export class ApiGatewayDefault extends fromCordis(TypertGateway, ApiGatewayPlugi
     // 载体入口补到**上游实例**上（装配器把令牌绑到它：`bindFace` 把契约值换成 `kFace`），
     // 所以注入方拿到的那份服务也有这一条。`dispatchRpc` 在上游是私有的，这里只做转发；
     // 答复进入 gateway 内部的 `remoteEventClients` 后，那条 waterfall 才会结算。
-    const upstream = mounted as UpstreamRpcDispatch | undefined;
-    if (upstream === undefined || typeof upstream.dispatchRpc !== "function") {
-      throw new Error("api-gateway: 上游实例没有 dispatchRpc，$events/result 无处结算");
-    }
+    // `mount` 的返回值是装配器给的 `unknown`：要的那一面（`dispatchRpc`）**当场上判据**，判不过就抛。
+    const upstream = dispatchFaceOf(mounted);
     Object.defineProperty(upstream, "dispatchWire", {
       value: async (
         endpoint: string,

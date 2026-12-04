@@ -7,6 +7,7 @@
 // 为什么逐个「拆掉消费者再重试」：`bootstrapApplication` 的预检在**第一个**缺提供者处就抛，一次只能看见一条，
 // 而诊断要的是完整清单。拆的是消费者（不是提供者），所以下一轮暴露的是另一条边，不是被掩盖的同一个错。
 import { bootstrapApplication, tokenMetaOf, type ProviderEntry } from "@morlay/zephyr";
+import { propertyOf } from "../client/shape.ts";
 
 /** 一条缺口：解析不到的服务名 + 需要它的行（消费者类名）。 */
 export interface AloneGap {
@@ -56,7 +57,8 @@ function providedNames(providers: readonly ProviderEntry[]): ReadonlySet<string>
  */
 function implOf(entry: ProviderEntry): Function | undefined {
   if (typeof entry === "function") return entry;
-  const provide = (entry as { readonly provide?: unknown }).provide;
+  // 值 / 工厂条目把实现类放在 `provide` 上：反射读一次，判过类型再用（条目形状是别人给的联合类型）。
+  const provide = propertyOf(entry, "provide");
   return typeof provide === "function" ? provide : undefined;
 }
 

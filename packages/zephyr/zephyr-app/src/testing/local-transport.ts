@@ -3,6 +3,7 @@
 // 与 `LocalRemote` 的分工：那个实现 `Remote`（上游组的注册表适配 + `remote.<ns>` 名字发布），
 // 这个实现 `RemoteTransport`（所有组的请求从这里出去）。两套装配里都由我们提供，语义一致。
 import { Injectable, type ProviderEntry } from "@morlay/zephyr";
+import { isRecord, propertyOf } from "../client/shape.ts";
 import { RemoteTransport } from "../client/remote/remote-transport.contract.ts";
 import type {
   RemoteInvocation,
@@ -36,10 +37,8 @@ function faceOf(faces: LocalRemoteFaces): RemoteTransportFace {
  * @returns 命名参数对象。
  */
 function argsOf(payload: object): Readonly<Record<string, unknown>> {
-  const args = (payload as { readonly args?: unknown }).args;
-  return typeof args === "object" && args !== null
-    ? (args as Readonly<Record<string, unknown>>)
-    : {};
+  const args = propertyOf(payload, "args");
+  return isRecord(args) ? args : {};
 }
 
 /** 进程内传输（测试 / 无 wire 的装配用）。 */

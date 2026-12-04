@@ -11,6 +11,7 @@ import type { ConnectionRpcHandlerResult, PeerScope } from "@deepseek-ai/dsh-cli
 import { inject, Injectable, Logger, type OnDispose, type OnInit } from "@morlay/zephyr";
 import { Connection } from "../connection/contract.ts";
 import { failureOf } from "../remote/remote-result.ts";
+import { isObjectLike, isRecord, propertyOf } from "@morlay/zephyr-app/contract";
 import {
   RemoteHandlers,
   type RemoteEventListener,
@@ -198,9 +199,19 @@ interface HostRpcChannel {
  */
 function hostRpcOf(connection: object): HostRpcChannel | undefined {
   const rpc: unknown = Reflect.get(connection, "rpc");
-  if (typeof rpc !== "object" || rpc === null) return undefined;
-  const intercept: unknown = Reflect.get(rpc, "intercept");
-  return typeof intercept === "function" ? (rpc as HostRpcChannel) : undefined;
+  return isHostRpcChannel(rpc) ? rpc : undefined;
+}
+
+/**
+ * 宿主侧 rpc 注册面的形状判据。
+ *
+ * `HostRpcChannel` 的成员全是可选方法（`intercept` / `handle`），所以「至少 `intercept` 是函数」就是它的
+ * 判据——再往下写就是把它当已知形状读了。
+ * @param value - 反射读到的 `connection.rpc`。
+ * @returns 是不是注册面。
+ */
+function isHostRpcChannel(value: unknown): value is HostRpcChannel {
+  return isObjectLike(value) && typeof Reflect.get(value, "intercept") === "function";
 }
 
 /**
@@ -213,7 +224,6 @@ function hostRpcOf(connection: object): HostRpcChannel | undefined {
  * @returns 命名参数。
  */
 function argsOf(payload: unknown): Readonly<Record<string, unknown>> {
-  const args: unknown =
-    typeof payload === "object" && payload !== null ? Reflect.get(payload, "args") : undefined;
-  return typeof args === "object" && args !== null ? (args as Record<string, unknown>) : {};
+  const args: unknown = propertyOf(payload, "args");
+  return isRecord(args) ? args : {};
 }

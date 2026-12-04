@@ -12,6 +12,8 @@
  */
 import { bootstrapApplication, type App } from "@morlay/zephyr";
 import type { InvokeRemoteRequest } from "../typert/gateway.contract.ts";
+import { propertyOf } from "../client/shape.ts";
+import { peerIdOf } from "./support/stand-ins.ts";
 import { AppEnv } from "@morlay/zephyr-app";
 import { describe, expect, test as base } from "@morlay/zephyr-app/testing";
 import {
@@ -63,8 +65,8 @@ const test = base.extend<GatewayFixtures>({
  */
 function ownerPeer(app: App): InvokeRemoteRequest["peer"] {
   return {
-    // 只有 `id` 是品牌类型（`dsh-brand`）：字面量在这里收窄一次，其余成员按类型检查。
-    id: "spec-peer" as InvokeRemoteRequest["peer"]["id"],
+    // 只有 `id` 是品牌类型（`dsh-brand`）：品牌在运行期就是字符串，转换收在 `peerIdOf` 一处。
+    id: peerIdOf("spec-peer"),
     ctx: app.ctx,
     principal: { kind: "owner" },
     interactions: "answer",
@@ -107,7 +109,7 @@ describe("api-gateway 装配面", { timeout: 20_000 }, () => {
       .catch((error: unknown) => ({
         ok: false,
         error: String(error),
-        stack: (error as Error).stack ?? "",
+        stack: typeof propertyOf(error, "stack") === "string" ? String(propertyOf(error, "stack")) : "",
       }));
     expect(outcome).toBeDefined();
     expect(outcome.ok, "最小栈里没有 SessionController：应当走通并如实失败").toBe(false);

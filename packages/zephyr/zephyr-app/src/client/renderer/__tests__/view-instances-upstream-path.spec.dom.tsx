@@ -20,6 +20,8 @@ import { provideRenderer } from "../slots.provide.ts";
 import { VIEW_INSTANCE_PROP, viewInstanceFace, viewInstanceFromProps } from "../view-instances.ts";
 import { SlotProvider, SlotView, SlotViewBase } from "../slot-view.tsx";
 import { Slots } from "../slots.contract.ts";
+import { registerAtRuntime } from "../slot-registration.ts";
+import { ctxOfApp } from "./support/ctx-slots.ts";
 
 /** 视图的注入依赖：用例据它判断渲染的是哪个装配的实例。 */
 @Injectable()
@@ -72,30 +74,32 @@ describe(
       try {
         const slots = app.get(Slots);
         // 根位置声明 `conversation.input.left`：`@SlotView` 的 `inject` 到此才落注册。
-        slots.register(
+        registerAtRuntime(
+          slots,
           {
             name: "root",
             id: "probe-shell",
             children: { "conversation.input.left": { kind: "list", scope: "root" } },
-          } as never,
-          Shell as never,
+          },
+          Shell,
         );
         // 注册必须真的落地（那是 inject face 能被撒出去的前提）。
         await vi.waitFor(
           () => {
             expect(
-              slots.entries("conversation.input.left" as never).length,
+              slots.entries("conversation.input.left").length,
               "视图必须注册进位置",
             ).toBe(1);
           },
           { timeout: 5_000, interval: 10 },
         );
         // **上游的挂载路径**：`buildRenderApp` + `createRoot`，**不包**任何 Provider。
-        const render = buildRenderApp({ ctx: { slots } as never });
+        // 上游 `buildRenderApp` 只读 `ctx.slots`：交本包的 ctx（同一份装配根），不再造一个假 ctx。
+        const render = buildRenderApp({ ctx: ctxOfApp(app) });
         const root = createRoot(container);
         root.render(
           createElement(function Root(): ReactNode {
-            return render() as ReactNode;
+            return render();
           }),
         );
         try {

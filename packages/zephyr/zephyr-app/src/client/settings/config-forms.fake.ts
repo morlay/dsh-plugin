@@ -12,28 +12,51 @@
 // 让它们返回空镜像，就是把「替身不知道」当成「文档里没有」——那正是这个替身要避免的那类静默。
 import { DeveloperToolsPreference } from "@deepseek-ai/dsh-client-ui-settings/src/client/developer-tools.ts";
 import type { DeveloperToolsSettings } from "@deepseek-ai/dsh-client-ui-settings/src/developer-tools-settings.ts";
+// 框架侧复用上游走**源码子路径**（不引公开实现、不引上层包）。
 import type {
   ConfigForm,
   ConfigFormSnapshot,
-  SettingsDescribeFace,
-} from "@deepseek-ai/dsh-client-ui-settings/client";
+} from "@deepseek-ai/dsh-client-ui-settings/src/client/config-form-types.ts";
+import type { SettingsDescribeFace } from "@deepseek-ai/dsh-client-ui-settings/src/client/settings-mirror.ts";
 import { Injectable } from "@morlay/zephyr";
 import { ConfigForms } from "./config-forms.contract.ts";
 
-/** 空配置快照（不可写）。 */
-const EMPTY: ConfigFormSnapshot<unknown> = Object.freeze({
-  status: "unavailable",
-  value: undefined,
-  base: undefined,
-  user: undefined,
-  revision: undefined,
-  writable: false,
-});
+/**
+ * 空配置快照（不可写），对任何 `T` 都是同一份：`value` 恒 `undefined`（= 没配过）。
+ *
+ * 写成泛型而不是 `ConfigFormSnapshot<unknown>`：后者在 `T` 上**不**可赋值给 `ConfigFormSnapshot<T>`，
+ * 消费方要窄类型时只能断言一次——而这里根本没有「窄类型里的值」，只有一个 `undefined`。
+ * @returns 空快照。
+ */
+function emptySnapshotOf<T>(): ConfigFormSnapshot<T> {
+  return Object.freeze({
+    status: "unavailable",
+    value: undefined,
+    base: undefined,
+    user: undefined,
+    revision: undefined,
+    writable: false,
+  });
+}
+
+/**
+ * 不回答任何写入的空表单（`ConfigForm<never>`：`never` 的窄类型对任何 `T` 都可赋值）。
+ * @returns 空表单。
+ */
+function emptyFormOf(): ConfigForm<never> {
+  return {
+    getSnapshot: () => emptySnapshotOf<never>(),
+    subscribe: () => () => {},
+    mutate: async () => false,
+    set: async () => false,
+    unset: async () => false,
+  };
+}
 
 /** 测试替身：`get()` 返回一个不可写的空表单。 */
 @Injectable()
 export class ConfigFormsInMemory extends ConfigForms {
-  private readonly forms = new Map<string, ConfigForm<unknown>>();
+  private readonly forms = new Map<string, ConfigForm<never>>();
 
   /**
    * 开发者工具开关：测试里恒关（上游语义：Host 没给值就是 `false`）。
@@ -42,7 +65,7 @@ export class ConfigFormsInMemory extends ConfigForms {
    */
   readonly developerTools = new DeveloperToolsPreference({
     getSnapshot: (): ConfigFormSnapshot<DeveloperToolsSettings> =>
-      EMPTY as ConfigFormSnapshot<DeveloperToolsSettings>,
+      emptySnapshotOf<DeveloperToolsSettings>(),
     subscribe: (): (() => void) => () => {},
     mutate: async (): Promise<boolean> => false,
     set: async (): Promise<boolean> => false,
@@ -80,15 +103,9 @@ export class ConfigFormsInMemory extends ConfigForms {
    */
   get<T>(entryId: string): ConfigForm<T> {
     const existing = this.forms.get(entryId);
-    if (existing !== undefined) return existing as ConfigForm<T>;
-    const form: ConfigForm<T> = {
-      getSnapshot: (): ConfigFormSnapshot<T> => EMPTY as ConfigFormSnapshot<T>,
-      subscribe: () => () => {},
-      mutate: async (): Promise<boolean> => false,
-      set: async (): Promise<boolean> => false,
-      unset: async (): Promise<boolean> => false,
-    };
-    this.forms.set(entryId, form as ConfigForm<unknown>);
+    if (existing !== undefined) return existing;
+    const form = emptyFormOf();
+    this.forms.set(entryId, form);
     return form;
   }
 }

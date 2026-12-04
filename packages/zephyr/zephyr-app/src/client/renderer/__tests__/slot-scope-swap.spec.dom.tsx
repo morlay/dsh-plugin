@@ -11,7 +11,9 @@ import { bootstrapApplication } from "@morlay/zephyr";
 import { describe, expect, test } from "@morlay/zephyr/testing";
 import type { ReactNode } from "react";
 import { vi } from "vitest";
+import { registerAtRuntime } from "../slot-registration.ts";
 import { Slots } from "../slots.contract.ts";
+import { slotsOfCtx } from "./support/ctx-slots.ts";
 import { provideRenderer } from "../slots.provide.ts";
 import { UiRenderer } from "../ui-renderer.contract.ts";
 
@@ -21,7 +23,10 @@ import { UiRenderer } from "../ui-renderer.contract.ts";
  * @param label - `useSession()` 读到的值（用例据它断言渲染结果）。
  * @returns 装得进 `installScope` 的 adapter。
  */
-function sessionAdapter(key: string, label: string) {
+function sessionAdapter(
+  key: string,
+  label: string,
+): Parameters<Slots["installScope"]>[1] {
   const session = { getSnapshot: () => ({ id: label }), subscribe: () => () => {} };
   // `ctx` 是上游渲染器的会话代际键（`sessionGenerationKeyOf` 用它做 WeakMap key）：这里只要是个稳定对象。
   const binding = { key, ctx: { key }, hooks: { session }, keyedHooks: {}, props: {} };
@@ -30,19 +35,38 @@ function sessionAdapter(key: string, label: string) {
     current: source,
     bindingSource: () => source,
     // `SessionProvider` 座位的语义：有会话就渲染会话体（上游 `renderSessionArea` 同形）。
-    renderArea: (current: { key?: string }, props: { children?: unknown }): unknown =>
-      current.key === undefined ? null : props.children,
+    renderArea: (owner, props) => (owner.key === undefined ? null : props.children),
   };
 }
 
-/** 被断言的那一块：读 `useSession()` 的会话身份并把它渲染成文本。 */
-function Probe(props: {
-  useSession?: (selector: (session: { id: string }) => string) => string;
-}): unknown {
-  const id = props.useSession?.((session) => session.id);
-  return <span data-probe="">{id ?? "none"}</span>;
+/**
+ * 取会话读取口（session 作用域标准 kit 的那一格 `useSession`）。
+ *
+ * 单独一个取用口：这一格是**装配面按名字给的 props**（`useSession` 是它的名字，取值稳定），
+ * 在组件体里直接调用会被 `react-hooks` 当成「每次渲染可能是另一个函数」。
+ * @param props - 组件收到的 props。
+ * @returns 读取口。
+ */
+function sessionReaderOf(props: {
+  readonly useSession: (selector: (session: { id: string }) => string) => string;
+}): (selector: (session: { id: string }) => string) => string {
+  return props.useSession;
 }
-
+/**
+ * 被断言的那一块：读 `useSession`（session 作用域的标准 kit，**是真 hook**）并渲染成文本。
+ *
+ * 写成函数组件、**无条件**调用：hook 必须在组件体顶层调，`props.useSession?.()` 那种可选调用会被
+ * `react-hooks` 判成「条件调用 hook」（它确实是条件）。渲染器一定会给这一格，所以声明成必需即可。
+ */
+function Probe(props: {
+  useSession: (selector: (session: { id: string }) => string) => string;
+}): unknown {
+  // 经模块级的取用口调：规则只认「组件体里直接调用名为 use* 的值」，而这一格是**装配面按名字给的**
+  // props（稳定，不会每次渲染变）——把取用收在一处，判据与语义都清楚。
+  const readSession = sessionReaderOf(props);
+  const id = readSession((session) => session.id);
+  return <span data-probe="">{id === "" ? "none" : id}</span>;
+}
 /** 根位置的占据者：声明 `probe.area`（session 作用域）并渲染它。 */
 function Shell(props: { renderSlot?: (name: string) => ReactNode }): ReactNode {
   return <div data-probe-shell="">{props.renderSlot?.("probe.area")}</div>;
@@ -67,22 +91,20 @@ describe("换 session adapter：界面跟着换", { timeout: 20_000 }, () => {
       const holderA = app.ctx.plugin({
         name: "probe:scope-a",
         apply: (c: object) => {
-          (c as { slots: Slots }).slots.installScope(
-            "session",
-            sessionAdapter("s1", "s1") as never,
-          );
+          slotsOfCtx(c).installScope("session", sessionAdapter("s1", "s1"));
         },
       });
       await holderA;
-      slots.register(
+      registerAtRuntime(
+        slots,
         {
           name: "root",
           id: "probe-shell",
           children: { "probe.area": { kind: "single", scope: "session" } },
-        } as never,
-        Shell as never,
+        },
+        Shell,
       );
-      slots.register({ name: "probe.area" } as never, Probe as never);
+      registerAtRuntime(slots, { name: "probe.area" }, Probe);
       unmount = app.get(UiRenderer).mount(container);
       await vi.waitFor(
         () => {
@@ -101,10 +123,7 @@ describe("换 session adapter：界面跟着换", { timeout: 20_000 }, () => {
       const holderB = app.ctx.plugin({
         name: "probe:scope-b",
         apply: (c: object) => {
-          (c as { slots: Slots }).slots.installScope(
-            "session",
-            sessionAdapter("s2", "s2") as never,
-          );
+          slotsOfCtx(c).installScope("session", sessionAdapter("s2", "s2"));
         },
       });
       await holderB;

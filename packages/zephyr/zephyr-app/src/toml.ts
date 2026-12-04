@@ -27,6 +27,7 @@
 //    这样每个消费方都能沿用自己既有的口径（`configurable-sandbox` 与 `session-mode` 都是「吞、退默认、
 //    不阻断启动」），而**编码规则只有一份**，不会各行其是。
 import { parse, stringify } from "smol-toml";
+import { isRecord, recordOf } from "@morlay/zephyr-app/contract";
 
 /** `null` 的哨兵键：值必须恰好是 `{ "$zephyr:null": true }` 才还原成 `null`。 */
 const NULL_KEY = "$zephyr:null";
@@ -49,7 +50,8 @@ export interface TomlTable {
  * @throws 文本不是合法 TOML。
  */
 export function parseToml(text: string): Record<string, unknown> {
-  return restoreNulls(parse(text)) as Record<string, unknown>;
+  // 顶层恒是表（TOML 文档就是一个表）；`restoreNulls` 的返回值再按表读一次，形状不对就抛。
+  return recordOf(restoreNulls(parse(text)), "TOML 文档的顶层");
 }
 
 /**
@@ -61,7 +63,8 @@ export function parseToml(text: string): Record<string, unknown> {
  * @throws 数组里出现 `undefined`（TOML 表达不了；点名字段路径，不留给 smol-toml 报 `Cannot read properties`）。
  */
 export function stringifyToml(value: Record<string, unknown>): string {
-  const encoded = encodeValue(value, []) as Record<string, unknown>;
+  // 顶层值恒是表（入参就是表，`encodeValue` 对表原样折），这里按表读回一次。
+  const encoded = recordOf(encodeValue(value, []), "编码后的 TOML 顶层");
   return expandMultiline(stringify(encoded));
 }
 
@@ -105,8 +108,8 @@ function encodeValue(value: unknown, path: readonly string[]): unknown {
  */
 function restoreNulls(value: unknown): unknown {
   if (Array.isArray(value)) return value.map((item) => restoreNulls(item));
-  if (value === null || typeof value !== "object" || value instanceof Date) return value;
-  const entries = Object.entries(value as Record<string, unknown>);
+  if (!isRecord(value) || value instanceof Date) return value;
+  const entries = Object.entries(value);
   if (entries.length === 1 && entries[0]?.[0] === NULL_KEY && entries[0]?.[1] === true) return null;
   const out: Record<string, unknown> = {};
   for (const [key, item] of entries) out[key] = restoreNulls(item);
@@ -172,7 +175,9 @@ function unescapeBasic(raw: string): string | undefined {
   const unknown = /\\(?!["\\bfnrtu])/u.exec(raw);
   if (unknown !== null) return undefined;
   try {
-    return JSON.parse(`"${raw}"`) as string;
+    const decoded: unknown = JSON.parse(`"${raw}"`);
+    // JSON.parse 的结果就是 JSON 值：这里要的是字符串（不是字符串说明转义形态超出预期）。
+    return typeof decoded === "string" ? decoded : undefined;
   } catch {
     return undefined;
   }

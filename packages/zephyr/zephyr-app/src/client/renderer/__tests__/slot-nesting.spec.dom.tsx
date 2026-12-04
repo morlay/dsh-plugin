@@ -76,14 +76,14 @@ describe("位置族（@View + View.seat）", { timeout: 10_000 }, () => {
       // 注册要等「位置声明 → 贡献注册 → 再声明子位置」几拍：等条件到位，不猜拍数。
       await vi.waitFor(
         () => {
-          expect(slots.entries("shell.overlay.main" as never).length).toBeGreaterThan(0);
-          expect(slots.entries("shell.overlay.content" as never).length).toBeGreaterThan(0);
+          expect(slots.entries("shell.overlay.main").length).toBeGreaterThan(0);
+          expect(slots.entries("shell.overlay.content").length).toBeGreaterThan(0);
         },
         { timeout: 3_000, interval: 5 },
       );
       // 两个子位置都因 `seat` 字段而被声明，贡献挂在上面。
-      const main = slots.entries("shell.overlay.main" as never);
-      const contents = slots.entries("shell.overlay.content" as never);
+      const main = slots.entries("shell.overlay.main");
+      const contents = slots.entries("shell.overlay.content");
       console.debug("[nesting] main =", main.length, "contents =", contents.length);
       expect(main.length, "main 上应有贡献").toBeGreaterThan(0);
       expect(contents.length, "content 上应有贡献").toBeGreaterThan(0);

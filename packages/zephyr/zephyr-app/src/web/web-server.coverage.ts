@@ -5,7 +5,7 @@
 // 而那段声明要靠下面这行空导入才进 program——发布出去的 `.d.mts` 里没有这条链，消费方解析不到。
 // 空导入只为把上游的 `declare module` 扩展带进 program（运行期零边）：我们已声明的宿主侧
 // `@deepseek-ai/dsh-api-remote-access` import 了那个包的类型，于是增强落在这个 program 里。
-import type {} from "@deepseek-ai/dsh-api-remote-access";
+
 import type { Context } from "@morlay/zephyr";
 import type { AssertCoveredStrict, AssertTrue } from "../contract-coverage.ts";
 import { WebServer } from "./web-server.contract.ts";

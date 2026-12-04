@@ -4,7 +4,8 @@
 // - `settings/describe` 里没有 `ui-settings`，`configForms.developerTools.enabled` 落回 `false`；
 // - `ui-conversation` 的视图列表会把 `trajectory` 过滤掉（`!developerTools.enabled && id === 'trajectory'`），
 //   主区就只剩「对话」、没有「轨迹」。
-import * as UiSettingsPlugin from "@deepseek-ai/dsh-client-ui-settings";
+// 框架侧复用上游走**源码子路径**（不引公开实现、不引上层包）。
+import * as UiSettingsPlugin from "@deepseek-ai/dsh-client-ui-settings/src/index.ts";
 import { inject, Injectable, type Context } from "@morlay/zephyr";
 import { fromCordis } from "@morlay/zephyr/compat";
 import { SettingSchema } from "./setting-schema.service.ts";

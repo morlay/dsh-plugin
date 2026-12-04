@@ -92,8 +92,8 @@ function openDatabase(factory: IDBFactory): Promise<IDBDatabase> {
         if (!db.objectStoreNames.contains(store)) db.createObjectStore(store);
       }
     };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error ?? new Error("indexedDB 打开失败"));
+    request.addEventListener("success", () => resolve(request.result));
+    request.addEventListener("error", () => reject(request.error ?? new Error("indexedDB 打开失败")));
   });
 }
 
@@ -110,11 +110,11 @@ function createWriter(db: IDBDatabase, store: string): (write: PendingWrite) => 
           const target = tx.objectStore(store);
           if (write.value === null) target.delete(write.key);
           else target.put(write.value, write.key);
-          tx.oncomplete = () => resolve();
-          tx.onabort = () => {
+          tx.addEventListener("complete", () => resolve());
+          tx.addEventListener("abort", () => {
             console.error(`[storage-shim] ${store} 写盘失败：`, tx.error);
             resolve();
-          };
+          });
         }),
     );
   };
@@ -135,7 +135,7 @@ function readAll(db: IDBDatabase, store: string): Promise<Map<string, string>> {
       });
       resolve(out);
     };
-    tx.onerror = () => reject(tx.error ?? new Error("indexedDB 读取失败"));
+    tx.addEventListener("error", () => reject(tx.error ?? new Error("indexedDB 读取失败")));
   });
 }
 
@@ -169,6 +169,7 @@ export function idbStorageBackend(
       void writerOf(store)
         .then((write) => {
           write({ key, value });
+          return undefined;
         })
         .catch((error: unknown) => {
           console.error(`[storage-shim] ${store} 写盘失败：`, error);
@@ -190,7 +191,7 @@ export function createShim(
     key: (index: number): string | null => [...map.keys()][index] ?? null,
     getItem: (key: string): string | null => (map.has(key) ? (map.get(key) ?? null) : null),
     setItem: (key: string, value: string): void => {
-      const text = String(value);
+      const text = value;
       map.set(key, text);
       writer({ key, value: text });
     },

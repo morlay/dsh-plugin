@@ -3,6 +3,7 @@
 // 声明在类上（组名 + 方法名），注册在这里（一次调用），所以服务端不必手写
 // `handlers.register("commands/list", …)` 这种字符串——名字只有一个 home：契约。
 import { tokenMetaOf } from "@morlay/zephyr";
+import { isObjectLike } from "@morlay/zephyr-app/contract";
 import type { RemoteHandlers } from "../api-gateway/remote-handlers.contract.ts";
 import {
   remoteGroupNameOf,
@@ -18,6 +19,41 @@ import {
  * 而读口 `remoteMethods()` 读的就是这个键，所以只能逐字对齐。
  */
 const kUpstreamRemoteMethods = "@deepseek-ai/dsh-typert-protocol/remote-methods";
+
+/**
+ * 把一个（只判过 `typeof === "function"` 的）返回值当流读。
+ *
+ * 流式端点的实现**必须**返回异步迭代面：不是就当场抛，别在下游 `for await` 里报一句没有上下文的
+ * `is not async iterable`（那是「实现写错了」漂到消费方的典型症状）。
+ * @param value - 实现方法的返回值。
+ * @param endpoint - `<组>/<方法>`（错误文案用）。
+ * @returns 异步迭代面。
+ * @throws 返回值不是异步可迭代的。
+ */
+async function* asAsyncIterable(value: unknown, endpoint: string): AsyncIterable<unknown> {
+  if (!isAsyncIterable(value))
+    throw new TypeError(`[remote] ${endpoint} 是流式方法，但实现没有返回异步迭代面`);
+  yield* value;
+}
+
+/**
+ * 值是不是异步可迭代面（`Symbol.asyncIterator` 在且是函数）。
+ * @param value - 实现方法的返回值。
+ * @returns 能不能 `for await`。
+ */
+function isAsyncIterable(value: unknown): value is AsyncIterable<unknown> {
+  return isObjectLike(value) && typeof Reflect.get(value, Symbol.asyncIterator) === "function";
+}
+
+/**
+ * 等一个 unary 实现的返回值（`await` 非 promise 是合法的，值原样透传）。
+ * @param value - 实现方法的返回值。
+ * @param endpoint - `<组>/<方法>`（错误文案用；这里只用于类型日志对齐，不抛）。
+ * @returns 解析后的值。
+ */
+async function waitForHandler(value: unknown, _endpoint: string): Promise<unknown> {
+  return await Promise.resolve(value);
+}
 
 /** 上游认得的 SRC 方法标记（`RemoteMethodMarker` 里我们会产出的那几个字段）。 */
 interface UpstreamRemoteMethodMarker {
@@ -41,7 +77,7 @@ interface UpstreamRemoteMethodMarker {
  * @param streams - 流式方法名（标记里要带 `mode: "stream"`）。
  */
 function markUpstreamSrc(instance: object, namespace: string, streams: ReadonlySet<string>): void {
-  const serviceKey = tokenMetaOf(instance.constructor as object).name;
+  const serviceKey = tokenMetaOf(instance.constructor).name;
   Object.defineProperty(instance, "typertRemote", {
     value: Object.freeze({ service: instance, serviceKey, namespace }),
     configurable: true,
@@ -53,7 +89,7 @@ function markUpstreamSrc(instance: object, namespace: string, streams: ReadonlyS
       invocation: { kind: "direct" as const },
     }),
   );
-  Object.defineProperty(Object.getPrototypeOf(instance) as object, kUpstreamRemoteMethods, {
+  Object.defineProperty(Object.getPrototypeOf(instance), kUpstreamRemoteMethods, {
     value: Object.freeze({ version: 1, methods: Object.freeze(methods) }),
     configurable: true,
   });
@@ -107,12 +143,15 @@ export function registerRemoteGroup(handlers: RemoteHandlers, instance: object):
       // `(agentId, callId, signal)`）。只按 `handler.length >= 2` 判会把整份 args 当请求塞进去。
       const declared = names !== undefined && names.length > 0;
       const takesSignalOnly = handler.length <= 1 && !declared;
-      return handlers.registerStream(endpoint, (args, signal) =>
-        (handler as (...params: unknown[]) => AsyncIterable<unknown>).call(
+      // `handler` 只判过 `typeof === "function"`（见上文）：调用经 `Reflect.apply`，`this` 是实例本身。
+      return handlers.registerStream(endpoint, async function* (args, signal) {
+        const out: unknown = Reflect.apply(
+          handler,
           instance,
-          ...(takesSignalOnly ? [signal] : [...argsOf(args), signal]),
-        ),
-      );
+          takesSignalOnly ? [signal] : [...argsOf(args), signal],
+        );
+        yield* asAsyncIterable(out, endpoint);
+      });
     }
     return handlers.register(endpoint, async (args, signal) => {
       // unary：实参按 `argsOf` 展开（见上），返回值原样透传（裸值协议）。
@@ -120,10 +159,9 @@ export function registerRemoteGroup(handlers: RemoteHandlers, instance: object):
       // 不传时宿主实现里读 `signal.aborted` 会炸（`Cannot read properties of undefined (reading 'aborted')`）。
       // 判据：方法形参比 `argsOf` 多一个、且最后一个形参名是 `signal` -> 追加；否则不追加（我们的组多是 `(request)`）。
       const wantsSignal = handler.length > argsOf(args).length;
-      return await (handler as (...params: unknown[]) => Promise<unknown>).call(
-        instance,
-        ...argsOf(args),
-        ...(wantsSignal ? [signal] : []),
+      return await waitForHandler(
+        Reflect.apply(handler, instance, [...argsOf(args), ...(wantsSignal ? [signal] : [])]),
+        endpoint,
       );
     });
   });

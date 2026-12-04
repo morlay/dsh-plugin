@@ -18,6 +18,8 @@ import { provideTypert } from "../../typert/provide.ts";
 import { TypertGateway } from "../../typert/gateway.contract.ts";
 import { Remote, RemoteGroup } from "../decorators.ts";
 import { registerRemoteGroup } from "../register.ts";
+import { connectionStandIn, peerIdOf } from "../../__tests__/support/stand-ins.ts";
+import { propertyOf } from "../../client/shape.ts";
 
 /** 标了 `@Remote` 的一组：一个 unary + 一个流式（标记里要能区分）。 */
 @RemoteGroup({ name: "probe" })
@@ -28,7 +30,7 @@ class ProbeEndpoint {
   }
 
   @Remote({ mode: "stream" })
-  async *follow(request: { readonly q?: string }): AsyncGenerator<unknown> {
+  async *follow(request: { readonly q?: string }): AsyncGenerator {
     yield request?.q;
   }
 }
@@ -95,8 +97,8 @@ function invokeRequest(
     method,
     args,
     peer: {
-      // 只有 `id` 是品牌类型（`dsh-brand`）：字面量在这里收窄一次。
-      id: "spec-peer" as InvokeRemoteRequest["peer"]["id"],
+      // 只有 `id` 是品牌类型（`dsh-brand`）：品牌在运行期就是字符串，转换收在 `peerIdOf` 一处。
+      id: peerIdOf("spec-peer"),
       ctx: app.ctx,
       principal: { kind: "owner" },
       interactions: "answer",
@@ -118,14 +120,12 @@ async function bootWithClaim(): Promise<{
   matches: (endpoint: string) => boolean;
 }> {
   const captured: ((endpoint: string) => boolean)[] = [];
-  const connection = {
-    rpc: {
-      intercept: (_channel: string, matches: (endpoint: string) => boolean) => {
-        captured.push(matches);
-        return async (): Promise<void> => {};
-      },
+  const connection = connectionStandIn({
+    intercept: (_channel: string, matches: (endpoint: string) => boolean) => {
+      captured.push(matches);
+      return async (): Promise<void> => {};
     },
-  } as never;
+  });
   const app = await bootstrapApplication({
     providers: [
       ...provideTypert(),
@@ -155,26 +155,26 @@ describe("上游 gateway 认得自研组（SRC 标记）", () => {
 
   test("上游的读口 `remoteMethods()` 读得到我们挂的标记；没注册的组一条也没有", async () => {
     const app = await boot();
-    expect(remoteMethods(app.get(ProbeEndpointDefault) as unknown as object)).toEqual([
+    expect(remoteMethods(app.get(ProbeEndpointDefault))).toEqual([
       { method: "rows", invocation: { kind: "direct" } },
       { method: "follow", mode: "stream", invocation: { kind: "direct" } },
     ]);
     expect(
-      remoteMethods(app.get(UnmarkedEndpointDefault) as unknown as object),
+      remoteMethods(app.get(UnmarkedEndpointDefault)),
       "没有标记的组：上游读口给空（反向判据的底）",
     ).toEqual([]);
   });
 
   test("`typertRemote` 的三个字段与上游 `readBinding` 的口径一致", async () => {
     const app = await boot();
-    const instance = app.get(ProbeEndpointDefault) as unknown as {
-      typertRemote?: { service: unknown; serviceKey: string; namespace: string };
-    };
-    expect(instance.typertRemote?.service, "`service` 必须是实例本身").toBe(instance);
-    expect(instance.typertRemote?.serviceKey, "`serviceKey` 必须是 cordis 服务名").toBe(
-      tokenMetaOf(ProbeEndpointDefault as unknown as object).name,
+    const instance = app.get(ProbeEndpointDefault);
+    // 标记是 `registerRemoteGroup` 用 `defineProperty` 挂上去的：按名字读，逐格看。
+    const marker = propertyOf(instance, "typertRemote");
+    expect(propertyOf(marker, "service"), "`service` 必须是实例本身").toBe(instance);
+    expect(propertyOf(marker, "serviceKey"), "`serviceKey` 必须是 cordis 服务名").toBe(
+      tokenMetaOf(ProbeEndpointDefault).name,
     );
-    expect(instance.typertRemote?.namespace).toBe("probe");
+    expect(propertyOf(marker, "namespace")).toBe("probe");
   });
 
   test("真调用：上游 `invoke` 从标记推断参数并直接调到实现方法（不走我们的表）", async () => {

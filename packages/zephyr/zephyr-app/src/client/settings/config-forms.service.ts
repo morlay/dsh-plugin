@@ -1,9 +1,10 @@
 import { DeveloperToolsPreference } from "@deepseek-ai/dsh-client-ui-settings/src/client/developer-tools.ts";
+// 框架侧复用上游走**源码子路径**（不引公开实现、不引上层包）。
 import type {
   ConfigForm,
   ConfigFormSnapshot,
-  SettingsDescribeFace,
-} from "@deepseek-ai/dsh-client-ui-settings/client";
+} from "@deepseek-ai/dsh-client-ui-settings/src/client/config-form-types.ts";
+import type { SettingsDescribeFace } from "@deepseek-ai/dsh-client-ui-settings/src/client/settings-mirror.ts";
 import type { DeveloperToolsSettings } from "@deepseek-ai/dsh-client-ui-settings/src/developer-tools-settings.ts";
 import { Injectable } from "@morlay/zephyr";
 import { ConfigForms } from "./config-forms.contract.ts";

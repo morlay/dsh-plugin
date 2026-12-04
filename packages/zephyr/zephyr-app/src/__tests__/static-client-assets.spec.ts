@@ -5,12 +5,28 @@
 //
 // 另外遍历反查：目录里**每个文件**都能用同一套地址规则取到（URL ↔ 磁盘路径一一对应）。
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import type { IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "@morlay/zephyr/testing";
 import { onTestFinished } from "vitest";
+import type {
+  ClientAssetsRequest,
+  ClientAssetsResponse,
+} from "../client-assets/client-assets.contract.ts";
 import { StaticClientAssets } from "../client-assets/static-client-assets.service.ts";
+import { isRecord } from "../client/shape.ts";
+
+/** 静态投递要的两端面（契约上就是这么声明的）。 */
+type Request = ClientAssetsRequest;
+
+/**
+ * 一次请求的替身（静态投递只读 `url` / `method`）。
+ * @param url - 请求路径（含 query）。
+ * @returns 请求面。
+ */
+function requestOf(url: string): Request {
+  return { url, method: "GET" };
+}
 
 /** 本轮建的临时目录（用例结束统一删）。 */
 
@@ -45,22 +61,23 @@ async function serve(assets: StaticClientAssets, url: string): Promise<Reply | u
   const chunks: Buffer[] = [];
   let status = 0;
   let headers: Record<string, unknown> = {};
-  const res = {
-    writeHead(code: number, values: Record<string, unknown> = {}): unknown {
+  // 契约已经把「投递要的两端面」写窄了（`ClientAssetsRequest` / `ClientAssetsResponse`）：
+  // 替身按那两格写就行，不需要把 node 的流对象装出来。
+  const res: ClientAssetsResponse = {
+    writeHead: (code: number, values?: unknown) => {
       status = code;
-      headers = values;
-      return res;
+      headers = isRecord(values) ? values : {};
     },
-    end(chunk?: unknown): unknown {
-      if (chunk !== undefined) chunks.push(Buffer.from(chunk as Uint8Array));
-      return res;
+    end: (chunk?: unknown) => {
+      if (typeof chunk === "string") chunks.push(Buffer.from(chunk, "utf8"));
+      else if (chunk instanceof Uint8Array) chunks.push(Buffer.from(chunk));
     },
-  } as unknown as ServerResponse;
-  const handled = await assets.serve({ url, method: "GET" } as IncomingMessage, res);
+  };
+  const handled = await assets.serve(requestOf(url), res);
   if (!handled) return undefined;
   return {
     status,
-    contentType: headers["content-type"] as string | undefined,
+    contentType: typeof headers["content-type"] === "string" ? headers["content-type"] : undefined,
     body: Buffer.concat(chunks).toString("utf8"),
   };
 }

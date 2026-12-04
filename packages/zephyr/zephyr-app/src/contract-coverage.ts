@@ -14,10 +14,19 @@
 //   - 只覆盖**一部分**（内部态不进契约），或上游是 cordis `Service` **类**（带私有成员，`implements`
 //     会报 TS2720）→ 用 {@link AssertCoveredStrict}，并在契约上方写清是哪种情况、覆盖了多少。
 
+// **只排除「上游基类带来的基础设施成员」**：`name`（cordis 服务名）与 `typertRemote`（typert 绑定描述）——
+// 它们由框架层消费（`Reflect.get(service, 'typertRemote')` 在 api/gateway 里做远程分派），
+// 不属于「这个服务提供什么能力」。
+//
+// **业务成员一律不许排除**：想排除一个成员，先问「消费方会不会用它」——会，就必须进契约。
+// 这条注释存在的原因：下一个遇到 `implements` 报错的人，会习惯性地往这个列表里加。
+//
+// （上游 `extends TypertRemoteService` 的类有 53 个，它们都带 `typertRemote`；
+//  不加这条排除，每个契约都会报一条覆盖缺口，真正的缺口就看不出来了。）
 /** 上游服务自有公开成员里，契约没列出的那些；`never` 表示覆盖完整。 */
 export type Uncovered<Upstream, Contract> = Exclude<
   Extract<keyof Upstream, string>,
-  "name" | keyof Contract
+  "name" | "typertRemote" | keyof Contract
 >;
 
 /**
@@ -80,6 +89,20 @@ type WireMemberOk<Face, Contract> = [ParamsOf<Face>] extends [ParamsOf<Contract>
     : false
   : false;
 
+/**
+ * 契约声明了、wire 面上**没有**的那些成员；`never` 表示没有多余成员。
+ *
+ * 方向是 {@link Uncovered} 的**反面**，而且这半边更危险：上游删掉一个 `@Remote` 方法时，
+ * 浏览器那侧还留着调用（契约里有）、后端已经不再导出——类型层若只查「缺成员」，
+ * 这件事一声不响，只在真机上变成 404。所以两条都要查。
+ *
+ * 基类成员（`name`）与 symbol 键照 {@link Uncovered} 的口径排除：它们不属于 wire 面。
+ */
+export type ExtraWireMembers<Face, Contract> = Exclude<
+  Extract<keyof Contract, string>,
+  "name" | keyof Face
+>;
+
 /** 形参宽窄不等 / 返回放不进去的成员（诊断用）。 */
 export type MismatchedWireMembers<Face, Contract> = {
   [Key in keyof Face & keyof Contract]: WireMemberOk<Face[Key], Contract[Key]> extends true
@@ -88,12 +111,18 @@ export type MismatchedWireMembers<Face, Contract> = {
 }[keyof Face & keyof Contract];
 
 /**
- * **wire 面守卫**：键要覆盖（同 {@link AssertCoveredStrict}），且每个同名成员的**形参双向相等**、
- * 返回可比上游更窄。用于「契约就是 wire」的端点契约（上游宿主类的投影见 `typert/params.ts`）。
+ * **wire 面守卫**：三档全查——键要覆盖（同 {@link AssertCoveredStrict}）、**不许有 wire 上没有的成员**
+ * （{@link ExtraWireMembers}）、且每个同名成员的**形参双向相等**、返回双向相等。
+ * 用于「契约就是 wire」的端点契约（上游宿主类的投影见 `typert/params.ts`）。
+ *
+ * 三档的顺序是按**危险度**排的：缺成员（上游有、我们没列）会让上游插件在运行期读到 `undefined`；
+ * 多余成员（我们列了、上游没有）是浏览器还留着调用而后端已无实现；签名不符是静默的形状漂移。
  */
 export type AssertWireFace<Face, Contract> =
   Uncovered<Face, Contract> extends never
-    ? MismatchedWireMembers<Face, Contract> extends never
-      ? true
-      : MismatchedWireMembers<Face, Contract>
+    ? ExtraWireMembers<Face, Contract> extends never
+      ? MismatchedWireMembers<Face, Contract> extends never
+        ? true
+        : MismatchedWireMembers<Face, Contract>
+      : ExtraWireMembers<Face, Contract>
     : Uncovered<Face, Contract>;

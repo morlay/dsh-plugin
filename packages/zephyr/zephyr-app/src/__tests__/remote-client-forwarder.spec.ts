@@ -8,6 +8,20 @@
 // 判据就两条：宿主收到的是 `{ request }`（与 `registerRemoteGroup` 的 `requestOf` 对称），
 // 以及契约方法的返回值原样透传。
 import { bootstrapApplication, configure, inject } from "@morlay/zephyr";
+import { callableOf, propertyOf, recordOf } from "../client/shape.ts";
+
+/**
+ * 取动态面上的一格并当方法调（`remote.<group>` 的运行期成员没有静态类型）。
+ * @param face - 那个面。
+ * @param name - 方法名。
+ * @returns 调用口。
+ * @throws 面上没有这个名字的方法。
+ */
+function methodOf(face: unknown, name: string): (...args: readonly unknown[]) => unknown {
+  const method = callableOf(face, name);
+  if (method === undefined) throw new Error(`[spec] 面上没有 ${name}`);
+  return method;
+}
 import {
   Remote,
   RemoteClient,
@@ -50,9 +64,11 @@ describe("`@RemoteClient()` 的转发（假 transport）", { timeout: 15_000 }, 
     const seen: unknown[] = [];
     const transport = mockTransport({
       "demo/echo": (payload) => {
-        const request = (payload.args as { request: { text: string } }).request;
+        // 载荷是 `{ args: { request } }`：按名字逐层读（形状是 wire 给的）。
+        const request = recordOf(propertyOf(payload, "args"), "args")["request"];
+        const text = propertyOf(request, "text");
         seen.push(payload.args);
-        return { text: `${request.text}!` };
+        return { text: `${String(text)}!` };
       },
       "demo/ping": (payload) => {
         seen.push(payload.args);
@@ -71,12 +87,10 @@ describe("`@RemoteClient()` 的转发（假 transport）", { timeout: 15_000 }, 
       timeoutMs: 15_000,
     });
     try {
-      const remote = app.get(Remote) as unknown as {
-        useTransport(t: unknown): void;
-        $mount(c: unknown): Promise<() => Promise<void>>;
-        demo?: { echo(request: { text: string }): Promise<unknown>; ping(): Promise<unknown> };
-      };
-      remote.useTransport(transport);
+      const remote = app.get(Remote);
+      // `$mount` 是契约成员；`useTransport` 只在**实现类**上（测试换传输的专用口），`demo` 是 `$mount`
+      // 之后才存在的动态面——两者都按名字取。
+      methodOf(remote, "useTransport")(transport);
 
       const client = app.get(DemoEndpointClient);
       expect(await client.echo({ text: "hi" }), "返回值要原样透传").toEqual({ text: "hi!" });
@@ -89,7 +103,8 @@ describe("`@RemoteClient()` 的转发（假 transport）", { timeout: 15_000 }, 
       // （上游那些按 namespace 读的消费方——`ui-commands` 读 `remote.commands`——靠它）。
       await remote.$mount(remoteDescriptorsOf(DemoEndpoint));
       // 这一面包 `RemoteResult`：上游消费方就是按 `result.ok` / `result.value` 读的。
-      expect(await remote.demo?.echo({ text: "again" }), "`remote.<group>` 面与契约同形").toEqual({
+      const demo = recordOf(propertyOf(remote, "demo"), "remote.demo");
+      expect(await methodOf(demo, "echo")({ text: "again" }), "`remote.<group>` 面与契约同形").toEqual({
         ok: true,
         value: { text: "again!" },
       });

@@ -14,9 +14,20 @@ import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import { inject, Injectable, Logger, type OnDispose } from "@morlay/zephyr";
 import { Connection } from "../connection/contract.ts";
+import { isRecord, propertyOf } from "@morlay/zephyr-app/contract";
 import { RemoteHandlers } from "./remote-handlers.contract.ts";
 import { WebServer } from "../web/web-server.contract.ts";
+import { ApiTiming, isApiTiming } from "../web/api-timing.service.ts";
 import { TypertGateway, type InvokeRemoteRequest } from "../typert/gateway.contract.ts";
+
+/**
+ * 这次 upgrade 的路径（去掉查询串；日志里点出来是哪条）。
+ * @param req - 原始 upgrade 请求。
+ * @returns 以 `/` 开头的路径。
+ */
+function pathOf(req: IncomingMessage): string {
+  return (req.url ?? "/").split("?")[0] ?? "/";
+}
 
 /**
  * node 的 upgrade 请求 → 上游的信任请求面（`admit` 的入参）。字段就是载体原样：header 表、方法、目标、socket。
@@ -71,6 +82,22 @@ export class MuxServer implements OnDispose {
 
   private readonly logger = inject(Logger);
 
+  /**
+   * 通道级的首帧计时（upgrade 交接后的第一条写出）。
+   *
+   * **可选注入**：装了 `provideWeb()` 的装配里与 HTTP 那半共用一份；只列 `provideMuxServer()` 的
+   * （dev 的自建 web 行）用自己造的一份——它无状态，行为一致。
+   */
+  private readonly providedTiming = inject.optional(ApiTiming);
+
+  /** 没有装配那一行时自己造一份（无状态，行为一致）。 */
+  private readonly ownTiming = new ApiTiming();
+
+  /** 首帧计时面（装配给了就用装配那份；构造期拿到的是占位符，见 `isApiTiming`）。 */
+  private get apiTiming(): ApiTiming {
+    return isApiTiming(this.providedTiming) ? this.providedTiming : this.ownTiming;
+  }
+
   /** 上游的协议实现（心跳 / 压缩 / 帧 / uplink 窗口）：`onInit` 里建（构造期注入还没解析）。 */
   private mux: RemoteStreamMuxServer | undefined;
 
@@ -81,6 +108,16 @@ export class MuxServer implements OnDispose {
 
   /** 在途的 unary 调用数。 */
   private inFlightCalls = 0;
+
+  /**
+   * 载体解出来的载荷 → 路由表的命名参数（`{ args }`；不是对象就给空参数）。
+   * @param payload - 载具解出来的载荷。
+   * @returns 命名参数。
+   */
+  private static argsOf(payload: unknown): Readonly<Record<string, unknown>> {
+    const args = propertyOf(payload, "args");
+    return isRecord(args) ? args : {};
+  }
 
   /**
    * 一条逻辑流的来源：**自研路由表优先**，没有实现才回落到上游 gateway。
@@ -101,7 +138,8 @@ export class MuxServer implements OnDispose {
     peer: PeerScope,
     control: AbortController,
   ): Promise<AsyncIterable<unknown>> {
-    const args = (payload as { args?: Record<string, unknown> } | undefined)?.args ?? {};
+    // 载具解出来的载荷形如 `{ args }`（与上游 unary 同形）：按形状判一次，不是对象就给空参数。
+    const args = MuxServer.argsOf(payload);
     const own = this.handlers.stream(endpoint, args, control.signal, uplink);
     if (own !== undefined) return own;
     return await this.gateway.wireStream.open(endpoint, payload, uplink, peer, control.signal);
@@ -163,6 +201,8 @@ export class MuxServer implements OnDispose {
       return;
     }
     try {
+      // 首帧多久到（一处计时，见 `ApiTiming`）：包住 socket 的首次写出。
+      this.apiTiming.trackSocket(socket, pathOf(req));
       // peer 的生命周期归上游：`handleUpgrade` 里 `bindPeer` 会在连接结束时释放它。
       this.mux?.handleUpgrade(req, socket, head, result.peer);
     } catch (error) {

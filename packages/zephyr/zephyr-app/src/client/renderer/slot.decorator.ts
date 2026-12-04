@@ -10,8 +10,14 @@ import {
   type OnDispose,
   type OnInit,
 } from "@morlay/zephyr";
+import { isRecord, propertyOf } from "../shape.ts";
+import {
+  registerAtRuntime,
+  registerFactoryAtRuntime,
+  type RuntimeSlotEntry,
+} from "./slot-registration.ts";
 import { SlotLedger } from "./slot-ledger.contract.ts";
-import { Slots } from "./slots.contract.ts";
+import { Slots, type SlotsSurface } from "./slots.contract.ts";
 
 /**
  * `@Slot` 的 options：**只放与注入无关的静态贡献**（值本身在声明期就确定）。
@@ -52,8 +58,14 @@ export interface SlotContributionMethods {
 export interface SlotRegistration {
   /** 目标 slot 名（`"root"`、`"sidebar.left"`…）：用 `inject` 的 key 类型（那是全集）。 */
   readonly at: Parameters<Slots["inject"]>[0];
-  /** 注册选项（`register` 的第一个参数，`at` 会被覆盖进去）。 */
-  readonly options?: Omit<Parameters<Slots["register"]>[0], "name">;
+  /**
+   * 注册选项（`register` 的**擦除面**去掉 `name`——`at` 会覆盖进去）。
+   *
+   * 为什么不用 `Parameters<Slots["register"]>[0]`：那是「按 key 推断」的那条重载，`kind` 相关的字段
+   * （`id` / `key` / `select`）只在对应 kind 的键上才存在——而这里的 `at` 是运行期才知道的名字，
+   * 静态上根本没有那个 key。声明处写 `id` 是正常的（`kind: "list"` 的位置都要它），所以类型取擦除面。
+   */
+  readonly options?: Omit<RuntimeSlotEntry, "name">;
   /** 组件。 */
   readonly component: Parameters<Slots["register"]>[1];
   /**
@@ -73,16 +85,32 @@ export interface SlotFactoryRegistration {
 
 const kSlotDeclaration = Symbol.for("zephyr.slot-declaration");
 
-/** 声明挂载点：`@Slot` 把声明写在类上（构造面 + 那个 symbol 键）。 */
-interface DeclaringConstructor extends Function {
-  readonly [kSlotDeclaration]?: SlotDeclaration;
+/**
+ * `@Slot` 声明的形状判据。
+ *
+ * 声明是本模块写上去的，但读它的时候只拿到 `unknown`（symbol 键 + 反射）：查一遍比断言一句强，
+ * 而且这里查的正是下面真会读的那几个字段。
+ * @param value - 反射读到的值。
+ * @returns 是不是一份 `@Slot` 声明。
+ */
+function isSlotDeclaration(value: unknown): value is SlotDeclaration {
+  if (!isRecord(value)) return false;
+  const scope = value["scope"];
+  if (scope !== undefined && !isRecord(scope)) return false;
+  const register = value["register"];
+  if (register !== undefined && !Array.isArray(register)) return false;
+  const factories = value["registerFactory"];
+  return factories === undefined || Array.isArray(factories);
 }
 
-/** 读一行的声明（没声明过就是 `undefined`）。 */
+/**
+ * 读一行的声明（没声明过就是 `undefined`）。
+ * @param instance - 贡献行的实例。
+ * @returns 声明，或 `undefined`。
+ */
 export function slotDeclarationOf(instance: object): SlotDeclaration | undefined {
-  // `instance.constructor` 是 `Function`：收窄到「类 + 声明键」是**一次**单断言，
-  // 读声明的地方都走这里，不再各断一次。
-  return (instance.constructor as DeclaringConstructor)[kSlotDeclaration];
+  const found = propertyOf(propertyOf(instance, "constructor"), kSlotDeclaration);
+  return isSlotDeclaration(found) ? found : undefined;
 }
 
 /**
@@ -95,7 +123,7 @@ export function slotDeclarationOf(instance: object): SlotDeclaration | undefined
  * @returns 逆序撤销（与安装顺序相反）。
  */
 export function applySlotDeclaration(
-  slots: Slots,
+  slots: SlotsSurface,
   declaration: SlotDeclaration,
   owner?: SlotContributionMethods,
   ledger?: SlotLedger,
@@ -131,28 +159,29 @@ export function applySlotDeclaration(
   // traceable 代理把 `this.ctx` 换成调用方（`utils.ts:170-176`）。实测：走代理能重装、走 `inject(Slots)`
   // 的原值时撞 boot-once。账那一笔由接管层的 `installScope` 自己记，这里不另记。
   for (const face of locales) slots.installLocale(face);
-  for (const [scope, adapter] of Object.entries(scopes))
-    slots.installScope(scope as never, adapter);
+  // 作用域名是**安装方**定义的自由字符串（`session` / `probe`…）：契约上就是 `string`，不需要收窄。
+  for (const [scope, adapter] of Object.entries(scopes)) slots.installScope(scope, adapter);
   for (const contribution of roots) undo.push(slots.provideRoot(contribution));
   for (const item of registrations) {
-    // 没有 `registerDynamic`（上游没有这个词）：key 只有运行时才知道，`as never` 收窄。
-    const options = { ...item.options, name: item.at } as never;
-    ledger?.seen(String(item.at));
+    // 没有 `registerDynamic`（上游没有这个词）：key 只有运行时才知道，走运行期注册的适配面
+    // （`slot-registration.ts`，那里把上游的擦除签名与形状校验写清）。
+    const options = { ...item.options, name: item.at };
+    ledger?.seen(item.at);
     if (item.inject !== true) {
-      undo.push(slots.register(options, item.component as never));
+      undo.push(registerAtRuntime(slots, options, item.component));
       continue;
     }
     // `inject` 等位置声明：上游**不告警**（`registry.ts:233-295` 没有 logger 调用），于是「等了一辈子没等到」
     // 表现为功能静默缺失（侧栏少一半、面板不出现）。这条诊断在本仓反复救过场，所以由 L2 补：
     // 用上游面的 `spec` 判一次，判据是**本行卸载时仍没声明**——晚声明（依赖先挂、声明后到）不该告警。
     const injectUndo = slots.inject(item.at, () =>
-      slots.register(options, item.component as never),
+      registerAtRuntime(slots, options, item.component),
     );
     undo.push(() => {
       injectUndo();
-      if (slots.spec(item.at as never) !== undefined) return;
+      if (slots.spec(item.at) !== undefined) return;
       logger?.warn(
-        `[slots] 位置 "${String(item.at)}" 从未被声明：等它的注册没有发生（检查父行 register 的 children 里有没有这一条）`,
+        `[slots] 位置 "${item.at}" 从未被声明：等它的注册没有发生（检查父行 register 的 children 里有没有这一条）`,
       );
     });
   }
@@ -160,12 +189,12 @@ export function applySlotDeclaration(
     const options = { ...item.options, name: item.at };
     undo.push(
       item.inject === true
-        ? slots.inject(item.at, () => slots.registerFactory(options as never, item.factory))
-        : slots.registerFactory(options as never, item.factory),
+        ? slots.inject(item.at, () => registerFactoryAtRuntime(slots, options, item.factory))
+        : registerFactoryAtRuntime(slots, options, item.factory),
     );
   }
   return () => {
-    for (const dispose of [...undo].reverse()) dispose();
+    for (const dispose of [...undo].toReversed()) dispose();
   };
 }
 
@@ -195,7 +224,7 @@ export abstract class SlotContribution implements OnInit, OnDispose {
    *
    * 副作用：它在 `onInit` 里才就位，所以子类**不要在构造期/字段初始化里用它**。
    */
-  protected slots!: Slots;
+  protected slots!: SlotsSurface;
 
   /** 位置台账（**可选**：dsh 形态下不存在）。经本行注册的位置 key 记一笔。 */
   protected readonly slotLedger = inject.optional(SlotLedger);
@@ -219,7 +248,7 @@ export abstract class SlotContribution implements OnInit, OnDispose {
 
   onInit(ctx: Context): void {
     // 从**本行 ctx 的属性读**拿代理（见 `slots` 字段的注释）：撤销归属全靠这一步。
-    this.slots = (ctx as unknown as { slots: Slots }).slots;
+    this.slots = ctx.slots;
     const declaration = slotDeclarationOf(this);
     if (declaration === undefined) return;
     // 声明的撤销也经 own 记账：它排在贡献方法（`slotRoot()` 等）的 own 之后，逆序时最先跑。
@@ -242,7 +271,7 @@ export abstract class SlotContribution implements OnInit, OnDispose {
    */
   onDispose(): void {
     // 取走再跑：`splice(0)` 同时保证重复调用不再跑第二遍（幂等）。
-    for (const dispose of this.disposers.splice(0).reverse()) dispose();
+    for (const dispose of this.disposers.splice(0).toReversed()) dispose();
   }
 }
 
@@ -255,7 +284,7 @@ export abstract class SlotContribution implements OnInit, OnDispose {
  * @returns 贡献面（一项都没实现也合法）。
  */
 export function contributionFaceOf(instance: object): SlotContributionMethods {
-  return instance as SlotContributionMethods;
+  return instance;
 }
 
 /**

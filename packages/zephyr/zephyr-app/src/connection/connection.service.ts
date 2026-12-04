@@ -1,6 +1,5 @@
 // host 侧的连接面：我们的契约只有**传输**。上游的实现（认证注册表 + 连接服务）由本行**显式** `new`：
 // 走它的 `apply` 会把服务注册推迟到上游自己的 `ctx.inject` 回调之后（0.2.3），本行就拿不到实例。
-import type { Context as CordisContext } from "@deepseek-ai/cordis";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   ConnectionAuthentication,
@@ -23,8 +22,70 @@ import {
   type OnInit,
 } from "@morlay/zephyr";
 import { fromCordis } from "@morlay/zephyr/compat";
+import { isObjectLike, propertyOf } from "@morlay/zephyr-app/contract";
 import { WebServer } from "../web/web-server.contract.ts";
 import { Connection } from "./contract.ts";
+
+/**
+ * 值的形状判据：本行 mount 出来的上游连接面。
+ *
+ * 要两个真能用的成员（`admit` / `createSharedFetchHandler`）：这是下面每一处转发的前提。
+ * @param value - `mount` 的返回值（装配器给的 `unknown`）。
+ * @returns 是不是上游连接服务。
+ */
+function isHostConnectionService(value: unknown): value is HostConnectionService {
+  return (
+    isObjectLike(value) &&
+    typeof Reflect.get(value, "admit") === "function" &&
+    typeof Reflect.get(value, "createSharedFetchHandler") === "function"
+  );
+}
+
+/**
+ * 取本行 mount 出来的上游连接面；形状不对**当场抛**（后面每一处转发都靠它）。
+ * @param value - `mount` 的返回值。
+ * @returns 上游连接服务。
+ * @throws 上游没给出期望的连接面。
+ */
+function hostConnectionOf(value: unknown): HostConnectionService {
+  if (!isHostConnectionService(value))
+    throw new TypeError("[connection] mount 出来的不是上游连接服务（缺 admit / createSharedFetchHandler）");
+  return value;
+}
+
+/**
+ * `kFace` 上挂的上游实例（壳转发的前提）。
+ * @param value - 读到的值。
+ * @returns 能不能当契约面用。
+ */
+function isConnectionFace(value: unknown): value is Connection {
+  // **只看成员在不在，不读值**：壳上的 `admit` / `fetch` 是 getter（转发给 mount 出来的上游），
+  // 读一次就会触发转发本身——那是「两个入口都要能用」这条设计的一部分，不是这里的判据。
+  return isObjectLike(value) && "admit" in value && "fetch" in value;
+}
+
+/**
+ * 一个实例上的 `rpc` 注册面（两个成员都在才算）。
+ * @param value - 上游连接实例。
+ * @returns 注册面，或 `undefined`。
+ */
+function rpcRegistryOf(value: unknown): RpcRegistry | undefined {
+  const rpc = propertyOf(value, "rpc");
+  return isRpcRegistry(rpc) ? rpc : undefined;
+}
+
+/**
+ * `rpc` 注册面的形状判据（两个注册口都在才算：缺一个就装不了共享通道）。
+ * @param value - 反射读到的值。
+ * @returns 是不是注册面。
+ */
+function isRpcRegistry(value: unknown): value is RpcRegistry {
+  return (
+    isObjectLike(value) &&
+    typeof Reflect.get(value, "handle") === "function" &&
+    typeof Reflect.get(value, "intercept") === "function"
+  );
+}
 
 /** `/api` 那一层的前缀（与上游 `createSharedFetchHandler(API_PATH)` 的 `API_PATH` 同值）。 */
 const API_PREFIX = "/api";
@@ -47,6 +108,13 @@ interface RpcRegistry {
     matches: ConnectionRpcEndpointMatcher,
     handler: ConnectionRpcHandler,
   ) => () => Promise<void>;
+}
+
+/**
+ * `new Request` 的初始化面：node 的 fetch 对**流式**请求体要求声明 `duplex`，而 `RequestInit` 里没有这一项。
+ */
+interface RequestInitWithDuplex extends RequestInit {
+  readonly duplex?: "half";
 }
 
 /** 共享通道上的一个拦截项：认领哪些端点、认领之后怎么处理。 */
@@ -77,10 +145,10 @@ interface SharedRpcChannel {
  */
 class HostConnection extends HostConnectionService {
   /** @param ctx - 装这一行的 ctx（`fromCordis` 的 deps 代理）。 */
-  constructor(ctx: CordisContext) {
+  constructor(ctx: Context) {
     // 上游构造里 `this.authentication = ctx['connection.authentication']`（严格读）：注册表要先在。
     // `super` 之前建它不碰 `this`，是合法的。
-    new ConnectionAuthentication(ctx);
+    void new ConnectionAuthentication(ctx);
     super(ctx, []);
   }
 }
@@ -108,13 +176,14 @@ export class ConnectionDefault
    * @throws 还没 `mount`：读它的是装配顺序错误的消费方。
    */
   private get face(): Connection {
-    const face = (this as unknown as Record<symbol, unknown>)[kFace];
-    if (face === undefined) {
+    // `kFace` 是适配行挂上游实例的那个 symbol 键（`fromCordis` 写的），按 symbol 读而不是按字段读。
+    const face = Reflect.get(this, kFace);
+    if (!isConnectionFace(face)) {
       throw new Error(
         "connection 还没 mount 完：读它的是装配顺序错误的消费方（环里的另一方要先 mount）",
       );
     }
-    return face as Connection;
+    return face;
   }
 
   get rpc(): Connection["rpc"] {
@@ -150,13 +219,14 @@ export class ConnectionDefault
    * 所以作为 deps 交进去。
    */
   async onInit(ctx: Context): Promise<void> {
-    const connection = (await this.mount(ctx, undefined, {
-      webServer: this.webServer,
-    })) as HostConnectionService;
+    const connection = hostConnectionOf(
+      await this.mount(ctx, undefined, {
+        webServer: this.webServer,
+      }),
+    );
     // 壳转发里只有 `browserPeer` 不走 `face` 那个 getter：上游 `HostConnection` 把它声明成**字段**，
     // 类内既不能 accessor 覆写（TS2611）也不能重声明（TS2612）——直接在 mount 之后拷过来。
-    (this as unknown as { browserPeer: Connection["browserPeer"] }).browserPeer =
-      connection.browserPeer;
+    Reflect.set(this, "browserPeer", connection.browserPeer);
     // 两条补丁**在任何 `rpc.intercept` 之前**装上：一条通道只容一个物理拦截器（上游对第二个直接抛）。
     shareRpcChannels(connection, this.logger);
     admitLocalPeer(connection, this.logger);
@@ -246,11 +316,12 @@ async function bridgeFetch(
   }
   const body = method === "GET" || method === "HEAD" ? undefined : await readAll(req);
   const url = "http://" + (req.headers.host ?? "127.0.0.1") + (req.url ?? "/");
-  const request = new Request(url, {
+  const init: RequestInitWithDuplex = {
     method,
     headers,
     ...(body === undefined ? {} : { body, duplex: "half" }),
-  } as RequestInit);
+  };
+  const request = new Request(url, init);
   const response = await face.fetch(request, peer);
   const outHeaders: Record<string, string> = {};
   response.headers.forEach((value, name) => {
@@ -264,13 +335,21 @@ async function bridgeFetch(
   res.end(Buffer.from(await response.arrayBuffer()));
 }
 
-/** 读完请求体（`buffered` 路由要的形态）。 */
-async function readAll(req: IncomingMessage): Promise<Buffer> {
+/**
+ * 读完请求体（`buffered` 路由要的形态）。
+ *
+ * 返回 `Uint8Array<ArrayBuffer>` 而不是 `Buffer`：`Buffer<ArrayBufferLike>` 与 `BodyInit` 里的
+ * `BufferSource`（`ArrayBufferView<ArrayBuffer>`）对不上，`new Request(url, { body })` 会编不过。
+ * 代价是拼完再拷一次（请求体是 API 负载，量级很小）。
+ * @param req - 原始请求。
+ * @returns 请求体字节。
+ */
+async function readAll(req: IncomingMessage): Promise<Uint8Array<ArrayBuffer>> {
   const chunks: Buffer[] = [];
   for await (const chunk of req) {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as string));
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
   }
-  return Buffer.concat(chunks);
+  return new Uint8Array(Buffer.concat(chunks));
 }
 
 /**
@@ -338,8 +417,7 @@ export function shareRpcChannels(instance: unknown, logger: Logger): void {
   // 幂等：重复装会把 entries 清空、再给上游装第二个物理拦截器（上游直接抛 already has an interceptor）。
   if (sharedInstalled.has(instance)) return;
   sharedInstalled.add(instance);
-  const connection = instance as { readonly rpc: RpcRegistry | undefined };
-  const rpc = connection.rpc;
+  const rpc = rpcRegistryOf(instance);
   if (rpc === undefined) return;
   const { handle, intercept } = rpc;
   const channels = new Map<string, SharedRpcChannel>();
@@ -351,7 +429,7 @@ export function shareRpcChannels(instance: unknown, logger: Logger): void {
     channels.set(channel, created);
     return created;
   };
-  Object.defineProperty(connection, "rpc", {
+  Object.defineProperty(instance, "rpc", {
     configurable: true,
     value: {
       handle,

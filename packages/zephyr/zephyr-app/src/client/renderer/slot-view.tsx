@@ -6,6 +6,15 @@
 import type { SlotMap, SlotScope } from "@deepseek-ai/dsh-client-ui-slots/client";
 import type { ComponentType, ReactNode } from "react";
 import { inject, Injectable, type Context, type OnInit } from "@morlay/zephyr";
+import {
+  classNameOf,
+  constructorNameOf,
+  inheritedPropertyOf,
+  isObjectLike,
+  isRecord,
+  propertyOf,
+} from "../shape.ts";
+import { registerAtRuntime, type SlotEntryChildSpec } from "./slot-registration.ts";
 import { Slots } from "./slots.contract.ts";
 import { applySlotDeclaration, Slot } from "./slot.decorator.ts";
 import { viewInstanceFace, viewInstanceFromProps, viewInstancesOf } from "./view-instances.ts";
@@ -24,7 +33,7 @@ export interface SlotProviderOptions {
   readonly name: keyof SlotMap;
   /** 同位置是否允许多个视图（对应上游 `kind: "list"`）。 */
   readonly multi?: boolean;
-  /** 这个位置声明的作用域（对应上游 `SlotSpec.scope`）；省略是 `root`。 */
+  /** 这个位置声明的作用域（对应 `SlotSpec.scope`）；省略是 `root`。 */
   readonly scope?: SlotScope;
   /** keyed 位置必填：这个视图占哪个 key（对应上游 `register({ name, key })`）。 */
   readonly key?: string;
@@ -41,17 +50,43 @@ const kSlotProvider = Symbol.for("zephyr.slot-provider");
 const kSlotView = Symbol.for("zephyr.slot-view");
 
 /**
+ * `@SlotProvider` 元数据的形状判据（读的是别的模块挂上来的值，形状要查过再用）。
+ * @param value - 反射读到的值。
+ * @returns 是不是一份位置声明。
+ */
+function isSlotProviderOptions(value: unknown): value is SlotProviderOptions {
+  if (!isRecord(value)) return false;
+  if (typeof value["name"] !== "string") return false;
+  const multi = value["multi"];
+  if (multi !== undefined && typeof multi !== "boolean") return false;
+  const scope = value["scope"];
+  return scope === undefined || typeof scope === "string";
+}
+
+/**
+ * `seats` 字段的形状判据：位置类数组。
+ * @param value - 实例上读到的值。
+ * @returns 是不是位置类数组。
+ */
+function isProviderClassList(value: unknown): value is readonly SlotProviderClass[] {
+  return Array.isArray(value) && value.every((item: unknown) => typeof item === "function");
+}
+
+/**
  * 视图类在实例表里的键：沿原型链找到**最近那个 `@SlotView` 类**（装饰器把包装组件挂在它上面）。
  * @param ctor - 视图实例的 `constructor`（可能是装饰类的子类）。
  * @returns 带 `kSlotView` 的类。
  */
 function slotViewKeyOf(ctor: unknown): object {
-  let current = ctor as { [kSlotView]?: unknown; prototype?: unknown } | null | undefined;
-  while (current !== null && current !== undefined) {
-    if (current[kSlotView] !== undefined) return current as object;
-    current = Object.getPrototypeOf(current) as typeof current;
+  let current: unknown = ctor;
+  while (isObjectLike(current)) {
+    // 逐级**只看自己**的键：要的是「最近那个挂元数据的类」这个**身份**，不是那个值。
+    if (propertyOf(current, kSlotView) !== undefined) return current;
+    current = Object.getPrototypeOf(current);
   }
-  return ctor as object;
+  if (isObjectLike(ctor)) return ctor;
+  // `this.constructor` 在 ES 里恒是函数：走到这里说明调用方传了非对象，fail loud 比返回一个假键好。
+  throw new TypeError(`[slot-view] 视图实例的 constructor 不是对象（拿到 ${typeof ctor}）`);
 }
 
 /**
@@ -85,14 +120,12 @@ export abstract class SlotViewBase implements OnInit {
     const resolved = providerOf(position);
     if (resolved === undefined) {
       throw new Error(
-        `${(this.constructor as { name: string }).name}.child(${(position as { name?: string }).name})：位置类没有 @SlotProvider`,
+        `${this.constructor.name}.child(${classNameOf(position)})：位置类没有 @SlotProvider`,
       );
     }
     // 位置渲染时渲染器注入的 `renderSlot`（渲染**子位置**）；没有它说明这个视图不是被 slot 渲染的。
-    const render = (this.viewProps as { renderSlot?: (child: string) => ReactNode } | undefined)
-      ?.renderSlot;
-    if (render === undefined) return null;
-    return render(resolved.name);
+    if (!isSlotOwnerProps(this.viewProps)) return null;
+    return this.viewProps.renderSlot(resolved.name);
   }
 
   onInit(): void {
@@ -100,12 +133,12 @@ export abstract class SlotViewBase implements OnInit {
     if (resolved === undefined) {
       // `@SlotView` 没生效（或类被复制成两份）：装配期直接报错，不留静默空态。
       throw new Error(
-        `@SlotView 的 ${(this.constructor as { name: string }).name} 缺少 slotComponent：装饰器未生效（模块双实例？）`,
+        `@SlotView 的 ${this.constructor.name} 缺少 slotComponent：装饰器未生效（模块双实例？）`,
       );
     }
     // 装配观测（debug 级别）：视图注册到哪个位置、位置是否已声明。
     console.debug(
-      `[slot-view] ${(this.constructor as { name: string }).name} → ${resolved.name}; entries=${this.slots.entries(resolved.name as never).length}`,
+      `[slot-view] ${this.constructor.name} → ${resolved.name}; entries=${this.slots.entries(resolved.name).length}`,
     );
     // 包装组件渲染时要用这个实例：记在**这次装配**的表里（不是类的静态槽，跨装配会互相覆盖）。
     // 表只给装配期读（诊断 / 装配式登记）；渲染期由注册项的 inject face 把实例撒进 props。
@@ -113,7 +146,7 @@ export abstract class SlotViewBase implements OnInit {
     // keyed 位置用 `key`、list 位置用 `id`：都来自 `@SlotProvider` 声明（视图类里不写 slot 细节）。
     // 上游对 list 位置强制要求 `id`（缺了直接抛），所以没声明 `id` 时退回类名——同一位置的两个视图
     // 类名必然不同，退路也就不会撞号。
-    const seatId = resolved.key ?? resolved.id ?? (this.constructor as { name: string }).name;
+    const seatId = resolved.key ?? resolved.id ?? this.constructor.name;
     const options = {
       name: resolved.name,
       ...(resolved.children === undefined ? {} : { children: resolved.children }),
@@ -123,16 +156,17 @@ export abstract class SlotViewBase implements OnInit {
     // `seats` 只在实例上：注册时把它变成位置声明（`register({ children })`）。
     const children = childrenOf(this);
     const face = viewInstanceFace(this);
-    const undo = this.slots.inject(resolved.name as never, () => {
+    const undo = this.slots.inject(resolved.name, () => {
       // 注册真正落地的观测（`inject` 等位置声明就绪后才执行）。
-      console.debug(`[slot-view] registered ${String(resolved.name)}`);
+      console.debug(`[slot-view] registered ${resolved.name}`);
       // **inject face 无条件带**：它是包装组件拿到自己实例的唯一通道（与渲染器无关）。
       // 之前只在 `children` 存在时才带，于是没有子位置的视图永远拿不到实例——真机就是这么炸的。
-      return this.slots.register(
-        (children === undefined
+      return registerAtRuntime(
+        this.slots,
+        children === undefined
           ? { ...options, inject: () => face }
-          : { ...options, children, inject: () => face }) as never,
-        resolved.component as never,
+          : { ...options, children, inject: () => face },
+        resolved.component,
       );
     });
     this.disposeRegistration = () => {
@@ -156,6 +190,42 @@ export interface SlotViewImpl {
 }
 
 /**
+ * 位置渲染时上游撒进组件的 owner props 里，我们要用的那一面（`renderSlot` 渲染**子位置**）。
+ *
+ * 没有它说明这个视图不是被 slot 渲染的（例如被当成普通组件挂上去）：那时子位置就该渲染成空。
+ * @param value - `this.viewProps`。
+ * @returns 是不是带 `renderSlot` 的 owner props。
+ */
+function isSlotOwnerProps(value: unknown): value is { renderSlot: (child: string) => ReactNode } {
+  return isObjectLike(value) && typeof Reflect.get(value, "renderSlot") === "function";
+}
+
+/**
+ * 一个已装配的视图实例（`render()` 在就算：那是 `SlotViewImpl` 唯一的实质要求）。
+ * @param value - 从 props 取到的值。
+ * @returns 是不是视图实例。
+ */
+function isSlotViewImpl(value: unknown): value is SlotViewImpl {
+  return isObjectLike(value) && typeof Reflect.get(value, "render") === "function";
+}
+
+/**
+ * 从组件 props 取**这一次装配**的视图实例。
+ *
+ * props 来自上游渲染器原样撒开的 inject face（`scoped-slots.tsx:172-185`），形状是别的模块给的，
+ * 所以要查：没有 `render()` 的实例拿去渲染只会得到一句 React 的报错。
+ * @param props - 组件收到的 props。
+ * @param key - 视图类（实例表的键）。
+ * @returns 视图实例。
+ * @throws props 里没有可渲染的视图实例。
+ */
+function slotViewImplOf(props: unknown, key: object): SlotViewImpl {
+  const instance = viewInstanceFromProps(props, key);
+  if (isSlotViewImpl(instance)) return instance;
+  throw new Error(`[slot-view] ${classNameOf(key)} 的 inject face 里没有可渲染的视图实例`);
+}
+
+/**
  * 声明一个视图位置。抽象类本身只承载 `name` 与类型身份——`extends` 它的类就是往这个位置提供的视图。
  * @param options - 位置的名字与语义。
  * @returns 类装饰器（用在抽象类上）。
@@ -176,20 +246,15 @@ export function SlotProvider(options: SlotProviderOptions): ClassDecorator {
  * @param cls - 视图类。
  * @returns 子位置表；没有声明时 `undefined`。
  */
-function childrenOf(
-  target: unknown,
-): Record<string, { kind: "single" | "keyed" | "list" | "chain"; scope?: SlotScope }> | undefined {
+function childrenOf(target: unknown): Record<string, SlotEntryChildSpec> | undefined {
   // `seats` 是视图**实例**上的字段（类字段在构造时赋值，原型上没有）。
-  const seats = (target as { seats?: readonly SlotProviderClass[] }).seats;
-  if (seats === undefined || seats.length === 0) return undefined;
-  const table: Record<string, { kind: "single" | "keyed" | "list" | "chain"; scope?: SlotScope }> =
-    {};
+  const seats = propertyOf(target, "seats");
+  if (!isProviderClassList(seats) || seats.length === 0) return undefined;
+  const table: Record<string, SlotEntryChildSpec> = {};
   for (const seat of seats) {
     const options = providerOf(seat);
     if (options === undefined) {
-      throw new Error(
-        `${String((target as { constructor?: { name?: string } }).constructor?.name)}.seats 里的位置类缺少 @SlotProvider`,
-      );
+      throw new Error(`${constructorNameOf(target)}.seats 里的位置类缺少 @SlotProvider`);
     }
     table[options.name] = {
       kind: options.multi === true ? "list" : "single",
@@ -201,13 +266,9 @@ function childrenOf(
 
 /** 把一个视图类登记到它 `extends` 的位置上（位置由原型链上最近的 `@SlotProvider` 决定）。 */
 function providerOf(cls: unknown): SlotProviderOptions | undefined {
-  let current = cls as { [kSlotProvider]?: SlotProviderOptions; prototype?: unknown } | null;
-  while (current !== null && current !== undefined) {
-    const found = current[kSlotProvider];
-    if (found !== undefined) return found;
-    current = Object.getPrototypeOf(current) as typeof current;
-  }
-  return undefined;
+  // 沿原型链找最近的声明（`inheritedPropertyOf` 本身就是这个走法）：值而不是持有者，所以一次就够。
+  const found = inheritedPropertyOf(cls, kSlotProvider);
+  return isSlotProviderOptions(found) ? found : undefined;
 }
 
 /**
@@ -220,7 +281,7 @@ export function SlotView(): ClassDecorator {
     const provider = providerOf(target);
     if (provider === undefined) {
       throw new Error(
-        `@SlotView 的类必须 extends 一个 @SlotProvider 抽象类（${(target as { name: string }).name}）`,
+        `@SlotView 的类必须 extends 一个 @SlotProvider 抽象类（${classNameOf(target)}）`,
       );
     }
     Object.defineProperty(target, kSlotView, { value: { provider }, configurable: true });
@@ -229,16 +290,16 @@ export function SlotView(): ClassDecorator {
     const Component: ComponentType = (props: unknown) => {
       // **从 props 取**（注册项的 inject face 被上游原样撒成 props）：这条路与渲染器无关，
       // 上游 `ui-renderer` 直接渲染（dsh 形态）时同样成立。context 不再是唯一来源。
-      const instance = viewInstanceFromProps(props, slotViewKeyOf(target)) as SlotViewImpl;
+      const instance = slotViewImplOf(props, slotViewKeyOf(target));
       // owner props 透传给视图（`render()` 里用 `this.viewProps` 读）：上游 `AppFrame` 的
       // 位置渲染会带位置专属的 props，丢掉它们会让视图渲染成空内容。
       instance.viewProps = props;
       // `render()` 已经返回 React 元素：直接交回即可。
       // 之前用 `createElement(render.bind(...))` 是把方法当成新组件类型，React 每次渲染都当作新 type
       // 卸载重建，子树里的内容会被整体替换掉。
-      return instance.render() as never;
+      return instance.render();
     };
-    Object.defineProperty(Component, "name", { value: (target as { name: string }).name });
+    Object.defineProperty(Component, "name", { value: classNameOf(target) });
     // 把包装组件挂到类上，供 `@Slot` 的应用期读取。
     Object.defineProperty(target, "slotComponent", { value: Component, configurable: true });
     Injectable()(target);
@@ -252,12 +313,13 @@ export function slotViewOf(cls: unknown):
       key?: string;
       id?: string;
       component: ComponentType;
-      children?: Record<string, { kind: "single" | "keyed" | "list" | "chain"; scope?: SlotScope }>;
+      children?: Record<string, SlotEntryChildSpec>;
     }
   | undefined {
-  const view = (cls as { [kSlotView]?: { provider: SlotProviderOptions } })[kSlotView];
-  const component = (cls as { slotComponent?: ComponentType }).slotComponent;
-  if (view === undefined || component === undefined) return undefined;
+  const view = inheritedPropertyOf(cls, kSlotView);
+  if (!isSlotViewMeta(view)) return undefined;
+  const component = propertyOf(cls, "slotComponent");
+  if (!isComponent(component)) return undefined;
   const children = childrenOf(cls);
   return {
     name: view.provider.name,
@@ -266,6 +328,24 @@ export function slotViewOf(cls: unknown):
     ...(view.provider.id === undefined ? {} : { id: view.provider.id }),
     component,
   };
+}
+
+/**
+ * `@SlotView` 元数据（`{ provider }`）的形状判据。
+ * @param value - 反射读到的值。
+ * @returns 是不是一份视图声明。
+ */
+function isSlotViewMeta(value: unknown): value is { provider: SlotProviderOptions } {
+  return isRecord(value) && isSlotProviderOptions(value["provider"]);
+}
+
+/**
+ * 组件位的形状判据：React 的函数组件与类组件在运行期都是函数（上游只把它挂进记录）。
+ * @param value - 反射读到的值。
+ * @returns 是不是组件。
+ */
+function isComponent(value: unknown): value is ComponentType {
+  return typeof value === "function";
 }
 
 /**
@@ -282,11 +362,16 @@ export class SlotViews implements SlotViewImpl {
   }
 
   /** 应用：把每个视图注册到它自己的位置（`inject: true`：等位置被声明）。 */
-  install(views: readonly unknown[]): () => void {
+  install(views: readonly SlotProviderClass[]): () => void {
     const undo: (() => void)[] = [];
     for (const view of views) {
       // 视图类本身就是 Provider：`app.get` 拿它**一个**已装配的实例（依赖在它构造期已就位）。
-      viewInstancesOf(this.slots).set(slotViewKeyOf(view), inject(view as never) as SlotViewImpl);
+      const assembled = inject(view);
+      if (!isSlotViewImpl(assembled))
+        throw new Error(
+          `[slot-view] ${classNameOf(view)} 不是装配好的视图 provider（缺少 render()）`,
+        );
+      viewInstancesOf(this.slots).set(slotViewKeyOf(view), assembled);
       const resolved = slotViewOf(view);
       if (resolved === undefined) throw new Error("不是 @SlotView：没有可注册的组件");
       const options = {
@@ -295,19 +380,15 @@ export class SlotViews implements SlotViewImpl {
       };
       // 视图类本身就是 Provider：拿它那**一个**已装配的实例，经 inject face 交给包装组件
       // （与 `SlotViewBase.onInit` 同一条通道）。
-      const instance = inject(view as never) as SlotViewImpl;
-      const face = viewInstanceFace(instance);
+      const face = viewInstanceFace(assembled);
       undo.push(
-        this.slots.inject(resolved.name as never, () =>
-          this.slots.register(
-            { ...options, inject: () => face } as never,
-            resolved.component as never,
-          ),
+        this.slots.inject(resolved.name, () =>
+          registerAtRuntime(this.slots, { ...options, inject: () => face }, resolved.component),
         ),
       );
     }
     return () => {
-      for (const dispose of [...undo].reverse()) dispose();
+      for (const dispose of [...undo].toReversed()) dispose();
     };
   }
 }

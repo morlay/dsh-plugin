@@ -8,7 +8,9 @@
  * 「不写 Startup 也能起来」，不能被自定义 Startup 顶替。
  */
 import { createServer } from "node:http";
-import { connect, type AddressInfo } from "node:net";
+import { connect } from "node:net";
+import { propertyOf } from "../client/shape.ts";
+import { addressOf } from "./support/address.ts";
 import { bootstrapApplication, Injectable, provide, type App } from "@morlay/zephyr";
 import { onTestFinished } from "vitest";
 import {
@@ -17,7 +19,7 @@ import {
   describe,
   expect,
   provideConnection,
-  test as base,
+  test as baseTest,
   WebServer,
   WebServerDefault,
   WebStartup,
@@ -41,7 +43,7 @@ interface WebFixtures {
   readonly web: { readonly webServer: WebServer; readonly base: string };
 }
 
-const test = base.extend<WebFixtures>({
+const test = baseTest.extend<WebFixtures>({
   async web({}, use) {
     // 双端工厂负责收尾：host 侧装配 + `onTestFinished(dispose)`，spec 里没有 beforeAll/afterAll。
     const { host } = await bootTwoSided({ createHost: () => [Startup0, WebServerDefault] });
@@ -129,7 +131,8 @@ describe("auth: required 的路由（上游 0.2.3 的 owner Peer 档）", { time
 async function bootWithConnection(webFirst: boolean): Promise<{
   readonly app: App;
   readonly base: string;
-  readonly captured: { admit?: unknown } | undefined;
+  /** webServer 捕到的连接面（只用来比身份 / 看有没有 `admit`）。 */
+  readonly captured: unknown;
 }> {
   const app = await bootstrapApplication({
     providers: webFirst
@@ -139,8 +142,8 @@ async function bootWithConnection(webFirst: boolean): Promise<{
   });
   onTestFinished(() => app.dispose().catch(() => {}));
   const server = app.get(WebServer);
-  // 读私有字段是为了判「捕到的是谁」——这条用例的价值就在这个身份上。
-  const captured = (server as unknown as { connection?: { admit?: unknown } }).connection;
+  // 读私有字段是为了判「捕到的是谁」——这条用例的价值就在这个身份上（`captured` 只用来比身份）。
+  const captured: unknown = propertyOf(server, "connection");
   return { app, base: `http://127.0.0.1:${String(server.port)}`, captured };
 }
 
@@ -177,7 +180,7 @@ describe("auth: required 的路由（上游 0.2.3 的 owner Peer 档）", { time
     for (const webFirst of [false, true] as const) {
       const { app, base, captured } = await bootWithConnection(webFirst);
       const label = webFirst ? "WebServer 在前（壳）" : "WebServer 在后（face）";
-      expect(typeof captured?.admit, `${label}：webServer 捕到的连接面没有 admit（壳没转发）`).toBe(
+      expect(typeof propertyOf(captured, "admit"), `${label}：webServer 捕到的连接面没有 admit（壳没转发）`).toBe(
         "function",
       );
 
@@ -314,7 +317,7 @@ describe("端口协商", () => {
     // 先占住一个随机端口（不指定具体值：并行跑的用例也在抢端口）。
     const blocker = createServer();
     await new Promise<void>((resolve) => blocker.listen(0, "127.0.0.1", resolve));
-    const taken = (blocker.address() as AddressInfo).port;
+    const taken = addressOf(blocker).port;
     /** 期望端口 = 刚被占住的那个。 */
     @Injectable()
     class StartupTaken extends WebStartup {

@@ -29,7 +29,17 @@ await bootstrapClient({ providers: [...provideClientChain(), ...provideSessions(
   打包形态下前者是包内只读的 `Resources/runtime`，agent 不该在那儿干活，所以两者不能合并成一条路径。
 - **`AppEnv` 只放两种形态都成立的事实**：开发态专属的路径（页面骨架在哪、vite 的 root）不在这里，
   由开发运行时从 `profileDir` 自己推。
-- **remote 面不在装配方的配置里**：谁装了某个 remote 的宿主行，谁在自己的 `provideXxx()` 里用 `remoteDescriptor("<namespace>")` 登记一条（多值令牌 `RemoteDescriptor`）；开发运行时的 `ClientModulesDefault` 用 `inject.all(RemoteDescriptor)` 聚合后 `$mount`。新增一个 remote 只改提供方，装配面零改动。
+- **remote 组只有一个声明面**：契约类上的一行 `@RemoteGroup({ name, TypertRemote })`（或惰性通道
+  `loadTypertRemote`）就是这一组的全部声明——组名、方法、typert remote 产物都在那里。装配面**零登记**：
+  装一行 `provideRemoteGroups()`（`RemoteGroupsDefault`），它读全部 `@RemoteGroup` 宿主实例，
+  统一注册执行面（`RemoteHandlers`，`<组>/<方法>` 可调）与 API 面（`Remote.$mount`，`remote.<组>` 可读）。
+  两端各做自己那一半：宿主装配有 `RemoteHandlers`、客户端装配有 `Remote`，两个都是 `inject.optional`。
+  新增一个 remote 只写那一行装饰器。
+  **绑定只写在契约上**（`src/endpoint/`）：写到宿主实现类或适配行上是「写了却没人读」——适配行的实例
+  不进 `store`，而入口服务遍历的正是 `store`。判据是 `just audit` 的「绑定只在 `src/endpoint/` 的契约上声明」
+  （`devpackages/devkit/src/audit/binding-ownership.ts`，AST 扫全仓）。
+  **上游组的宿主行不参与执行面这一步**：它们归上游自己的 SRC 标记（`typertRemote`），入口服务不注册它们
+  （判据见 `.agents/designs/20261206-…` 的「结论 2」与 `src/__tests__/remote-adapted-rows.spec.ts`）。
 
 ## 三条空契约
 

@@ -7,6 +7,8 @@
  * 「装配没炸」；贡献方法的返回值也就没人读。
  */
 import { bootstrapApplication, inject, Injectable } from "@morlay/zephyr";
+import type { StandardSourceBinding } from "@deepseek-ai/dsh-client-ui-slots/client";
+import { messageOf } from "../../shape.ts";
 import { describe, expect, test as base } from "@morlay/zephyr-app/testing";
 import { provideRenderer } from "../slots.provide.ts";
 import { SlotScopes } from "../slot-scopes.contract.ts";
@@ -33,9 +35,22 @@ class ProbeLog {
   seen: string | undefined;
 }
 
+/**
+ * 一份空 scope adapter（形状照上游 `SlotScopeAdapter`：`current` + `bindingSource`）。
+ *
+ * 两份不同**实例**就够了：判据是「同 key 由类方法覆盖」，靠 `toBe(methodScope)` 的身份比。
+ * @returns 装得进 `installScope` 的 adapter。
+ */
+function emptyAdapter(): Parameters<Slots["installScope"]>[1] {
+  const binding: StandardSourceBinding = { key: undefined, hooks: {}, keyedHooks: {}, props: {} };
+  const source = { getSnapshot: () => binding, subscribe: () => () => {} };
+  return { current: source, bindingSource: () => source };
+}
+
 /** 同 key 的两份 scope adapter：类方法应该覆盖 options 的静态值。 */
-const staticScope = { kind: "static" };
-const methodScope = { kind: "method" };
+const staticScope = emptyAdapter();
+
+const methodScope = emptyAdapter();
 
 @Slot({})
 class Contributor extends SlotContribution {
@@ -49,10 +64,10 @@ class Contributor extends SlotContribution {
   }
 }
 
-@Slot({ scope: { session: staticScope } as never })
+@Slot({ scope: { session: staticScope } })
 class Merged extends SlotContribution {
   slotScope(): Readonly<Record<string, Parameters<Slots["installScope"]>[1]>> {
-    return { session: methodScope as never };
+    return { session: methodScope };
   }
 }
 
@@ -126,7 +141,7 @@ describe("装配期依赖断言", { timeout: 10_000 }, () => {
         timeoutMs: 5_000,
       });
     } catch (error) {
-      message = (error as Error).message;
+      message = messageOf(error);
     }
     expect(message).toMatch(/没有提供者|Remote/u);
   });

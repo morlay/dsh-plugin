@@ -11,10 +11,11 @@
 //
 // 语义边界：`provideRoot` / `installScope` / 上游注册项的 `inject` **不在这里**——
 // 那是服务与上游插件的事（`@View` 管位置与视图，不管数据面）。
-import type { SlotScope } from "@deepseek-ai/dsh-client-ui-slots/client";
 import type { ComponentType, ReactElement, ReactNode } from "react";
 import { createContext, createElement, useContext } from "react";
 import { inject, Injectable, type OnInit } from "@morlay/zephyr";
+import { classNameOf, isObjectLike, isRecord, propertyOf, recordOf } from "../shape.ts";
+import { registerAtRuntime, type SlotEntryChildSpec } from "./slot-registration.ts";
 import { Slots } from "./slots.contract.ts";
 import { viewInstanceFace, viewInstanceFromProps, viewInstancesOf } from "./view-instances.ts";
 
@@ -38,7 +39,10 @@ const kComponent = Symbol.for("zephyr.view-component");
 
 /** 视图类在实例表里的键：还原到装饰器包出来的**原类**，装配类与组件两侧才对得上。 */
 function instanceKeyOf(ctor: unknown): object {
-  return ((ctor as { [kOriginal]?: object })[kOriginal] ?? ctor) as object;
+  const original = propertyOf(ctor, kOriginal);
+  if (isObjectLike(original)) return original;
+  if (isObjectLike(ctor)) return ctor;
+  throw new TypeError(`[view] 视图类的身份不是对象（拿到 ${typeof ctor}）`);
 }
 
 /** 位置/贡献的元数据（按原型链查找）。 */
@@ -48,6 +52,28 @@ interface ViewMeta {
   readonly isPosition: boolean;
 }
 
+/**
+ * `@View` 元数据的形状判据（写它的是本模块，但读到的是别人挂上来的值：形状要查过再用）。
+ * @param value - 反射读到的值。
+ * @returns 是不是一份视图元数据。
+ */
+function isViewMeta(value: unknown): value is ViewMeta {
+  if (!isRecord(value)) return false;
+  if (typeof value["isPosition"] !== "boolean") return false;
+  const options = value["options"];
+  if (!isRecord(options)) return false;
+  const name = options["name"];
+  if (name !== undefined && typeof name !== "string") return false;
+  const root = options["root"];
+  if (root !== undefined && typeof root !== "boolean") return false;
+  const id = options["id"];
+  if (id !== undefined && typeof id !== "string") return false;
+  const order = options["order"];
+  if (order !== undefined && typeof order !== "number") return false;
+  const locale = options["locale"];
+  return locale === undefined || typeof locale === "string";
+}
+
 /** 位置类（`@View` 装饰过的抽象类）。 */
 export type ViewClass = abstract new (...args: never[]) => unknown;
 
@@ -55,16 +81,16 @@ export type ViewClass = abstract new (...args: never[]) => unknown;
 function metaOf(target: unknown): ViewMeta | undefined {
   // 三条链：① 类自身的 `kView`；② 装饰器包装出的装配类的 `kView`（`withRegistration` 写在两边）；
   // ③ `kOriginal` 指回被包装的原类（`this.constructor` 是装配类时走这条）。
-  let current = target as { [kView]?: ViewMeta; [kOriginal]?: unknown; prototype?: unknown } | null;
-  while (current !== null && current !== undefined) {
-    const found = current[kView];
-    if (found !== undefined) return found;
-    const original = current[kOriginal];
+  let current: unknown = target;
+  while (isObjectLike(current)) {
+    const found = propertyOf(current, kView);
+    if (isViewMeta(found)) return found;
+    const original = propertyOf(current, kOriginal);
     if (original !== undefined) {
       const meta = metaOf(original);
       if (meta !== undefined) return meta;
     }
-    current = Object.getPrototypeOf(current) as typeof current;
+    current = Object.getPrototypeOf(current);
   }
   return undefined;
 }
@@ -77,15 +103,6 @@ function metaOf(target: unknown): ViewMeta | undefined {
 export function positionNameOf(position: ViewClass): string {
   const meta = metaOf(position);
   return meta?.options.name ?? classNameOf(position);
-}
-
-/**
- * 类的名字（`ViewClass` 只声明构造面，`name` / `prototype` 在静态面上）。
- * @param cls - 类（或任何按类用的值）。
- * @returns 类名；不是函数时给空串。
- */
-export function classNameOf(cls: unknown): string {
-  return typeof cls === "function" ? cls.name : "";
 }
 
 /** 渲染期上下文：渲染器在 `renderRoot` 时提供。 */
@@ -146,13 +163,35 @@ interface ViewDecorator {
   seat: SeatDeclaration;
 }
 
+/**
+ * 装饰器目标 → 构造面。
+ *
+ * 装饰器的形参类型是 `unknown`（装饰器可以被用在任何东西上），而本模块要的是「能 new 的类」。
+ * 判据在运行期是硬事实：类的 `typeof` 就是 `"function"`。
+ * @param value - 装饰器收到的目标。
+ * @returns 是不是可构造的类。
+ */
+function isConstructable(value: unknown): value is new () => object {
+  return typeof value === "function";
+}
+
+/**
+ * 组件位的形状判据：React 的函数组件与类组件在运行期都是函数（上游只把它挂进记录）。
+ * @param value - 反射读到的值。
+ * @returns 是不是组件。
+ */
+function isComponentType(value: unknown): value is ComponentType<object> {
+  return typeof value === "function";
+}
+
 /** 装饰器 + 位置工具。 */
 export const View: ViewDecorator = Object.assign(
   (options: ViewOptions = {}) =>
     (target: unknown): unknown => {
-      const ctor = target as new () => object;
-      const isPosition =
-        typeof (ctor as { prototype: { render?: unknown } }).prototype.render !== "function";
+      if (!isConstructable(target))
+        throw new TypeError(`[view] @View 只能用在类上（拿到 ${typeof target}）`);
+      const ctor = target;
+      const isPosition = typeof propertyOf(propertyOf(ctor, "prototype"), "render") !== "function";
       Object.defineProperty(ctor, kView, {
         value: { options, isPosition } satisfies ViewMeta,
         configurable: true,
@@ -182,7 +221,7 @@ export const View: ViewDecorator = Object.assign(
  * @returns 装配后的子类（保持 `extends` 关系）。
  */
 function withRegistration(ctor: new () => object): new () => object {
-  const registered = class Registered extends (ctor as new () => object) implements OnInit {
+  const registered = class Registered extends ctor implements OnInit {
     /** 槽注册表：`inject()` 是**登记式**的（构造期登记、`resolvePending` 统一解析），所以必须是字段。 */
     protected readonly slots = inject(Slots);
 
@@ -200,15 +239,16 @@ function withRegistration(ctor: new () => object): new () => object {
       // **inject face 带实例**：上游把它的返回值原样撒成组件 props（`scoped-slots.tsx:172-185`），
       // 组件从 props 取自己——这条路与渲染器无关（dsh 形态用上游渲染器时同样成立）。
       const face = viewInstanceFace(this);
-      slots.inject(registration.name as never, () =>
-        slots.register(
+      slots.inject(registration.name, () =>
+        registerAtRuntime(
+          slots,
           {
             ...registration.options,
             name: registration.name,
             ...(children === undefined ? {} : { children }),
             inject: () => face,
-          } as never,
-          registration.component as never,
+          },
+          registration.component,
         ),
       );
     }
@@ -216,18 +256,6 @@ function withRegistration(ctor: new () => object): new () => object {
   // 装配类指回原类：`metaOf`/`viewRegistrationOf` 靠它找到 `@View` 元数据。
   Object.defineProperty(registered, kOriginal, { value: ctor, configurable: true });
   return registered;
-}
-
-/** 把一个视图类包成 React 组件（每次渲染从本 app 的实例表取实例，注入在构造期就位）。 */
-function viewComponentOf(ctor: new () => object): ComponentType<object> {
-  const key = instanceKeyOf(ctor);
-  return (props) => {
-    // **从 props 取实例**（注册项的 inject face 被上游原样撒成 props）：与渲染器无关。
-    // 从 `object` 收窄到「视图实例」是这一次单断言，渲染路径上不再各断一次。
-    const instance = viewInstanceFromProps(props, key) as ViewInstance;
-    instance.viewProps = props;
-    return instance.render();
-  };
 }
 
 /** 装配后的视图实例：字段注入已就位，`viewProps` 与 `render` 由视图类提供。 */
@@ -239,17 +267,46 @@ interface ViewInstance {
 }
 
 /**
- * 取一个视图类的实例（懒建）。
- * @param ctor - 视图类。
- * @returns 实例。
+ * 装配实例的形状判据（`render()` 在就算：那是 `ViewInstance` 唯一的实质要求）。
+ * @param value - 反射读到的值。
+ * @returns 是不是视图实例。
  */
+function isViewInstance(value: unknown): value is ViewInstance {
+  return isObjectLike(value) && typeof Reflect.get(value, "render") === "function";
+}
+
+/**
+ * 从组件 props 取本装配的视图实例（inject face 被上游原样撒成 props）。
+ * @param props - 组件收到的 props。
+ * @param key - 视图类的身份。
+ * @returns 视图实例。
+ * @throws props 里没有可渲染的视图实例。
+ */
+function viewInstanceOf(props: unknown, key: object): ViewInstance {
+  const instance = viewInstanceFromProps(props, key);
+  if (isViewInstance(instance)) return instance;
+  throw new Error(`[view] ${classNameOf(key)} 的 inject face 里没有可渲染的视图实例`);
+}
+
+/** 把一个视图类包成 React 组件（每次渲染从本 app 的实例表取实例，注入在构造期就位）。 */
+function viewComponentOf(ctor: new () => object): ComponentType<object> {
+  const key = instanceKeyOf(ctor);
+  return (props) => {
+    // **从 props 取实例**（注册项的 inject face 被上游原样撒成 props）：与渲染器无关。
+    const instance = viewInstanceOf(props, key);
+    instance.viewProps = props;
+    return instance.render();
+  };
+}
+
 /** 扫一个视图实例上的 seat 字段 → 上游 `register({ children })` 的表。 */
 export function childrenOfView(
   instance: object,
-): Record<string, { kind: "single" | "list"; scope?: SlotScope }> | undefined {
-  const table: Record<string, { kind: "single" | "list"; scope?: SlotScope }> = {};
-  for (const value of Object.values(instance as Record<string, unknown>)) {
-    const seatRef = seatRegistry.get(value as object);
+): Record<string, SlotEntryChildSpec> | undefined {
+  const table: Record<string, SlotEntryChildSpec> = {};
+  for (const value of Object.values(recordOf(instance, "视图实例"))) {
+    if (!isObjectLike(value)) continue;
+    const seatRef = seatRegistry.get(value);
     if (seatRef === undefined) continue;
     table[positionNameOf(seatRef.position)] = {
       // `View.seat.all` 就是 list——位置类上不用再写 `many`。
@@ -282,12 +339,12 @@ export function viewRegistrationOf(cls: unknown):
   | undefined {
   const meta = metaOf(cls);
   if (meta === undefined || meta.isPosition) return undefined;
-  const component = (cls as { [kComponent]?: ComponentType<object> })[kComponent];
-  if (component === undefined) return undefined;
+  const component = propertyOf(cls, kComponent);
+  if (!isComponentType(component)) return undefined;
   // 自己写了 `name` 的贡献/根位置：位置就是它自己（占据者）；否则看 `extends` 的位置类。
   const own = meta.options.name;
   // `cls` 可能是装配类（`withRegistration` 返回的子类）：先还原到原类，再取它的父类当位置。
-  const original = (cls as { [kOriginal]?: unknown })[kOriginal] ?? cls;
+  const original = propertyOf(cls, kOriginal) ?? cls;
   // 父类就是位置类：`getPrototypeOf` 的返回是「任意」，直接按构造面声明（单点收窄，不经过 unknown）。
   const position: ViewClass = Object.getPrototypeOf(original);
   return {
@@ -301,3 +358,6 @@ export function viewRegistrationOf(cls: unknown):
     },
   };
 }
+
+/** 类名（`ViewClass` 只声明构造面，`name` 在静态面上没有，所以转发 {@link classNameOf}）。 */
+export { classNameOf };

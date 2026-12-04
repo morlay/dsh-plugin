@@ -5,7 +5,8 @@
 // 实现 `CredentialsDefault` 在 `dsh-auth`，测试用的 `CredentialsInMemory` 在 `./testing`。
 //
 // 对 `@deepseek-ai/dsh-credentials` 只有 **type-only** 依赖（仅为推导签名），无运行时耦合。
-import type { CredentialProvider } from "@deepseek-ai/dsh-credentials";
+// 框架侧复用上游走**源码子路径**（不引公开实现、不引上层包）：只取那个符号，不经过包的公开出口面。
+import type { CredentialProvider } from "@deepseek-ai/dsh-credentials/src/index.ts";
 import type { AssertCoveredStrict, AssertTrue } from "../contract-coverage.ts";
 import { Injectable } from "@morlay/zephyr";
 

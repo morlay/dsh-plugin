@@ -7,8 +7,36 @@
  */
 import { describe, expect, test } from "@morlay/zephyr/testing";
 import { vi } from "vitest";
+import { isRecord, propertyOf } from "../../shape.ts";
 import { muxTransport, type RemoteFetch } from "../remote-transport.ts";
 import { FakeSocket } from "./fake-socket.ts";
+
+/**
+ * 一次 unary 请求的请求体（`{ type, rpcId, method, payload }`）：读外部形状，逐格判过再收。
+ * @param text - `init.body` 的文本。
+ * @returns 收好的请求体。
+ * @throws 不是 JSON 对象。
+ */
+function bodyOf(text: string): FetchCall["body"] {
+  const parsed: unknown = JSON.parse(text);
+  if (!isRecord(parsed)) throw new TypeError(`[spec] 请求体不是 JSON 对象：${text}`);
+  return {
+    ...(typeof parsed["type"] === "string" ? { type: parsed["type"] } : {}),
+    ...(typeof parsed["rpcId"] === "string" ? { rpcId: parsed["rpcId"] } : {}),
+    ...(typeof parsed["method"] === "string" ? { method: parsed["method"] } : {}),
+    ...("payload" in parsed ? { payload: parsed["payload"] } : {}),
+  };
+}
+
+/**
+ * 一帧发出去的 mux 帧的 `streamId`（帧是 `unknown`：按名字读，判过再用）。
+ * @param frame - `framesSent()` 的一项。
+ * @returns 帧上的 `streamId`。
+ */
+function streamIdOf(frame: unknown): string | undefined {
+  const streamId = propertyOf(frame, "streamId");
+  return typeof streamId === "string" ? streamId : undefined;
+}
 
 /** 一次被记录下来的 unary 请求。 */
 interface FetchCall {
@@ -34,7 +62,7 @@ function fakeFetch(
   const calls: FetchCall[] = [];
   const fetchOf: RemoteFetch = async (input, init) => {
     const url = String(input);
-    const body = JSON.parse(typeof init.body === "string" ? init.body : "") as FetchCall["body"];
+    const body = bodyOf(typeof init.body === "string" ? init.body : "");
     calls.push({ url, body });
     const result = answer(url.replace(/^\/api\//, ""));
     return new Response(JSON.stringify({ type: "server-response", rpcId: body.rpcId, result }), {
@@ -49,7 +77,7 @@ function fakeFetch(
 function transportOf(socket: FakeSocket, fetchOf?: RemoteFetch) {
   vi.stubGlobal("WebSocket", function FakeWebSocketCtor(): FakeSocket {
     return socket;
-  } as never);
+  });
   return muxTransport(undefined, fetchOf);
 }
 
@@ -88,7 +116,7 @@ describe("muxTransport", { timeout: 5_000 }, () => {
       const created = new FakeSocket();
       sockets.push(created);
       return created;
-    } as never);
+    });
     const transport = muxTransport();
 
     const first = transport.openStream(
@@ -226,13 +254,13 @@ describe("muxTransport", { timeout: 5_000 }, () => {
     const iterator = stream[Symbol.asyncIterator]();
     void iterator.next();
     socket.open();
-    const before = socket.framesSent().map((frame) => (frame as { streamId?: string }).streamId);
+    const before = socket.framesSent().map((frame) => streamIdOf(frame));
     expect(before, "建连时还没订阅，不该有 $events").not.toContain("$events");
 
     const seen: [string, unknown[]][] = [];
     transport.subscribe?.((channel, ...args) => seen.push([channel, args]));
     // 订阅发生在建连**之后**：必须立刻补一帧 open，否则宿主的推送一条也到不了。
-    const after = socket.framesSent().map((frame) => (frame as { streamId?: string }).streamId);
+    const after = socket.framesSent().map((frame) => streamIdOf(frame));
     expect(after.filter((id) => id === "$events").length, "晚注册也要补开").toBe(1);
 
     socket.receive({
@@ -249,7 +277,7 @@ describe("muxTransport", { timeout: 5_000 }, () => {
       const created = new FakeSocket();
       sockets.push(created);
       return created;
-    } as never);
+    });
     const transport = muxTransport();
 
     transport.subscribe?.(() => {});
@@ -266,7 +294,7 @@ describe("muxTransport", { timeout: 5_000 }, () => {
       const created = new FakeSocket();
       sockets.push(created);
       return created;
-    } as never);
+    });
     const transport = muxTransport();
 
     transport.answer?.(async () => ({ kind: "next" }));
@@ -283,7 +311,7 @@ describe("muxTransport", { timeout: 5_000 }, () => {
       const created = new FakeSocket();
       sockets.push(created);
       return created;
-    } as never);
+    });
     const transport = muxTransport();
 
     transport.subscribe?.(() => {});
@@ -374,8 +402,8 @@ describe("可答复的转发事件（审批 / 提问）", { timeout: 5_000 }, ()
       },
     ]);
     // 非浏览器宿主没有 `location`，传输层回落到本机 origin：断言按路径后缀认，不钉死前缀。
-    await until(() => calls.some((call) => String(call.url).endsWith("/api/$events/result")));
-    const answer = calls.find((call) => String(call.url).endsWith("/api/$events/result"));
+    await until(() => calls.some((call) => call.url.endsWith("/api/$events/result")));
+    const answer = calls.find((call) => call.url.endsWith("/api/$events/result"));
     expect(answer, "答复必须带 clientId / eventId / outcome 回宿主").toMatchObject({
       body: {
         type: "client-request",

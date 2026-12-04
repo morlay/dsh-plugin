@@ -6,6 +6,7 @@
 // 请求走 `RemoteTransport`（`muxTransport`：流走 `/api/remote.mux`、unary 走 `/api` 的 HTTP）——
 // 也就是上游同一条 wire，但**不经过** `connection.rpc`。
 import { inject, Injectable, rootContextKey, type Context } from "@morlay/zephyr";
+import { isObjectLike, isRecord, propertyOf } from "../shape.ts";
 import { ClientConnection } from "@morlay/zephyr-app/contract";
 import { Remote } from "@morlay/zephyr-app/contract";
 import { failureOf } from "@morlay/zephyr-app/contract";
@@ -18,6 +19,28 @@ import {
 } from "./remote-transport.ts";
 import { RemoteTransport } from "./remote-transport.contract.ts";
 
+/** 「按 id 解析出作用域」的面（`ClientScopeResolver` 派生名那一行；上游 `typert.contexts` 同形）。 */
+interface ScopeResolveFace {
+  /** 解析一个作用域 id；解析不出就是 `undefined`。 */
+  readonly resolve?: (id: string) => unknown;
+}
+
+/**
+ * 值的形状判据：作用域解析面。
+ *
+ * 按名字晚绑定读到的是 `unknown`（见 `rowCtx` 的注释）：只认「有 `resolve` 且它是函数」这一种形态，
+ * 并且**把 `this` 绑回去**——上游的实现按 `this` 读自己的表，取出方法再裸调会丢 `this`。
+ * @param value - `ctx.get(...)` 的结果。
+ * @returns 解析面，或 `undefined`（没装那一行 / 它还没激活 / 形态不认识）。
+ */
+function scopeResolveOf(value: unknown): ScopeResolveFace | undefined {
+  if (!isObjectLike(value)) return undefined;
+  const resolve = propertyOf(value, "resolve");
+  if (resolve === undefined) return {};
+  if (typeof resolve !== "function") return undefined;
+  return { resolve: (id: string): unknown => Reflect.apply(resolve, value, [id]) };
+}
+
 /**
  * 一份绑定到底是什么（`$mount` 失败时报给人看）。
  * @param contribution - 调用方传进来的绑定。
@@ -27,7 +50,7 @@ function describeContribution(contribution: unknown): string {
   if (contribution === undefined) return "undefined";
   if (contribution === null) return "null";
   if (typeof contribution !== "object") return typeof contribution;
-  const keys = Object.keys(contribution as object);
+  const keys = Object.keys(contribution);
   return keys.length === 0 ? "{}" : `{ ${keys.join(", ")} }`;
 }
 
@@ -37,13 +60,99 @@ interface RemoteParameter {
   readonly wire?: string;
 }
 
+/**
+ * 一份绑定上的 `descriptors` 表（`TYPERT_REMOTE` / 我们编译出来的那份）。
+ *
+ * 入参是上游给的 `unknown`：不是数组就当没有（空表由 `$mount` 自己报错）。元素**不在这里**收窄——
+ * 下面逐个用 {@link descriptorOf} 判，判不出的那一条跳过。
+ * @param contribution - `$mount` 的入参。
+ * @returns descriptor 表。
+ */
+function descriptorsOf(contribution: unknown): readonly unknown[] {
+  const list = propertyOf(contribution, "descriptors");
+  return Array.isArray(list) ? list : [];
+}
+
+/**
+ * 一条 descriptor 的形状判据（`namespace` / `method` 是必需的两项，其余都是可选的读法）。
+ * @param value - descriptor 表里的一项。
+ * @returns 是不是可用的 descriptor。
+ */
+function descriptorOf(value: unknown): RemoteDescriptor | undefined {
+  if (!isRecord(value)) return undefined;
+  const namespace = value["namespace"];
+  const method = value["method"];
+  if (typeof namespace !== "string" || typeof method !== "string") return undefined;
+  return {
+    namespace,
+    method,
+    ...(typeof value["mode"] === "string" ? { mode: value["mode"] } : {}),
+    ...parametersOf(value["parameters"]),
+    ...cancellationOf(value["cancellation"]),
+  };
+}
+
+/**
+ * `parameters` 一栏（每项只留 `name` / `wire` 两个字符串）。
+ * @param value - descriptor 上的 `parameters`。
+ * @returns 可以并进 descriptor 的那一格；形状不认识就不带这个键。
+ */
+function parametersOf(value: unknown): {
+  readonly parameters?: readonly RemoteParameter[] | undefined;
+} {
+  if (!Array.isArray(value)) return {};
+  const parameters: RemoteParameter[] = [];
+  for (const item of value) {
+    if (!isRecord(item)) continue;
+    parameters.push({
+      ...(typeof item["name"] === "string" ? { name: item["name"] } : {}),
+      ...(typeof item["wire"] === "string" ? { wire: item["wire"] } : {}),
+    });
+  }
+  return { parameters };
+}
+
+/**
+ * `cancellation` 一栏（只用到 `parameter` 在不在）。
+ * @param value - descriptor 上的 `cancellation`。
+ * @returns 可以并进 descriptor 的那一格；不是对象就不带这个键。
+ */
+function cancellationOf(value: unknown): {
+  readonly cancellation?: { readonly parameter?: string } | undefined;
+} {
+  if (!isRecord(value)) return {};
+  const parameter = value["parameter"];
+  return { cancellation: typeof parameter === "string" ? { parameter } : {} };
+}
+
 /** 一条 remote 方法描述（`TYPERT_REMOTE.descriptors` 的子集）。 */
 interface RemoteDescriptor {
   readonly namespace: string;
   readonly method: string;
   /** `'stream'` 表示逐帧产出（`workspace/follow`）；省略是 unary。 */
-  readonly mode?: string;
-  readonly cancellation?: { readonly parameter?: string };
+  readonly mode?: string | undefined;
+  /** wire 的命名参数声明（`faceOf` 按 `wire` 把位置实参映射成命名参数）。 */
+  readonly parameters?: readonly RemoteParameter[] | undefined;
+  /** 这一档声明了取消：unary 面要给它一个 `AbortSignal`（`parameter` 是形参名）。 */
+  readonly cancellation?: { readonly parameter?: string | undefined } | undefined;
+}
+
+/**
+ * 形状判据：`$stream` 消费方要的「异步迭代 + dispose」面。
+ *
+ * 这一格是**契约与上游的已知错位**（见 `$stream` 里的说明）：判据只查两个成员在不在，
+ * 帧本身原样过去——所以它不改变数据，只把「载具形状对不对」写成可失败的检查。
+ * @param value - `new RemoteStream(...)` 的产物。
+ * @returns 能不能当逐帧面用。
+ */
+function isIterableStream<Item>(
+  value: unknown,
+): value is AsyncIterable<Item> & { dispose(): Promise<void> } {
+  return (
+    isObjectLike(value) &&
+    typeof Reflect.get(value, Symbol.asyncIterator) === "function" &&
+    typeof Reflect.get(value, "dispose") === "function"
+  );
 }
 
 /** 一个 namespace 的调用面：`{ [method]: (...args) => Promise<unknown> }`。 */
@@ -130,10 +239,9 @@ export class RemoteDefault extends Remote {
         get: (_target, property) => {
           const current = this.faceOf(namespace);
           if (current === undefined) return undefined;
-          const value = (current as Record<PropertyKey, unknown>)[property];
-          return typeof value === "function"
-            ? (value as (...args: never[]) => unknown).bind(current)
-            : value;
+          const value = Reflect.get(current, property);
+          // `typeof` 判过之后 `bind` 就是函数自己的方法（返回 `any`，不需要断言）。
+          return typeof value === "function" ? value.bind(current) : value;
         },
         has: (_target, property) => {
           const current = this.faceOf(namespace);
@@ -181,9 +289,7 @@ export class RemoteDefault extends Remote {
    * @returns 卸载函数。
    */
   async $mount(contribution: unknown): Promise<() => Promise<void>> {
-    const descriptors =
-      (contribution as { descriptors?: readonly RemoteDescriptor[] } | undefined)?.descriptors ??
-      [];
+    const descriptors = descriptorsOf(contribution);
     // **不静默**：空 descriptors 等于"什么都没挂"，之后消费方读 `remote.<ns>` 只会拿到 undefined，
     // 报错点会漂到很远的地方（实测：`ui-permission: Cannot read properties of undefined (reading 'catalog')`）。
     if (descriptors.length === 0) {
@@ -193,16 +299,13 @@ export class RemoteDefault extends Remote {
       );
     }
     const mounted: { namespace: string; method: string }[] = [];
-    for (const descriptor of descriptors) {
-      if (typeof descriptor.namespace !== "string" || typeof descriptor.method !== "string")
-        continue;
+    for (const item of descriptors) {
+      const descriptor = descriptorOf(item);
+      if (descriptor === undefined) continue;
       const endpointKey = `${descriptor.namespace}/${descriptor.method}`;
-      const declared = (descriptor as { parameters?: readonly RemoteParameter[] }).parameters ?? [];
-      this.descriptors.set(endpointKey, declared);
+      this.descriptors.set(endpointKey, descriptor.parameters ?? []);
       if (descriptor.mode === "stream") this.streams.add(endpointKey);
-      if ((descriptor as { readonly cancellation?: unknown }).cancellation !== undefined) {
-        this.cancellations.add(endpointKey);
-      }
+      if (descriptor.cancellation !== undefined) this.cancellations.add(endpointKey);
       const methods = this.namespaces.get(descriptor.namespace) ?? new Set<string>();
       methods.add(descriptor.method);
       this.namespaces.set(descriptor.namespace, methods);
@@ -288,7 +391,9 @@ export class RemoteDefault extends Remote {
   private wireEvents(): void {
     if (this.eventsWired) return;
     this.eventsWired = true;
-    this.transport.subscribe((channel, ...args) => this.deliver(channel, ...(args as never[])));
+    this.transport.subscribe((channel, ...args) => {
+      this.deliver(channel, ...args);
+    });
     this.transport.answer((invocation) => this.answerInvocation(invocation));
   }
 
@@ -313,8 +418,8 @@ export class RemoteDefault extends Remote {
     const NEXT = Symbol("remote.next");
     try {
       for (const listener of listeners) {
-        const call = listener as (...args: unknown[]) => unknown;
-        const answer = await call.call(target, request, () => NEXT);
+        // `this` 必须是该 agent 的作用域 ctx（见方法注释）：`Reflect.apply` 把 `this` 一并传下去。
+        const answer: unknown = await Reflect.apply(listener, target, [request, () => NEXT]);
         if (answer === NEXT || answer === undefined) continue;
         return { kind: "result", value: answer };
       }
@@ -338,10 +443,9 @@ export class RemoteDefault extends Remote {
    * @returns 客户端作用域，或 `undefined`。
    */
   private clientScopeOf(id: string): object | undefined {
-    const resolver = this.rowCtx?.get("zephyr-client-scope-resolver", false) as
-      | { resolve?(id: string): object | undefined }
-      | undefined;
-    return resolver?.resolve?.(id);
+    const face = scopeResolveOf(this.rowCtx?.get("zephyr-client-scope-resolver", false));
+    const scope = face?.resolve?.(id);
+    return isObjectLike(scope) ? scope : undefined;
   }
 
   /**
@@ -354,16 +458,12 @@ export class RemoteDefault extends Remote {
    */
   private scopeFromTypert(invocation: RemoteInvocation): object | undefined {
     try {
-      const adapter = this.typert?.contexts.getClient("agent") as
-        | { resolve?: (id: string) => unknown }
-        | undefined;
-      const resolved = adapter?.resolve?.(invocation.agentId);
+      const adapter = scopeResolveOf(this.typert?.contexts.getClient("agent"));
+      const resolved: unknown = adapter?.resolve?.(invocation.agentId);
       if (resolved === undefined || resolved === null) return undefined;
-      const value =
-        typeof resolved === "object" && "value" in resolved
-          ? (resolved as { readonly value?: object }).value
-          : resolved;
-      return typeof value === "object" ? value : undefined;
+      // 上游可能把作用域包在 `{ value }` 里：有这一格就取它，没有就用解析结果本身。
+      const value = isObjectLike(resolved) && "value" in resolved ? propertyOf(resolved, "value") : resolved;
+      return isObjectLike(value) ? value : undefined;
     } catch (error) {
       console.warn(
         "[remote] 转发事件找不到 agent 作用域（%s）：%s",
@@ -379,8 +479,10 @@ export class RemoteDefault extends Remote {
    * @param channel - 频道名。
    * @param args - 帧载荷。
    */
-  deliver(channel: string, ...args: never[]): void {
-    for (const listener of this.listeners.get(channel) ?? []) listener(...args);
+  deliver(channel: string, ...args: unknown[]): void {
+    // 监听者的形参是 `never[]`（`$on` 的契约面：任意签名都收得住），所以用 `Reflect.apply` 原样转发。
+    for (const listener of this.listeners.get(channel) ?? [])
+      Reflect.apply(listener, undefined, args);
   }
 
   /**
@@ -397,14 +499,16 @@ export class RemoteDefault extends Remote {
   ): AsyncIterable<Item> & { dispose(): Promise<void> } {
     // `RemoteStream` 的迭代项是 `RemoteStreamItem<Item>`（帧外层带 `type` / `generation`）；
     // 消费方（`TerminalView` / `SessionEventStream`）就是按那个形状读的，契约上的 `Item` 是占位。
-    // 契约声明的是「裸帧」（`AsyncIterable<Item>`），上游 `RemoteStream` 产出的是**带外层的帧**
-    // （`RemoteStreamItem<Item>`：`type` / `generation`）。把契约改成上游那个形状要连带改
-    // 三个包的 `$stream` 替身（dsh-conversation ×3、dsh-workspace ×1），那是别的域的在制品，
-    // 所以这里只留**一处**收窄断言，并把这件事记在票 07 的收尾项里（面统一后这行会消失）。
-    return new RemoteStream<Item>(
+    // 把契约改成上游那个形状要连带改三个包的 `$stream` 替身（dsh-conversation ×3、dsh-workspace ×1），
+    // 那是别的域的在制品，所以这一处**显式适配**留在本文件：形状判据是「有异步迭代口 + 有 dispose」，
+    // 数据本身原样过去（不改一个字节）。面统一之后这段就会消失（票 07 的收尾项）。
+    const stream: unknown = new RemoteStream<Item>(
       { generation: this.connection.generation },
       options,
-    ) as unknown as AsyncIterable<Item> & { dispose(): Promise<void> };
+    );
+    if (!isIterableStream<Item>(stream))
+      throw new TypeError("[remote] $stream 的载具不是「异步迭代 + dispose」的形状");
+    return stream;
   }
 
   /**

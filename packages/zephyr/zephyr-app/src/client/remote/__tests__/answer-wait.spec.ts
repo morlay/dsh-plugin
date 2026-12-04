@@ -35,10 +35,10 @@ describe("转发请求的**等待**（真宿主 + 真客户端）", { timeout: 2
     const seen: unknown[] = [];
     /** 用户点选：用例握着这个 resolve，就等于握着那张卡。 */
     const chosen = Promise.withResolvers<{ id: string; selected: string[] }>();
-    remote.$on("user-questions/request", ((request: unknown) => {
+    remote.$on("user-questions/request", (request: unknown) => {
       seen.push(request);
       return chosen.promise;
-    }) as never);
+    });
     let settled = false;
     const answer = host.app
       .get(RemoteQuestions)
@@ -82,7 +82,7 @@ async function clientOf(host: WireApp): Promise<Remote> {
         ({
           openWebSocket: (path: string) =>
             new WebSocket(`${host.origin.replace(/^http/u, "ws")}${path}`),
-        }) as never,
+      }),
       (input, init) => fetch(`${host.origin}${new URL(String(input), host.origin).pathname}`, init),
     ),
   );

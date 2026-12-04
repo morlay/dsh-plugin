@@ -31,7 +31,7 @@ export class SlotLedgerDefault extends SlotLedger {
 
   declared(name: string): boolean {
     // 声明查上游 `spec`（同一份事实，不另建台账）。
-    return this.slots.spec(name as never) !== undefined;
+    return this.slots.spec(name) !== undefined;
   }
 }
 

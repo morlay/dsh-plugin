@@ -3,9 +3,10 @@
 // 类型面上没有那些成员——所以这一读法收在本文件，调用方不再各写一次 `as unknown as Record<…>`。
 //
 // 读面只有两个：一个 namespace 的方法表（装配观测用）、一个具体方法（转发用）。
-// 包出口（`./remote`）而不是相对路径：`Remote` 是两半共用的契约，浏览器面经出口取它
-// （type-only，运行期不留边）。
-import type { Remote } from "@morlay/zephyr-app/remote";
+// `Remote` 是两半共用的契约（`src/remote/remote.contract.ts`），浏览器面经契约出口取它
+// （type-only，运行期不留边）——面入口纪律不许 `src/client/**` 自引宿主面 `@morlay/zephyr-app/remote`。
+import type { Remote } from "@morlay/zephyr-app/contract";
+import { isRecord } from "../shape.ts";
 
 /**
  * 一个 namespace 的方法表（`remote.<namespace>` 那一面）。
@@ -19,7 +20,7 @@ export function remoteNamespaceOf(
 ): Record<string, unknown> | undefined {
   // 动态回落只在实例上（不是原型链上的声明），`Reflect.get` 是读它的正常入口。
   const face: unknown = Reflect.get(remote, namespace);
-  return typeof face === "object" && face !== null ? (face as Record<string, unknown>) : undefined;
+  return isRecord(face) ? face : undefined;
 }
 
 /**
@@ -40,7 +41,10 @@ export function remoteMethodOf(
   if (typeof handler !== "function") {
     throw new Error(`${remoteNamespaceKey(namespace)}.${method} 还没有登记（$mount 没跑？）`);
   }
-  return handler as (...args: unknown[]) => Promise<unknown>;
+  // 包一层 async：`Reflect.apply` 的结果是 `unknown`，而这一面承诺「调用即得到 promise」；
+  // `async` 顺手把这层承诺变成真类型（原来靠一句断言，把「返回的不是 promise」这件事藏了起来）。
+  return async (...args: unknown[]): Promise<unknown> =>
+    Reflect.apply(handler, undefined, args);
 }
 
 /**

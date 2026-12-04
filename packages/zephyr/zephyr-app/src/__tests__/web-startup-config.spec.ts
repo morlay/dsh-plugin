@@ -4,7 +4,7 @@
 // 这条守卫存在的原因：`values` 曾写成类字段初值读 `process.env.PORT`，于是 `configure` 对它静默无效，
 // `zephyr dev --port` 永远落不了地（CLI 只能打一条「监听值不是命令行 flag」的告警）——类型不报错，只有行为错。
 import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
+import { addressOf } from "./support/address.ts";
 import { bootstrapApplication } from "@morlay/zephyr";
 import { describe, expect, test } from "@morlay/zephyr/testing";
 import { onTestFinished } from "vitest";
@@ -67,7 +67,7 @@ describe("WebStartupDefault：装配面的配置真的生效", () => {
 async function freePort(): Promise<number> {
   const blocker = createServer();
   await new Promise<void>((resolve) => blocker.listen(0, "127.0.0.1", resolve));
-  const { port } = blocker.address() as AddressInfo;
+  const { port } = addressOf(blocker);
   await new Promise<void>((resolve) => blocker.close(() => resolve()));
   return port;
 }

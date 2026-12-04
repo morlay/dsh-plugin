@@ -3,20 +3,36 @@
 // 这条判据只有运行期才看得见：装错了就是第二个注册当场抛（装配期），或者自研端点仍然 404。
 import { describe, expect, test } from "@morlay/zephyr/testing";
 import { shareRpcChannels } from "../connection.service.ts";
-import type { Logger } from "@morlay/zephyr";
+import { Logger } from "@morlay/zephyr";
 
-/** 静音日志（本 spec 只看注册行为）。 */
-const SILENT: Logger = {
-  error: () => {},
-  warn: () => {},
-  info: () => {},
-  debug: () => {},
-} as Logger;
+/** 静音日志（本 spec 只看注册行为）：`Logger` 是抽象类，替身 `extends` 它而不是拼一个同形的对象。 */
+class SilentLogger extends Logger {
+  error(): void {}
+
+  warn(): void {}
+
+  info(): void {}
+
+  debug(): void {}
+}
+
+const SILENT = new SilentLogger();
 
 type Handler = (
   endpoint: string,
   payload: unknown,
 ) => Promise<{ readonly ok: boolean; readonly value?: unknown; readonly error?: unknown }>;
+
+/** 假的上游 `connection.rpc` 面（只列本 spec 用到的两个注册口）。 */
+interface FakeRpc {
+  handle(channel: string, handler: Handler): () => Promise<void>;
+
+  intercept(
+    channel: string,
+    matches: (endpoint: string) => boolean,
+    handler: Handler,
+  ): () => Promise<void>;
+}
 
 /** 一条物理拦截项（上游 `interceptors` 里那份的处理器半边）。 */
 interface Physical {
@@ -30,7 +46,7 @@ interface Physical {
  * @returns 实例、它收下的物理拦截项、注销次数。
  */
 function connectionOf(): {
-  instance: { rpc: unknown };
+  instance: { rpc: FakeRpc };
   physical: Physical[];
   disposals: () => number;
 } {
@@ -64,13 +80,7 @@ describe("shareRpcChannels", () => {
   test("同一条通道上的第二、第三个注册不再抛，按注册顺序分发", async () => {
     const { instance, physical } = connectionOf();
     shareRpcChannels(instance, SILENT);
-    const rpc = instance.rpc as {
-      intercept: (
-        channel: "/api",
-        matches: (endpoint: string) => boolean,
-        handler: Handler,
-      ) => () => Promise<void>;
-    };
+    const rpc = instance.rpc;
     const calls: string[] = [];
     rpc.intercept(
       "/api",
@@ -110,13 +120,7 @@ describe("shareRpcChannels", () => {
   test("认领项全撤之后物理拦截器才注销", async () => {
     const { instance, physical, disposals } = connectionOf();
     shareRpcChannels(instance, SILENT);
-    const rpc = instance.rpc as {
-      intercept: (
-        channel: "/api",
-        matches: (endpoint: string) => boolean,
-        handler: Handler,
-      ) => () => Promise<void>;
-    };
+    const rpc = instance.rpc;
     const first = rpc.intercept(
       "/api",
       (endpoint) => endpoint === "a/b",
@@ -138,13 +142,7 @@ describe("shareRpcChannels", () => {
   test("matcher 与 handler 之间认领项被撤：回 `gateway/bad-request` 失败面，不落到 undefined", async () => {
     const { instance, physical } = connectionOf();
     shareRpcChannels(instance, SILENT);
-    const rpc = instance.rpc as {
-      intercept: (
-        channel: "/api",
-        matches: (endpoint: string) => boolean,
-        handler: Handler,
-      ) => () => Promise<void>;
-    };
+    const rpc = instance.rpc;
     const dispose = rpc.intercept(
       "/api",
       (endpoint) => endpoint === "a/b",

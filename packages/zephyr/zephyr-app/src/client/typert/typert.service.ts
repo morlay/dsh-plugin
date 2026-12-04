@@ -2,7 +2,7 @@
 import * as TypertClientPlugin from "@deepseek-ai/dsh-typert-registry/client";
 import { Injectable, type Context } from "@morlay/zephyr";
 import { fromCordis } from "@morlay/zephyr/compat";
-import { Typert } from "../../typert/typert.contract.ts";
+import { Typert } from "@morlay/zephyr-app/contract";
 
 @Injectable()
 export class ClientTypertDefault extends fromCordis(Typert, TypertClientPlugin) {

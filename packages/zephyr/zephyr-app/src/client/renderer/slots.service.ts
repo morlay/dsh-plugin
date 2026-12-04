@@ -18,13 +18,25 @@ import { SlotRegistry } from "@deepseek-ai/dsh-client-ui-renderer/client";
 import type { SlotScopeAdapter } from "@deepseek-ai/dsh-client-ui-slots/client";
 import { Injectable, type Context, type OnInit } from "@morlay/zephyr";
 import { fromCordis } from "@morlay/zephyr/compat";
+import { isObjectLike, propertyOf } from "../shape.ts";
 import { Slots } from "./slots.contract.ts";
 
 /** 作用域名（上游 `installScope` 的参数类型）。 */
 type SlotScopeName = Parameters<SlotRegistry["installScope"]>[0];
 
 /** 本层要从上游 `Service` 的 `ctx` 上取的那一面：只有 `effect`。 */
-type LedgerContext = { effect(callback: () => () => void, label: string): unknown };
+interface LedgerContext {
+  effect(callback: () => () => void, label: string): unknown;
+}
+
+/**
+ * 值的形状判据：带 `effect` 的 ctx 面。
+ * @param value - 反射读到的值。
+ * @returns 是不是可用的 ctx。
+ */
+function isLedgerContext(value: unknown): value is LedgerContext {
+  return isObjectLike(value) && typeof Reflect.get(value, "effect") === "function";
+}
 
 /**
  * 上游 `Service` 的 `protected ctx` 在我们这份 program 的类型面上读不到（`SlotRegistry` 的 d.ts 上
@@ -33,7 +45,10 @@ type LedgerContext = { effect(callback: () => () => void, label: string): unknow
  * @returns 它的 ctx。
  */
 function ledgerContextOf(service: object): LedgerContext {
-  return (service as unknown as { ctx: LedgerContext }).ctx;
+  const ctx = propertyOf(service, "ctx");
+  if (!isLedgerContext(ctx))
+    throw new TypeError(`[slots] ${service.constructor.name} 上没有可用的 ctx.effect（台账挂不上撤销）`);
+  return ctx;
 }
 
 /**

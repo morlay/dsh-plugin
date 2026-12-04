@@ -45,6 +45,20 @@ import { SidebarRightTabsHandle } from "./sidebar-right-tabs-handle.contract.ts"
  */
 export type SessionKey = Parameters<SidebarRightController["tabsIn"]>[0];
 
+/**
+ * 我们的 owner 键（**字符串**）是不是能当上游 `SessionKey` 用。
+ *
+ * 上游那个 brand 只是**类型层**防混用标记（`dsh-session/src/types.ts:21` 的 `Branded<'SessionId'>`：
+ * `string` + 一个 unique symbol），运行期就是同一个字符串——没有可以校验的品牌位。上游自己在同一个边界上
+ * 也是 `scopeKey as SessionId`（`sidebar-right/src/client/index.ts:213`）。所以本文件把「读作 owner 键、
+ * 写作上游 id」这一层收在**这几个判据**里，判据本身是能查的：非空字符串。
+ * @param value - owner 键（上游给的是 `string | undefined`）。
+ * @returns 能不能当上游 id 用。
+ */
+function isSessionKey(value: unknown): value is SessionKey {
+  return typeof value === "string" && value !== "";
+}
+
 /** 一个 tab 的 id（同上）。 */
 type TabKey = Parameters<SidebarRightController["close"]>[0];
 
@@ -206,7 +220,8 @@ export class SidebarRightDefault extends SidebarRightRow implements OnInit, OnDi
   /** 把 adapter 当前的 key 报给控制器（`mounted` 的唯一写入口）。 */
   private showOnScreen(): void {
     const adapter = this.scopes?.scopeOf(this.onScreenScope);
-    this.factory?.show(adapter?.current.getSnapshot().key as SessionKey | undefined);
+    const key = adapter?.current.getSnapshot().key;
+    this.factory?.show(isSessionKey(key) ? key : undefined);
   }
 
   /** 上游控制器（`onInit` 之前读到就是装配顺序错误）。 */
@@ -288,7 +303,8 @@ export class SidebarRightDefault extends SidebarRightRow implements OnInit, OnDi
    * @returns 撤销函数。
    */
   private adopt(sessionId: string, instance: SidebarRightSurfaceStore): () => void {
-    return this.factory?.adopt(sessionId as SessionKey, instance) ?? (() => {});
+    if (!isSessionKey(sessionId)) return () => {};
+    return this.factory?.adopt(sessionId, instance) ?? (() => {});
   }
 
   /** 注册右栏 tab 的右键菜单：关 / 关其它 / 关右侧（「右侧」按记录顺序算）。 */
@@ -483,7 +499,8 @@ export class SidebarRightDefault extends SidebarRightRow implements OnInit, OnDi
    * @param canSplitPane - 该会话的分栏判据。
    */
   measureRoom(sessionId: string, canSplitPane: (paneId: string) => boolean): void {
-    this.factory?.measure(sessionId as SessionKey, canSplitPane);
+    if (!isSessionKey(sessionId)) return;
+    this.factory?.measure(sessionId, canSplitPane);
   }
 
   /**
@@ -522,7 +539,9 @@ export class SidebarRightDefault extends SidebarRightRow implements OnInit, OnDi
     for (const dispose of this.disposers.splice(0)) dispose();
     for (const release of this.releases.values()) release();
     this.releases.clear();
-    for (const sessionId of this.surfaces.keys()) this.factory?.forget(sessionId as SessionKey);
+    for (const sessionId of this.surfaces.keys()) {
+      if (isSessionKey(sessionId)) this.factory?.forget(sessionId);
+    }
     this.surfaces.clear();
   }
 }

@@ -88,7 +88,7 @@ export function clientOf(origin: string): RemoteTransportFace {
     () =>
       ({
         openWebSocket: (path: string) => new WebSocket(`${origin.replace(/^http/u, "ws")}${path}`),
-      }) as never,
+      }),
     fetchOf,
   );
 }

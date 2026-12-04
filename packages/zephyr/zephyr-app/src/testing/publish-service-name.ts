@@ -8,7 +8,14 @@
 //
 //   { provide: RemoteAccess, useFactory: () => allowAllAccess() },
 //   publishingTo(RemoteAccess, "remoteAccess"),
-import { inject, Injectable, rootContextKey, type Context, type OnInit } from "@morlay/zephyr";
+import {
+  inject,
+  Injectable,
+  rootContextKey,
+  type Context,
+  type OnInit,
+  type TokenClass,
+} from "@morlay/zephyr";
 
 /**
  * 造一个「把契约实例发布成上游名字」的 provider。
@@ -16,10 +23,10 @@ import { inject, Injectable, rootContextKey, type Context, type OnInit } from "@
  * @param name - 上游的服务名（驼峰）。
  * @returns 可放进清单的 provider 类。
  */
-export function publishingTo(contract: object, name: string): new () => OnInit {
+export function publishingTo(contract: TokenClass<unknown>, name: string): new () => OnInit {
   @Injectable()
   class ServiceNamePublisher implements OnInit {
-    private readonly value = inject(contract as never);
+    private readonly value = inject(contract);
 
     onInit(ctx: Context): void {
       ctx[rootContextKey].provide(name, this.value);

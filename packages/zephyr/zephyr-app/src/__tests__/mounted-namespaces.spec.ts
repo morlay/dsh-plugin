@@ -20,6 +20,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "@morlay/zephyr/testing";
+import { remoteGroupDeclarationsOf } from "./support/remote-group-source.ts";
 
 /// 仓库根：**绝对路径**（`isolate: false` 时别的 spec 可能改过 cwd，相对路径会扫空）。
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..", "..");
@@ -32,6 +33,7 @@ const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", ".."
 const UPSTREAM_MOUNTED: Readonly<Record<string, string>> = {
   session:
     "dsh-session 的 client 行 `$mount(SESSION_CONTROLLER_REMOTE)`（上游 session-controller）",
+  llm: "dsh-agent 的 ui 行 `$mount(TYPERT_REMOTE)`（`llm.endpoint.client.ts`，上游 `@deepseek-ai/dsh-llm/remote`；消费方是上游设置页的 `inject: ['remote.llm']`）",
   agentTeams: "dsh-agent-team 的 ui 行自己挂上游那份（`agent-team.ui.ts` 的 onInit：先挂面再装行）",
 };
 
@@ -143,11 +145,14 @@ async function runScan(): Promise<SourceScan> {
   const contractGroups = new Map<string, string>();
   const readers = new Set<string>();
   for (const { text } of sources) {
-    for (const match of text.matchAll(
-      /@RemoteGroup\(\{ name: "([^"]+)" \}\)[\s\S]{0,200}?class (\w+)/g,
-    )) {
-      const [, group, cls] = match;
-      if (group !== undefined && cls !== undefined) contractGroups.set(cls, group);
+    // 组名从**参数体**里取：不再用「装饰器恰好长这样」的字面正则（见 `support/remote-group-source.ts`）。
+    // 上一轮 13 个契约全部扫不到，就是因为契约上多了一个 `descriptor` 字段。
+    for (const declaration of remoteGroupDeclarationsOf(text)) {
+      const group = declaration.name;
+      if (group === undefined) continue;
+      // 类名取这一处声明之后的第一个 `class X`：契约的写法就是「装饰器挨着类声明」。
+      const cls = /class\s+(\w+)/u.exec(text.slice(declaration.end))?.[1];
+      if (cls !== undefined) contractGroups.set(cls, group);
     }
     // 消费方的三种读法。只认「按名字读服务」的字符串：`Symbol("remote.next")` 这类描述不是服务名
     // （排除掉，否则假红）。

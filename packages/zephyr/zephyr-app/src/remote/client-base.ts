@@ -7,7 +7,7 @@
 // 用**必需**注入：继承了这个基类就意味着「需要它们」。装配里没有就报错——
 // 静默的 `undefined` 会让转发悄悄返回 `undefined`，比装配失败难查得多。
 import { inject } from "@morlay/zephyr";
-import { RemoteTransport } from "../client/remote/remote-transport.contract.ts";
+import { RemoteTransport } from "@morlay/zephyr-app/client/remote";
 import { Remote } from "./remote.contract.ts";
 
 /** 带 `transport` / `remote` 两个字段的基类：转发走 `transport`，`face()` 与上游组走 `remote`。 */

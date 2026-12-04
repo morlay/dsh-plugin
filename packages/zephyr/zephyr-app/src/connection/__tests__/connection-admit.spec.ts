@@ -1,7 +1,7 @@
 // 本机部署不做认证：上游 `admit` 的三种结果里只有「缺认证」（401）这一档该被放行成 owner peer。
 // 403 是 Host / Origin 信任检查（它挡的是别的站点借道本机端口），与本机不设认证无关，必须原样保留。
 import { describe, expect, test } from "@morlay/zephyr/testing";
-import type { Logger } from "@morlay/zephyr";
+import { Logger } from "@morlay/zephyr";
 import { admitLocalPeer } from "../connection.service.ts";
 
 /** 上游发布给浏览器的那份 owner peer（`connection.browserPeer`）。 */
@@ -15,12 +15,25 @@ function instanceOf(admit: (request: unknown) => unknown): {
   return { admit, browserPeer: BROWSER_PEER };
 }
 
-/** 一条只记 warn 的日志出口。 */
+/** 一条只记 warn 的日志出口（`Logger` 是抽象类：替身 `extends` 它，只覆盖被用到的那一格）。 */
+class WarnRecorder extends Logger {
+  constructor(private readonly warnings: string[]) {
+    super();
+  }
+
+  error(): void {}
+
+  warn(format: unknown, ...params: unknown[]): void {
+    this.warnings.push([format, ...params].map(String).join(" "));
+  }
+
+  info(): void {}
+
+  debug(): void {}
+}
+
 function loggerOf(warnings: string[]): Logger {
-  const warn = (format: unknown, ...params: unknown[]): void => {
-    warnings.push([format, ...params].map(String).join(" "));
-  };
-  return { error: () => {}, warn, info: () => {}, debug: () => {} };
+  return new WarnRecorder(warnings);
 }
 
 describe("本机免认证", () => {

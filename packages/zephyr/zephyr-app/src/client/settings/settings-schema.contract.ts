@@ -6,7 +6,8 @@
 // 令牌是**抽象类**而不是 `InjectionToken`：实现只能 `extends` 这份契约，成员缺一个就编译不过。
 // 成员签名直接取上游 `SettingsSchemaService` 的同名成员（不手抄一份会漂的声明）。
 import { Injectable } from "@morlay/zephyr";
-import type { SettingsSchemaService } from "@deepseek-ai/dsh-client-ui-settings/client";
+// 框架侧复用上游走**源码子路径**（不引公开实现、不引上层包）。
+import type { SettingsSchemaService } from "@deepseek-ai/dsh-client-ui-settings/src/client/schema.ts";
 import type { AssertCoveredStrict, AssertTrue } from "@morlay/zephyr-app/contract";
 
 /** `ctx.settingsSchema` 的面：上游那个服务类。 */

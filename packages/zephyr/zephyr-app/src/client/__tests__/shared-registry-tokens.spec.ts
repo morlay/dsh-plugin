@@ -25,9 +25,9 @@ import { describe, expect, test as base } from "@morlay/zephyr-app/testing";
 import { SettingsSchema, SidebarRightTabs } from "../index.ts";
 
 /** 行契约（真实里是 `SidebarRight` / `ConfigForms`；这里只借令牌身份，名字由上游 provide 决定）。 */
-const SidebarRight = new InjectionToken<unknown>("sidebarRight");
+const SidebarRight = InjectionToken<unknown>("sidebarRight");
 
-const ConfigForms = new InjectionToken<unknown>("configForms");
+const ConfigForms = InjectionToken<unknown>("configForms");
 
 /**
  * 上游右栏行的最小 apply：**同一次** apply 里 provide 两个名字——导航面 `sidebarRight`

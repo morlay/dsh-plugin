@@ -8,6 +8,7 @@ import { describe, expect, test } from "@morlay/zephyr/testing";
 import { onTestFinished } from "vitest";
 import { RemoteHandlers } from "../../api-gateway/remote-handlers.contract.ts";
 import { mountWireApp, type WireApp } from "../../__tests__/support/wire-app.ts";
+import { isObjectLike, propertyOf } from "../../client/shape.ts";
 
 /** 起一份真宿主并在用例后拆掉。 */
 async function boot(): Promise<WireApp> {
@@ -38,9 +39,22 @@ interface RpcContributor {
  * @returns 上游 `connection` 的 rpc 面。
  */
 function rpcOf(app: WireApp): RpcContributor["rpc"] {
-  const instance = app.app.ctx.get("connection", false) as RpcContributor | undefined;
-  if (instance?.rpc === undefined) throw new Error("宿主没有上游 connection 实例");
+  // 按名字读到的是 `unknown`：形状判据收在这一处（`rpc.intercept` 是函数即上游那一面）。
+  const instance = app.app.ctx.get("connection", false);
+  if (!isRpcContributor(instance)) throw new Error("宿主没有上游 connection 实例");
   return instance.rpc;
+}
+
+/**
+ * 形状判据：上游 `connection` 实例的 `rpc` 注册面。
+ *
+ * 判据落在 `rpc.intercept` 是函数上——那正是本 spec 用它做的事（注册共享通道的贡献方）。
+ * @param value - 按名字读到的服务实例。
+ * @returns 能不能当 `RpcContributor` 用。
+ */
+function isRpcContributor(value: unknown): value is RpcContributor {
+  const rpc = propertyOf(value, "rpc");
+  return isObjectLike(rpc) && typeof Reflect.get(rpc, "intercept") === "function";
 }
 
 describe("/api 的 HTTP 面（真宿主 + 真 fetch）", { timeout: 20_000 }, () => {

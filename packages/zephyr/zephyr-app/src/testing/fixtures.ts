@@ -106,7 +106,7 @@ export const test = base.extend<AppEnvFixtures>({
     });
     await use(env);
     // 先卸载依赖这棵目录的东西（应用 / 服务 / host），**再**删目录——顺序见文件头。
-    for (const cleanup of cleanups.reverse()) await cleanup();
+    for (const cleanup of [...cleanups].toReversed()) await cleanup();
     await rm(root, { recursive: true, force: true });
   },
 });

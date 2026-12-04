@@ -9,6 +9,7 @@
 // `upstream` 是动态代理，不写死任何 namespace —— 装了哪些 `@RemoteGroup` 就能走哪些组。
 import { Injectable, rootContextKey, type Context, type OnInit } from "@morlay/zephyr";
 import { Remote } from "@morlay/zephyr-app/contract";
+import { isRecord, propertyOf } from "../client/shape.ts";
 
 /**
  * 一个 namespace 的调用面：`remote.<namespace>.<method>(request)`。
@@ -17,14 +18,62 @@ import { Remote } from "@morlay/zephyr-app/contract";
  */
 type NamespaceFace = Record<string, (request?: unknown, signal?: AbortSignal) => unknown>;
 
-/** 一条远端方法描述（`TYPERT_REMOTE.descriptors` 的最小子集）。 */
+/** 一条远端方法描述（`TYPERT_REMOTE.descriptors` 的最小子集；`namespace` / `method` 由判据保证在）。 */
 interface LocalDescriptor {
-  readonly namespace?: string;
-  readonly method?: string;
+  readonly namespace: string;
+  readonly method: string;
   /** `"stream"` 表示逐帧产出（`workspace/follow` 这类）。 */
-  readonly mode?: string;
+  readonly mode?: string | undefined;
   /** 声明了取消参数（`signal`）的 unary 方法：宿主会读 `signal.aborted`，面必须给一个。 */
   readonly cancellation?: unknown;
+}
+
+/**
+ * 一份绑定上的 descriptors 表（`TYPERT_REMOTE` 的产物：上游给的 `unknown`）。
+ * @param contribution - `$mount` 的入参。
+ * @returns 表；不是数组就当没有。
+ */
+function descriptorsOf(contribution: unknown): readonly unknown[] {
+  const list = propertyOf(contribution, "descriptors");
+  return Array.isArray(list) ? list : [];
+}
+
+/**
+ * 一条 descriptor 的形状判据（`namespace` / `method` 必需：缺了它拼不出端点名）。
+ * @param value - 表里的一项。
+ * @returns 收好的 descriptor，或 `undefined`（跳过这一条）。
+ */
+function descriptorOf(value: unknown): LocalDescriptor | undefined {
+  if (!isRecord(value)) return undefined;
+  const namespace = value["namespace"];
+  const method = value["method"];
+  if (typeof namespace !== "string" || typeof method !== "string") return undefined;
+  return {
+    namespace,
+    method,
+    ...(typeof value["mode"] === "string" ? { mode: value["mode"] } : {}),
+    ...("cancellation" in value ? { cancellation: value["cancellation"] } : {}),
+  };
+}
+
+/**
+ * 调用面的形状判据（每个成员都是函数）。
+ * @param value - 反射读到的值。
+ * @returns 是不是调用面。
+ */
+function isNamespaceFace(value: unknown): value is NamespaceFace {
+  return isRecord(value) && Object.values(value).every((member) => typeof member === "function");
+}
+
+/**
+ * `holder[namespace]` 上的调用面：有就用它，没有给一张空表（调用方稍后用 `Reflect.set` 挂上去）。
+ * @param holder - 服务实例自己。
+ * @param namespace - 组名。
+ * @returns 调用面。
+ */
+function namespaceFaceOf(holder: object, namespace: string): NamespaceFace {
+  const existing = propertyOf(holder, namespace);
+  return isNamespaceFace(existing) ? existing : {};
 }
 
 /** 一条端点的执行面（`(endpoint, payload) => 结果`）：host 装配里的 `RemoteHandlers.invoke`。 */
@@ -96,20 +145,23 @@ export class LocalRemote extends Remote implements OnInit {
 
   /** 已经发布过嵌套名的 namespace（同名 `provide` 只能来一次）。 */
   private readonly published = new Set<string>();
-  readonly upstream: Record<string, unknown> = new Proxy({} as Record<string, unknown>, {
-    // symbol 键一律回 undefined：装配期会用 symbol 探字段（注入占位标记），
-    // 代理若对它也造一个 Proxy，会被误判成「注入占位」。
-    get: (_target, group) =>
-      typeof group === "symbol"
-        ? undefined
-        : new Proxy(
-            {},
-            {
-              get: (_methods, method) => (request?: unknown) =>
-                this.call(`${String(group)}/${String(method)}`, { request }),
-            },
-          ),
-  });
+  readonly upstream: Record<string, unknown> = new Proxy(
+    {},
+    {
+      // symbol 键一律回 undefined：装配期会用 symbol 探字段（注入占位标记），
+      // 代理若对它也造一个 Proxy，会被误判成「注入占位」。
+      get: (_target, group) =>
+        typeof group === "symbol"
+          ? undefined
+          : new Proxy(
+              {},
+              {
+                get: (_methods, method) => (request?: unknown) =>
+                  this.call(`${group}/${String(method)}`, { request }),
+              },
+            ),
+    },
+  );
 
   /**
    * 登记一份绑定：把每个 descriptor 变成 `remote.<namespace>.<method>` 上的转发。
@@ -120,15 +172,17 @@ export class LocalRemote extends Remote implements OnInit {
    * @returns 卸载函数（撤掉这次登记的命名空间）。
    */
   async $mount(contribution: unknown): Promise<() => Promise<void>> {
-    const descriptors =
-      (contribution as { descriptors?: readonly LocalDescriptor[] } | undefined)?.descriptors ?? [];
+    // 绑定的形状来自上游（`TYPERT_REMOTE`）：不是数组就当没有，元素逐个用 `descriptorOf` 判。
+    const descriptors = descriptorsOf(contribution);
     const added: string[] = [];
-    for (const descriptor of descriptors) {
-      const namespace = String(descriptor.namespace);
-      const method = String(descriptor.method);
+    for (const item of descriptors) {
+      const descriptor = descriptorOf(item);
+      if (descriptor === undefined) continue;
+      const namespace = descriptor.namespace;
+      const method = descriptor.method;
       // 上游把 namespace 挂在 **service 实例自己**身上（`remote.<ns>`），这里照做：
       // 动态成员读改写走 `Reflect`，不再把 `this` 断言成一张表。
-      const face: NamespaceFace = (Reflect.get(this, namespace) as NamespaceFace | undefined) ?? {};
+      const face = namespaceFaceOf(this, namespace);
       const endpoint = `${namespace}/${method}`;
       // 流式方法给**逐帧面**（与线上同形），unary 才是 Promise：`follow` 被包成 Promise 的话，
       // 消费方拿到的是「一个看着像 AsyncIterable 的 Promise」。
@@ -178,8 +232,8 @@ export class LocalRemote extends Remote implements OnInit {
         {
           // 每次读都回到**当前**那张 face：`$mount` 可能来多次（多个 contribution、重挂）。
           get: (_target, property) => {
-            const face = Reflect.get(this, namespace) as NamespaceFace | undefined;
-            const value: unknown = face === undefined ? undefined : Reflect.get(face, property);
+            const face = namespaceFaceOf(this, namespace);
+            const value: unknown = Reflect.get(face, property);
             return typeof value === "function" ? value.bind(face) : value;
           },
         },
@@ -264,12 +318,14 @@ export class LocalRemote extends Remote implements OnInit {
       if (value !== null && typeof value === "object" && "ok" in value) return value;
       return { ok: true, value };
     } catch (error) {
-      const shaped = error as { code?: unknown; message?: unknown };
+      // 失败面：`code` / `message` 从错上读（`Object.assign` 上去的自定义字段），读不到就给默认。
+      const code = propertyOf(error, "code");
+      const message = propertyOf(error, "message");
       return {
         ok: false,
         error: {
-          code: typeof shaped.code === "string" ? shaped.code : "gateway/invoke-failed",
-          message: typeof shaped.message === "string" ? shaped.message : String(error),
+          code: typeof code === "string" ? code : "gateway/invoke-failed",
+          message: typeof message === "string" ? message : String(error),
         },
       };
     }

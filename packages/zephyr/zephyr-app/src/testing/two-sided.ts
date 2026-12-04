@@ -10,6 +10,85 @@ import { RemoteHandlers } from "../api-gateway/remote-handlers.contract.ts";
 import { TypertGateway } from "../typert/gateway.contract.ts";
 import { provideLocalRemote } from "./provide.ts";
 import type { StreamOpener } from "./local-remote.ts";
+import type { InvokeRemoteRequest } from "../typert/gateway.contract.ts";
+import { isRecord, propertyOf } from "../client/shape.ts";
+
+/** 上游 `PeerScope` 在调用面上的那一格（`InvokeRemoteRequest["peer"]`）。 */
+type InvokePeer = InvokeRemoteRequest["peer"];
+
+/**
+ * 调用用到的 peer 面：上游读 `signal`（`assertPeerLive`）与 `principal`（转发事件那条路）。
+ *
+ * 判据落在**真能查**的那两项（`PeerScope` 的 `id` 是品牌字符串、`ctx` 是 cordis 面，替身给不出、
+ * 运行期也没有品牌位可校验）。这份替身只在双端装配的测试里用；上游哪天读更多，这里会先炸。
+ * @param value - 候选替身。
+ * @returns 能不能当上游 peer 用。
+ */
+function isInvokePeer(value: unknown): value is InvokePeer {
+  return (
+    isRecord(value) &&
+    typeof Reflect.get(value, "kind") === "string" &&
+    isRecord(Reflect.get(value, "principal")) &&
+    isRecord(Reflect.get(value, "signal"))
+  );
+}
+
+/**
+ * 造一份「本机 host」的 peer 替身。
+ * @param signal - 取消信号（调用方给了就用它）。
+ * @returns 上游 peer。
+ * @throws 替身形状不对。
+ */
+function hostPeerOf(signal: AbortSignal): InvokePeer {
+  const candidate = { kind: "host", signal, principal: { kind: "owner" } };
+  if (!isInvokePeer(candidate)) throw new TypeError("[spec] host peer 替身形状不对");
+  return candidate;
+}
+
+/**
+ * 一次上游调用的请求面（`TypertGateway.stream` 收的就是它）。
+ *
+ * 只填本仓真用得上的四项（端点 / 命名参数 / 信号 / peer）；其余可选字段由上游按缺省处理。
+ * @param endpoint - `<namespace>/<method>`。
+ * @param payload - 命名参数。
+ * @param signal - 取消信号。
+ * @param peer - 这次调用代表的 peer。
+ * @returns 上游请求面。
+ */
+function invokeRequestOf(
+  endpoint: string,
+  payload: Readonly<Record<string, unknown>>,
+  signal: AbortSignal,
+  peer: InvokePeer,
+): InvokeRemoteRequest {
+  const [namespace, method] = endpoint.split("/");
+  const candidate = {
+    endpoint: { namespace: String(namespace), method: String(method) },
+    args: payload,
+    signal,
+    peer,
+  };
+  if (!isInvokeRequest(candidate)) throw new TypeError(`[spec] ${endpoint} 的调用面形状不对`);
+  return candidate;
+}
+
+/**
+ * 上游请求面的形状判据（端点两项 + `args` + `signal` + `peer`）。
+ * @param value - 候选请求面。
+ * @returns 能不能当上游请求用。
+ */
+function isInvokeRequest(value: unknown): value is InvokeRemoteRequest {
+  if (!isRecord(value)) return false;
+  const endpoint = propertyOf(value, "endpoint");
+  return (
+    isRecord(endpoint) &&
+    typeof endpoint["namespace"] === "string" &&
+    typeof endpoint["method"] === "string" &&
+    isRecord(propertyOf(value, "args")) &&
+    isRecord(propertyOf(value, "signal")) &&
+    isInvokePeer(propertyOf(value, "peer"))
+  );
+}
 
 /** 双端装配的声明。 */
 export interface TwoSidedBoot {
@@ -56,11 +135,7 @@ export function hostInvokerOf(host: App) {
     // peer 是上游的 `PeerScope`：`assertPeerLive` 读它的 `signal`（`gateway/src/index.ts:1284`），
     // remote 事件那条路读 `principal`。缺一个就会报 `reading 'signal'` / `reading 'principal'`——
     // 那不是逻辑错，是替身缺字段。
-    const peer = {
-      kind: "host",
-      signal: signal ?? new AbortController().signal,
-      principal: { kind: "owner" },
-    } as never;
+    const peer = hostPeerOf(signal ?? new AbortController().signal);
     const result = await gateway.dispatchWire(
       endpoint,
       { args: payload },
@@ -102,16 +177,12 @@ function upstreamStreamOf(
   payload: Readonly<Record<string, unknown>>,
   signal: AbortSignal,
 ): AsyncIterable<unknown> {
-  const [namespace, method] = endpoint.split("/");
   return {
     [Symbol.asyncIterator]: () =>
-      (async function* frames(): AsyncGenerator<unknown> {
-        const stream = await gateway.stream({
-          endpoint: { namespace: String(namespace), method: String(method) },
-          args: payload,
-          signal,
-          peer: { kind: "host" },
-        } as never);
+      (async function* frames(): AsyncGenerator {
+        const stream = await gateway.stream(
+          invokeRequestOf(endpoint, payload, signal, hostPeerOf(signal)),
+        );
         for await (const frame of stream) yield frame;
       })(),
   };

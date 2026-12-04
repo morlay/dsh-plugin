@@ -54,7 +54,7 @@ describe("渲染冒烟（happy-dom）", () => {
         app.get(SlotScopes).scopeOf("session"),
         "session adapter 应已装（provideAbsentScope 提供）",
       ).toBeDefined();
-      const node = slots.renderSlot("root" as never, {});
+      const node = slots.renderSlot("root", {});
       expect(node, "renderSlot('root') 应返回 React 树").toBeDefined();
       unmount = app.get(UiRenderer).mount(container);
       // React 的 createRoot 是异步提交：**等条件而不是等时间**——固定等一个宏任务在全仓并发下

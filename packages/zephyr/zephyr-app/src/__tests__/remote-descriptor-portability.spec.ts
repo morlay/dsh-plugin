@@ -16,6 +16,20 @@ import { provideClientRemote } from "../client/remote/provide.ts";
 import { RemoteDefault } from "../client/remote/remote.service.ts";
 import { Remote } from "../remote/remote.contract.ts";
 import { RemoteGroup, RemoteMethod, remoteDescriptorsOf } from "../remote/index.ts";
+import { callableOf, propertyOf } from "../client/shape.ts";
+
+/**
+ * 取动态面上的一格并当方法调（`remote.<ns>` 的运行期成员没有静态类型）。
+ * @param face - 那个面。
+ * @param name - 方法名。
+ * @returns 调用口。
+ * @throws 面上没有这个名字的方法。
+ */
+function methodOf(face: unknown, name: string): (...args: readonly unknown[]) => unknown {
+  const method = callableOf(face, name);
+  if (method === undefined) throw new Error(`[spec] 面上没有 ${name}`);
+  return method;
+}
 
 /**
  * 一份**上游形状**的 descriptor（`remoteDescriptorsOf` 要产出的就是它）。
@@ -40,23 +54,28 @@ let reads = 0;
  *
  * 判据 ④ 要的就是「只有这一份」：不是各写一份看起来一样，而是同一个对象被两边 `$mount` 读到。
  */
-const SHARED = Object.defineProperty({ package: "@morlay/session-mode" }, "descriptors", {
-  enumerable: true,
-  get: () => {
+interface SharedContribution {
+  readonly package: string;
+  readonly descriptors: readonly unknown[];
+}
+
+// getter 写在字面量里：与 `defineProperty` 的 enumerable getter 同义，且不需要把返回值断言成带 getter 的类型。
+const SHARED: SharedContribution = {
+  package: "@morlay/session-mode",
+  get descriptors(): readonly unknown[] {
     reads += 1;
     return [DESCRIPTOR];
   },
-}) as { readonly package: string; readonly descriptors: readonly unknown[] };
+};
 
 describe("一份 descriptor 两边都能挂", () => {
   test("① 上游 `$mount` 接受我们的形状，挂上后能按 `remote.<ns>.<method>` 调", async () => {
     const upstream = await mountUpstreamRemote({ mode: "default", modes: [] });
     try {
       await upstream.mount(SHARED);
-      const namespace = upstream.ctx.get("remote.sessionMode") as {
-        roster(request: unknown): Promise<unknown>;
-      };
-      const result = await namespace.roster({ sessionId: "s1" });
+      const result = await methodOf(upstream.ctx.get("remote.sessionMode"), "roster")({
+        sessionId: "s1",
+      });
       // 上游的组方法返回 `RemoteResult`（`{ ok, value }`），与我们 `faceOf` 的封装同形。
       expect(result).toEqual({ ok: true, value: { mode: "default", modes: [] } });
       // wire 形状与我们的 `transport.invoke` 同一口径：命名参数包在 `args` 里。
@@ -103,10 +122,9 @@ describe("一份 descriptor 两边都能挂", () => {
       });
       const remote = app.get(Remote);
       await remote.$mount(SHARED);
-      const face = (
-        remote as unknown as { sessionMode: { roster(request: unknown): Promise<unknown> } }
-      ).sessionMode;
-      const result = await face.roster({ sessionId: "s1" });
+      const result = await methodOf(propertyOf(remote, "sessionMode"), "roster")({
+        sessionId: "s1",
+      });
       expect(result).toEqual({ ok: true, value: { mode: "default", modes: [] } });
       expect(calls).toEqual([
         { endpoint: "sessionMode/roster", payload: { args: { request: { sessionId: "s1" } } } },
@@ -128,10 +146,7 @@ describe("一份 descriptor 两边都能挂", () => {
         }
       }
       await upstream.mount(remoteDescriptorsOf(SpecEndpoint));
-      const namespace = upstream.ctx.get("remote.specGroup") as {
-        roster(request: unknown): Promise<unknown>;
-      };
-      await namespace.roster({ sessionId: "s1" });
+      await methodOf(upstream.ctx.get("remote.specGroup"), "roster")({ sessionId: "s1" });
       expect(upstream.calls).toEqual([
         { endpoint: "specGroup/roster", payload: { args: { request: { sessionId: "s1" } } } },
       ]);

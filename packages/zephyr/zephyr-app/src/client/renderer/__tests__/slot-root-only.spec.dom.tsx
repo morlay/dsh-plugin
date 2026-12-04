@@ -16,6 +16,7 @@ import {
   provideLayout,
   provideTheme,
 } from "@morlay/zephyr-app/client";
+import { isRecord, propertyOf } from "../../shape.ts";
 
 /**
  * 只装 session adapter 的行（不带 root）：`renderRoot` 无条件包 `<ScopeProvider scope="session-maybe">`，
@@ -63,9 +64,12 @@ describe("root 标准源可以单独声明", { timeout: 30_000 }, () => {
     let unmount: (() => void) | undefined;
     try {
       const slots = app.get(Slots);
-      const tree = slots.renderSlot("root" as never, {}) as { props?: Record<string, unknown> };
+      const tree: unknown = slots.renderSlot("root", {});
+      const props = propertyOf(tree, "props");
       process.stderr.write(
-        "[probe] root kit keys=" + Object.keys(tree?.props ?? {}).join(",") + "\n",
+        "[probe] root kit keys=" +
+          Object.keys(isRecord(props) ? props : {}).join(",") +
+          "\n",
       );
       unmount = app.get(UiRenderer).mount(container);
       await vi.waitFor(

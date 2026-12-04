@@ -13,12 +13,17 @@ export interface FixedSyncedRef<T = undefined> {
   subscribe(fn: () => void): () => void;
 }
 
+/** 造一个「Host 没同步」的字段桩（值恒为 `undefined`）。 */
+export function fixedSyncedRef(): FixedSyncedRef;
+
 /**
  * 造一个同步配置字段的桩。
- * @param value - 该字段的常量值（缺省 `undefined`，即"Host 没同步"）。
+ * @param value - 该字段的常量值。
  * @returns 该字段的引用。
  */
-export function fixedSyncedRef<T = undefined>(value: T = undefined as T): FixedSyncedRef<T> {
+export function fixedSyncedRef<T>(value: T): FixedSyncedRef<T>;
+
+export function fixedSyncedRef<T>(value?: T): FixedSyncedRef<T | undefined> {
   return {
     get: () => value,
     getSnapshot: () => value,

@@ -8,12 +8,18 @@ export {
   RemoteClient,
   RemoteGroup,
   groupNameOf,
+  isRemoteGroupHost,
+  kRemoteGroupHost,
+  remoteGroupBindingOf,
   remoteGroupNameOf,
+  remoteGroupOptionsOf,
   remoteDescriptorsOf,
   remoteMethodParametersOf,
   remoteMethodsOf,
   remoteStreamMethodsOf,
   type RemoteDescriptor,
+  type RemoteGroupContribution,
+  type RemoteGroupOptions,
 } from "./decorators.ts";
 export * from "./client-base.ts";
 export * from "./remote-result.ts";

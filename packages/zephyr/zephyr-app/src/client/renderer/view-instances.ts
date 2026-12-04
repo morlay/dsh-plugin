@@ -15,6 +15,7 @@
 // inject face，组件从 props 取——**谁挂的渲染器都一样**。context 仅作为我们自己 `mount` 的便利副本保留，
 // 不再是唯一来源。
 import { createContext } from "react";
+import { classNameOf, isObjectLike, propertyOf } from "../shape.ts";
 
 /** 一次装配里「视图类 → 实例」的表。 */
 export type ViewInstanceTable = Map<object, object>;
@@ -67,8 +68,8 @@ export const ViewInstanceScope = createContext<ViewInstanceTable | undefined>(un
  * @throws props 里没有实例（注册时没带 inject face）。
  */
 export function viewInstanceFromProps(props: unknown, key: object): object {
-  const instance = (props as Record<string, unknown> | null | undefined)?.[VIEW_INSTANCE_PROP];
-  if (instance !== undefined && instance !== null) return instance as object;
+  const instance = propertyOf(props, VIEW_INSTANCE_PROP);
+  if (isObjectLike(instance)) return instance;
   throw new Error(
     `[view] ${nameOf(key)} 的注册项没带视图实例（inject face 缺 ${VIEW_INSTANCE_PROP}）：` +
       "检查它是不是经 @SlotView / @View / SlotViews.install 注册的",
@@ -92,5 +93,5 @@ export function viewInstanceIn(table: ViewInstanceTable | undefined, key: object
 
 /** 类名（错误文案用）。 */
 function nameOf(key: object): string {
-  return (key as { name?: string }).name ?? "<anonymous>";
+  return classNameOf(key) || "<anonymous>";
 }

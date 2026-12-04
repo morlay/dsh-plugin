@@ -7,6 +7,7 @@
 // 但 `ClientConnectionRpc.open` 要给个非空占位（上游用它判「有本地流载体」）。
 import * as UpstreamRemotePlugin from "@deepseek-ai/dsh-api-gateway/client";
 import { bootstrapApplication } from "@morlay/zephyr";
+import { isObjectLike, propertyOf } from "../client/shape.ts";
 
 /** 一次 wire 调用的记录。 */
 export interface WireCall {
@@ -14,6 +15,36 @@ export interface WireCall {
   readonly endpoint: string;
   /** 发出的载荷（`{ args: … }`）。 */
   readonly payload: unknown;
+}
+
+/**
+ * 把一个上游插件挂到装配上。
+ *
+ * 上游插件的 `apply(ctx)` 声明在**它自己那份 cordis** 上，与本包的 `Context` 是两个模块身份；
+ * 运行期是同一个 cordis。所以这里经反射调 `ctx.plugin`（本包 `Context` 上它就是 `unknown` 入口，
+ * `injection.ts:123`）：装载语义不变，也不需要把上游模块断言成那份 `Plugin`。
+ * @param host - 装配根 ctx（只用到它的 `plugin` 方法）。
+ * @param module - 上游插件模块（`apply(ctx)`）。
+ * @throws ctx 上没有 `plugin`（不是 cordis 的 ctx）。
+ */
+async function mountPluginOf(host: object, module: object): Promise<void> {
+  const plugin = propertyOf(host, "plugin");
+  if (typeof plugin !== "function") throw new TypeError("[spec] 装配 ctx 上没有 plugin");
+  await Reflect.apply(plugin, host, [module]);
+}
+
+/**
+ * 取上游 `remote` 的装载面（`ctx.get("remote")` 给的是 `unknown`）。
+ * @param value - 按名字读到的服务实例。
+ * @returns 装载面。
+ * @throws 上游没把 `remote` 挂上（或挂的不是这一面）。
+ */
+function upstreamRemoteOf(value: unknown): {
+  $mount(contribution: unknown): Promise<() => Promise<void>>;
+} {
+  if (!isObjectLike(value) || typeof Reflect.get(value, "$mount") !== "function")
+    throw new TypeError("[spec] 上游没有挂出 remote.$mount");
+  return { $mount: (contribution) => Reflect.apply(Reflect.get(value, "$mount"), value, [contribution]) };
 }
 
 /** 起好的上游 `remote`。 */
@@ -37,9 +68,8 @@ export async function mountUpstreamRemote(reply: unknown = {}): Promise<Upstream
   // 空清单只为拿一个 cordis 根 ctx：上游插件挂上去，它要的两个服务用 `reflect.provide` 补。
   const app = await bootstrapApplication({ providers: [] });
   const calls: WireCall[] = [];
-  const reflect = (
-    app.ctx as unknown as { reflect: { provide(name: string, value: unknown): void } }
-  ).reflect;
+  // 本包的 `Context` 就声明了 `reflect`（`injection.ts:57`）：直接用，不再断言一次。
+  const reflect = app.ctx.reflect;
   reflect.provide("typert", {
     remotes: { register: () => async () => undefined },
     contexts: { getClient: () => undefined },
@@ -60,18 +90,12 @@ export async function mountUpstreamRemote(reply: unknown = {}): Promise<Upstream
     },
     start: () => ({ stop: () => undefined }),
   });
-  // 两份 cordis 副本的声明桥接：上游插件按 vendor 那份 cordis 声明 `ctx`，我们的 `app.ctx` 是 hoisted 那份。
-  // 运行时是同一个 cordis，声明不是：同一个文件的相对 specifier 与包名 specifier 会被 TS 当成两个模块，
-  // 类型口径见[`how-to-write`](../../../../../.agents/standards/how-to-write.md) 的类型一节。
-  // 桥接只在这个测试出口里做一次，写法与 `compat/from-cordis.ts` 的同名桥接一致。
-  const mountPlugin = app.ctx.plugin.bind(app.ctx) as unknown as (
-    value: unknown,
-  ) => Promise<unknown>;
-  await mountPlugin(UpstreamRemotePlugin);
-  const ctx = app.ctx as unknown as { get(name: string): unknown };
-  const remote = ctx.get("remote") as {
-    $mount(contribution: unknown): Promise<() => Promise<void>>;
-  };
+  // 上游插件按**它自己那份 cordis**声明 `apply(ctx)`（vendor 的那份声明），与本包的 `Context` 是两个
+  // 模块身份；运行期是同一个 cordis。所以这里包一层：`apply` 经反射取出来、以本包 ctx 调它，
+  // 装载语义（`apply` 跑一次、dispose 归 fiber）完全不变，只是不用把 ctx 断言成那份 vendor 声明。
+  await mountPluginOf(app.ctx, UpstreamRemotePlugin);
+  const ctx = app.ctx;
+  const remote = upstreamRemoteOf(ctx.get("remote"));
   return {
     ctx,
     calls,

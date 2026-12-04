@@ -13,6 +13,7 @@ export type {
   AssertCoveredStrict,
   AssertTrue,
   AssertWireFace,
+  ExtraWireMembers,
   MismatchedWireMembers,
   Unassignable,
   Uncovered,
@@ -29,6 +30,11 @@ export * from "./remote/remote-transport.contract.ts";
 export * from "./remote/mux-transport.service.ts";
 export * from "./remote/scope-resolver.contract.ts";
 export * from "./remote/provide.ts";
+// remote 组的装载入口：**两端共用同一行**（宿主半注册执行面、浏览器半 `$mount` API 面，
+// 缺哪一半只做另一半，见 `RemoteGroupsDefault`）。从这一面出是因为浏览器半不能引包根
+// （包根带 `home-paths` 那类 node 依赖），而装配清单要在两端各装一次同一条。
+export { RemoteGroupsDefault } from "../api-remotes/remote-groups.service.ts";
+export { provideRemoteGroups } from "../api-remotes/provide.ts";
 // 装配面要在清单里按实现类定位/剔除这两行（`configure` / `without`），所以实现类也要出。
 export { RemoteDefault } from "./remote/remote.service.ts";
 // 投影的**通用容器**（键 → 值 + seq 语义）：框架只给这个，不解释任何命名空间。
@@ -36,7 +42,9 @@ export { RemoteDefault } from "./remote/remote.service.ts";
 export { ProjectionValueStore, type ProjectionFace } from "./projections/projection-store.ts";
 // `@Remote`（方法装饰器）**不在这里导出**：`Remote` 这个名字是上游装载面契约。
 // 需要它的业务包从子路径拿：`@morlay/zephyr-app/client/remote`。
-export { RemoteGroup, remoteGroupNameOf } from "@morlay/zephyr-app/remote/decorators";
+// 两端共用的词汇在契约面（装饰器本体 `src/contract/remote-decorators.ts`）：面入口纪律不许 `src/client/**`
+// 自引 `@morlay/zephyr-app/remote*`（那是宿主桶），走 `/contract` 是「走出口」的那条路。
+export { RemoteGroup, remoteGroupNameOf } from "@morlay/zephyr-app/contract";
 export {
   Slot,
   SlotContribution,
@@ -44,6 +52,15 @@ export {
   slotDeclarationOf,
 } from "./renderer/slot.decorator.ts";
 export { SlotProvider, SlotView, SlotViewBase, slotViewOf } from "./renderer/slot-view.tsx";
+// 「位置名只有运行期才知道」的注册口：`register` 是按 key 推断 props 的类型面（key 必须写死），装配器与
+// 装饰器那条路走的是上游的**擦除面**。适配与形状校验在 `slot-registration.ts` 里做一次，装配方不必各自
+// 用 `as never` 抹平——dsh 的 bundle 声明上游位置（key 来自别的包）就是这一类调用方。
+export {
+  registerAtRuntime,
+  registerFactoryAtRuntime,
+  type RuntimeSlotEntry,
+  type SlotEntryChildSpec,
+} from "./renderer/slot-registration.ts";
 export { View, ViewScope, positionNameOf, viewRegistrationOf } from "./renderer/view.tsx";
 export * from "./renderer/slots.contract.ts";
 export * from "./renderer/slot-ledger.contract.ts";

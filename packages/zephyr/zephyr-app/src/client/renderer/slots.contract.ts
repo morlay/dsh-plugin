@@ -10,7 +10,44 @@ import type { SlotRegistry } from "@deepseek-ai/dsh-client-ui-renderer/client";
 import { Injectable } from "@morlay/zephyr";
 import type { AssertCoveredStrict, AssertTrue } from "@morlay/zephyr-app/contract";
 
-type Key = Parameters<SlotRegistry["entries"]>[0];
+/**
+ * **代理面**：从 `ctx` 属性读拿到的那层 `slots`。
+ *
+ * 三件事写清楚：
+ * 1. **它是代理，不是另一个实现**：`ctx.slots` 的属性读返回 cordis 的 traceable 代理，包在同一个
+ *    `Slots` 实例外面。上游 `installScope` / `installLocale` / `inject` 靠这个代理把 `this.ctx` 换成
+ *    **调用方**，撤销才挂到调用方的 fiber 上（`utils.ts:170-176`；实测：`inject(Slots)` 会在第二条 locale
+ *    行上撞 `locale face already installed`）。
+ * 2. **来源只有一个：`ctx` 的属性读**。`inject(Slots)` 给的是装配器令牌表里的**原值**，那条路不走代理。
+ * 3. **为什么另立一个面、而不是往 `Slots` 上加东西**：`Slots` 是上游 `SlotRegistry` 的干净投影
+ *    （红线④：一条不缺、一条不多），它描述的是**服务**；这里描述的是「本类从 `ctx` 上拿到的那层代理」，
+ *    两者是同源的两件事。加成员会污染投影契约，另立窄面则只影响拿代理的那几个调用点。
+ *
+ * 成员用 `Pick<Slots, …>` 而不是重写签名：契约改名 / 改签名时这里立刻编译错，不会悄悄漂。
+ */
+export type SlotsSurface = Pick<
+  Slots,
+  | "entries"
+  | "inject"
+  | "spec"
+  | "provideRoot"
+  | "installLocale"
+  | "installScope"
+  | "register"
+  | "registerFactory"
+>;
+/**
+ * 位置 key 的类型是 **string**（不是上游那个 `keyof SlotMap & string`）。
+ *
+ * 理由：静态 `SlotMap` 只列出「编进本程序的那些包**声明过**的位置」，而位置名是**安装方**定义的——
+ * 扩展在装配后还会注册新的位置名，运行期拿到的 key 的真实类型就是 `string`。上游对未知 key 的处理是
+ * 「当作没装」（`entries` → `[]`，`spec` → `undefined`，见 `registry.ts:422,471`），不抛，所以放宽**不改行为**。
+ *
+ * 逐 key 推断 props 的那个能力留在 {@link Slots.register}（它的 key 来自声明处的字面量）：本类只放宽
+ * 「按名字读」的那几个成员，不碰注册面。契约上方两个方向守卫仍然要绿——参数放宽是投影允许的方向
+ * （见 `contract-coverage.ts` 的 `Unassignable`）。
+ */
+type Key = string;
 
 /**
  * 作用域名是 **string**：框架不认识任何具体名字（`session` / `workspace` 都是业务概念）。
@@ -45,7 +82,7 @@ export abstract class Slots {
    * @param adapter - 该作用域绑定的适配面。
    */
   abstract installScope(
-    scope: Parameters<SlotRegistry["installScope"]>[0],
+    scope: string,
     adapter: Parameters<SlotRegistry["installScope"]>[1],
   ): void;
 
@@ -81,7 +118,7 @@ export abstract class Slots {
    * @param key - 位置 key。
    * @returns 声明的 spec，或 `undefined`。
    */
-  abstract readonly spec: SlotRegistry["spec"];
+  abstract spec(key: Key): ReturnType<SlotRegistry["spec"]>;
 
   /**
    * 观测条目崩溃（上游 `onEntryError`，`registry.ts:462`）。

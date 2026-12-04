@@ -26,6 +26,7 @@ import {
   type Slots,
 } from "../../index.ts";
 import { provideAbsentScope } from "../../../testing/absent-scope.ts";
+import { callableOf } from "../../shape.ts";
 
 /** 被建 surface 的那个 owner 键（框架只当字符串透传，见 `SessionKey`）。 */
 const OWNER = "surface-adopt-probe";
@@ -34,6 +35,18 @@ const OWNER = "surface-adopt-probe";
 interface RowFace {
   readonly mounted: { getSnapshot(): unknown };
   surfaceOf(owner: string): unknown;
+}
+
+/**
+ * 右栏行的那一面：`mounted` 在契约上，`surfaceOf` 只在实现类上（本层段声明的）——按名字取。
+ * @param row - `app.get(SidebarRight)` 拿到的契约实例（运行期是实现类）。
+ * @returns 测试要的面。
+ * @throws 运行期那份不是实现类（没有 `surfaceOf`）。
+ */
+function rowFaceOf(row: SidebarRight): RowFace {
+  const surfaceOf = callableOf(row, "surfaceOf");
+  if (surfaceOf === undefined) throw new Error("[spec] 右栏行没有 surfaceOf（不是实现类？）");
+  return { mounted: row.mounted, surfaceOf: (owner: string): unknown => surfaceOf(owner) };
 }
 
 /**
@@ -55,10 +68,10 @@ async function mount() {
       ...provideAbsentScope(),
     ],
     timeoutMs: 60_000,
-  } as never);
+  });
   // 新会话的布局由 `defaultSeed` 播种，它要求 guide 类型已注册（真装配里由座位行注册）。
   app.get(SidebarRightTabs).register({ id: "spec-guide", kind: "guide", title: () => "guide" });
-  return { app, row: app.get(SidebarRight) as unknown as RowFace };
+  return { app, row: rowFaceOf(app.get(SidebarRight)) };
 }
 
 describe("渲染期建 surface 不写「在屏」源", { timeout: 60_000 }, () => {
@@ -113,8 +126,11 @@ class ProbeSessionScope extends SlotContribution {
   private readonly probe = inject(ProbeScope);
 
   slotScope(): Readonly<Record<string, Parameters<Slots["installScope"]>[1]>> {
-    const adapter = { current: this.probe.current, bindingSource: () => this.probe.current };
-    return { session: adapter as never };
+    const adapter: Parameters<Slots["installScope"]>[1] = {
+      current: this.probe.current,
+      bindingSource: () => this.probe.current,
+    };
+    return { session: adapter };
   }
 }
 
@@ -132,10 +148,10 @@ describe("在屏仍由 adapter 的 current 驱动", { timeout: 60_000 }, () => {
         ProbeSessionScope,
       ],
       timeoutMs: 60_000,
-    } as never);
+    });
     app.get(SidebarRightTabs).register({ id: "spec-guide", kind: "guide", title: () => "guide" });
     const probe = app.get(ProbeScope);
-    const row = app.get(SidebarRight) as unknown as RowFace;
+    const row = rowFaceOf(app.get(SidebarRight));
     try {
       expect(
         row.mounted.getSnapshot(),

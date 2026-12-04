@@ -9,9 +9,11 @@ import { bootstrapApplication } from "@morlay/zephyr";
 import { AppEnv } from "@morlay/zephyr-app";
 import { describe, expect, test, type TestingAppEnv } from "@morlay/zephyr-app/testing";
 import { onTestFinished } from "vitest";
+import { registerAtRuntime } from "../slot-registration.ts";
 import { provideRenderer } from "../slots.provide.ts";
 import { Slot, applySlotDeclaration, slotDeclarationOf } from "../slot.decorator.ts";
 import { Slots } from "../slots.contract.ts";
+import { slotsOfCtx } from "./support/ctx-slots.ts";
 
 /**
  * 每个用例一份 `Slots` 装配（装配便宜，用完随用例卸）。
@@ -26,7 +28,7 @@ async function slotsOf(appEnv: TestingAppEnv): Promise<Slots> {
   onTestFinished(() => app.dispose());
   // **装配根的 `ctx.slots` 属性读**（traceable 代理），不是 `app.get(Slots)`（令牌表原值）：
   // 撤销归属靠代理把 `this.ctx` 换成调用方（`utils.ts:170-176`），生产路径走的也是这条。
-  return (app.ctx as unknown as { slots: Slots }).slots;
+  return slotsOfCtx(app.ctx);
 }
 
 describe("Slots 契约面", { timeout: 10_000 }, () => {
@@ -50,36 +52,38 @@ describe("Slots 契约面", { timeout: 10_000 }, () => {
   test("register 接受组件对象与声明 options（root 内建已声明）", async ({ appEnv }) => {
     const slots = await slotsOf(appEnv);
     const Component = (): null => null;
-    const dispose = slots.register({ name: "root", id: "test" } as never, Component as never);
-    expect(slots.entries("root" as never).length).toBe(1);
+    const dispose = registerAtRuntime(slots, { name: "root", id: "test" }, Component);
+    expect(slots.entries("root").length).toBe(1);
     dispose();
-    expect(slots.entries("root" as never).length).toBe(0);
+    expect(slots.entries("root").length).toBe(0);
   });
 
   test("installLocale 装一次；重复装会按上游语义抛错（boot-once）", async ({ appEnv }) => {
     const slots = await slotsOf(appEnv);
-    const face = {
+    // 面照上游 `LocaleFace` 写：`getSnapshot` 给的是 `{ revision }`（渲染器按它判断要不要重取）。
+    const face: Parameters<Slots["installLocale"]>[0] = {
       bind: () => () => "",
-      getSnapshot: () => ({ active: "zh" }),
+      getSnapshot: () => ({ revision: 1 }),
       subscribe: () => () => {},
     };
-    slots.installLocale(face as never);
-    expect(() => slots.installLocale(face as never)).toThrow(/already installed/u);
+    slots.installLocale(face);
+    expect(() => slots.installLocale(face)).toThrow(/already installed/u);
   });
 });
 
 describe("@Slot 声明", { timeout: 10_000 }, () => {
   test("声明写在类上，应用后 scope/root 都到位；撤销按逆序", async ({ appEnv }) => {
     const slots = await slotsOf(appEnv);
-    const adapter = {
+    const adapter: Parameters<Slots["installScope"]>[1] = {
       current: {
         getSnapshot: () => ({ key: undefined, hooks: {}, keyedHooks: {}, props: {} }),
         subscribe: () => () => {},
       },
-      bindingSource: () => ({}),
+      // 显式目标也回同一条 observable（本 spec 只走「装得上 / 撤得掉」这条路径）。
+      bindingSource: () => adapter.current,
     };
     const undo = applySlotDeclaration(slots, {
-      scope: { session: adapter as never },
+      scope: { session: adapter },
       root: { hooks: { probe: { getSnapshot: () => 1, subscribe: () => () => {} } } },
     });
     expect(typeof slots.entries).toBe("function");
@@ -97,31 +101,25 @@ describe("@Slot 声明", { timeout: 10_000 }, () => {
       timeoutMs: 8_000,
     });
     onTestFinished(() => app.dispose());
-    const adapter = {
+    const adapter: Parameters<Slots["installScope"]>[1] = {
       current: {
         getSnapshot: () => ({ key: undefined, hooks: {}, keyedHooks: {}, props: {} }),
         subscribe: () => () => {},
       },
-      bindingSource: () => ({}),
+      bindingSource: () => adapter.current,
     };
-    // 在一个**独立的行 fiber** 上装：`c.slots` 是那个 fiber 的 ctx 上的属性读（useSite = 它），
+    // 在一个**独立的行 fiber** 上装：`ctx.slots` 是那个 fiber 的 ctx 上的属性读（useSite = 它），
     // 于是撤销挂在这个 fiber 上——这正是 caller-fiber 语义的判据。
     const holder = app.ctx.plugin({
       name: "probe:scope-holder",
       apply: (c: object) => {
-        // 行 ctx 的 `slots` 属性读（见 SlotContribution 的说明）：`Context` 类型上没有它，单断言收窄一次。
-        (c as { slots: Slots }).slots.installScope("probe" as never, adapter as never);
+        slotsOfCtx(c).installScope("probe", adapter);
       },
     });
     await holder;
     await holder.dispose();
     // 卸载后能重装 = 撤销真的跟着走了（旧实现返回 disposer、挂在 SlotsDefault 自己 fiber 上时会撞）。
-    expect(() =>
-      (app.ctx as unknown as { slots: Slots }).slots.installScope(
-        "probe" as never,
-        adapter as never,
-      ),
-    ).not.toThrow();
+    expect(() => slotsOfCtx(app.ctx).installScope("probe", adapter)).not.toThrow();
   });
 
   test("`slotDeclarationOf` 读得到类上的声明", () => {
