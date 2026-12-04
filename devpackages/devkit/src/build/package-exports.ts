@@ -13,6 +13,7 @@
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 // 运行时才算得出的值以**表达式节点**声明（`!!js` 不是 `!js`），造与渲染都在 `patch-expr.ts`。
+import { jsonRecordOf, recordOfOrUndefined, recordOrEmpty } from "../shape.ts";
 import { renderPatchField, type JsExpr } from "./patch-expr.ts";
 import type { RepositoryField } from "./repository.ts";
 
@@ -83,7 +84,7 @@ function dshEngineRange(version: string | undefined): string | undefined {
   if (value === undefined || value === "") return undefined;
   const matched = SEMANTIC_VERSION.exec(value);
   if (matched === null) return undefined;
-  const [, major, minor, patch] = matched as unknown as [string, string, string, string];
+  const [, major, minor, patch] = [matched[0] ?? "", matched[1] ?? "0", matched[2] ?? "0", matched[3] ?? "0"];
   return `>= ${value} < ${major}.${minor}.${String(Number(patch) + 1)}`;
 }
 
@@ -167,7 +168,7 @@ async function writeManifest(
 ): Promise<void> {
   const path = join(cwd, "package.json");
   const source = await readFile(path, "utf8");
-  const manifest = JSON.parse(source) as Record<string, unknown>;
+  const manifest = jsonRecordOf(source, "package.json");
   const isPrivate = manifest["private"] === true;
   const name = typeof manifest["name"] === "string" ? manifest["name"] : "package";
   const hidden = new Set(options.hidden ?? []);
@@ -185,10 +186,7 @@ async function writeManifest(
   // 顶层 `exports` 以现有清单为底（保留手写面，如 `./dsh-bundle`），按入口更新；
   // 只发布态入口不改顶层值，发布态另写 `publishConfig`。
   const previous = manifest["exports"];
-  const dev: Record<string, unknown> =
-    typeof previous === "object" && previous !== null
-      ? { ...(previous as Record<string, unknown>) }
-      : {};
+  const dev: Record<string, unknown> = { ...recordOrEmpty(previous) };
   // 只发布态面不进顶层：client 是 dsh 读字节的那份，patch 是发布产物。
   delete dev["./client"];
   delete dev[PATCH_EXPORT];
@@ -245,15 +243,9 @@ async function writeManifest(
     // client 只进发布态清单（顶层 exports 仍是纯源码面）。
     published["./client"] = clientPublished;
     // client 半是 dsh 的浏览器插件：清单声明平台；external 由业务按需补。
-    const current =
-      typeof manifest["dsh"] === "object" && manifest["dsh"] !== null
-        ? (manifest["dsh"] as Record<string, unknown>)
-        : {};
+    const current = recordOrEmpty(manifest["dsh"]);
     // 手写的 `inject` 等字段保留，只补平台。
-    const currentClient =
-      typeof current["client"] === "object" && current["client"] !== null
-        ? (current["client"] as Record<string, unknown>)
-        : {};
+    const currentClient = recordOrEmpty(current["client"]);
     manifest["dsh"] = { ...current, client: { ...currentClient, platform: "web" } };
   }
 
@@ -273,10 +265,7 @@ async function writeManifest(
   }
 
   if (options.bundle !== undefined && !isPrivate) {
-    const current =
-      typeof manifest["dsh"] === "object" && manifest["dsh"] !== null
-        ? (manifest["dsh"] as Record<string, unknown>)
-        : {};
+    const current = recordOrEmpty(manifest["dsh"]);
     manifest["dsh"] = { ...current, bundle: { patch: "./dist/cordis.patch.yml" } };
   }
 
@@ -293,7 +282,7 @@ async function writeManifest(
     manifest["bin"] = bins;
     if (!isPrivate) {
       const publishConfig = {
-        ...(manifest["publishConfig"] as Record<string, unknown> | undefined),
+        ...recordOfOrUndefined(manifest["publishConfig"]),
       };
       publishConfig["bin"] = publishedBins;
       manifest["publishConfig"] = publishConfig;
@@ -311,13 +300,13 @@ async function writeManifest(
     delete manifest["publishConfig"];
     const engines = manifest["engines"];
     if (typeof engines === "object" && engines !== null) {
-      const rest = { ...(engines as Record<string, unknown>) };
+      const rest = { ...recordOrEmpty(engines) };
       delete rest["dsh"];
       if (Object.keys(rest).length > 0) manifest["engines"] = rest;
       else delete manifest["engines"];
     }
   } else {
-    const publishConfig = { ...(manifest["publishConfig"] as Record<string, unknown> | undefined) };
+    const publishConfig = { ...recordOfOrUndefined(manifest["publishConfig"]) };
     publishConfig["exports"] = published;
     manifest["publishConfig"] = publishConfig;
     const dshRange = dshEngineRange(process.env[HARNESS_VERSION_ENV]);

@@ -1,93 +1,31 @@
-// 类型纪律两条判据的自测：白名单语义与面判定的**唯一** home 是 `../rules.ts`，
+// 类型纪律判据的自测：面判定与白名单语义的**唯一** home 是 `../rules.ts`，
 // 这里按判据逐条断言——想放宽白名单，先改规则再改这里。
 import { describe, expect, test } from "@morlay/zephyr/testing";
 import {
-  baselineVerdict,
-  bridgeReason,
+  isArchitectureInversion,
+  isFrameworkGroup,
   isParentSpecifier,
   isSharedUpstreamFace,
+  isSourceReuseAllowed,
+  isUpstreamSourceSpecifier,
+  isUpperLayerGroup,
   isSubentryDisciplineExempt,
   isSubentryFaceFile,
-  SUBENTRY_BASELINE,
   SUBENTRY_FACES,
   subentryFaceOf,
-  isAllowedContractValueEdge,
+  CONTRACT_ONLY_FACES,
+  contractOnlyFaceOf,
   isContractOrEndpointFace,
+  isForbiddenFaceEdge,
   isTestPath,
-  isUpstreamPackageRoot,
+  isUpstreamSpecifier,
+  isBackendOnlyUpstreamSpecifier,
+  isNodeBuiltinSpecifier,
   isUtilUpstreamPackage,
   keepReason,
-  TYPE_DISCIPLINE_BASELINE,
   UPSTREAM_UTIL_PACKAGES,
+  upstreamFaceOfSource,
 } from "../rules.ts";
-
-describe("bridgeReason（双断言白名单）", () => {
-  test("装配入口与 cordis 兼容桥命中，理由说得出另一头是什么", () => {
-    expect(bridgeReason("packages/zephyr/zephyr/src/bootstrap.ts")).toContain("cordis Context");
-    expect(bridgeReason("packages/zephyr/zephyr/src/compat/from-cordis.ts")).toContain(
-      "cordis 兼容桥",
-    );
-  });
-
-  test("rdb 行映射命中：行 / 读回 / 后端 / 迁移文件", () => {
-    for (const file of [
-      "packages/agent-ex/better-session/src/rdb/log/rows.ts",
-      "packages/agent-ex/better-session/src/rdb/read-path.ts",
-      "packages/agent-ex/better-session/src/rdb/backend-rdb.ts",
-      "packages/agent-ex/better-session/src/rdb/storage-takeover/legacy-domain-migration.ts",
-      "packages/agent-ex/better-session/src/rdb/log-import.ts",
-    ]) {
-      expect(bridgeReason(file), file).toContain("SQL 行");
-    }
-  });
-
-  test("Electron 边界桥只覆盖 desktop 壳的 app.ts", () => {
-    expect(bridgeReason("packages/zephyr-desktop/zephyr-desktop-shell/src/app.ts")).toContain(
-      "Electron",
-    );
-    // 同一个包里的其它文件不是这个桥（main.ts 里的断言要照报）
-    expect(
-      bridgeReason("packages/zephyr-desktop/zephyr-desktop-shell/src/main.ts"),
-    ).toBeUndefined();
-    expect(
-      bridgeReason("packages/zephyr-desktop/zephyr-desktop-bundle/src/app.ts"),
-    ).toBeUndefined();
-  });
-
-  test("对话域的 cordis Context 桥只覆盖那一个转换文件", () => {
-    expect(bridgeReason("packages/agent/dsh-conversation/src/ui/upstream-context.ts")).toContain(
-      "cordis Context",
-    );
-    // 同一个包里业务代码的**收窄**断言照报：契约读面比上游窄这笔账记在契约面，不靠白名单消化。
-    expect(
-      bridgeReason("packages/agent/dsh-conversation/src/ui/session-controller.service.ts"),
-    ).toBeUndefined();
-  });
-
-  test("域内断言不在白名单：rdb/log/repair.ts 与业务服务都要报", () => {
-    expect(bridgeReason("packages/agent-ex/better-session/src/rdb/log/repair.ts")).toBeUndefined();
-    expect(
-      bridgeReason("packages/agent-ex/session-mode/src/session-mode.service.ts"),
-    ).toBeUndefined();
-    expect(bridgeReason("packages/zephyr/zephyr/src/token.ts")).toBeUndefined();
-  });
-
-  test("schemastery 的声明面收窄点只覆盖那一个 testing 文件", () => {
-    expect(
-      bridgeReason(
-        "packages/zephyr/zephyr-ui/src/client/schema-form/testing/schemastery-limits.ts",
-      ),
-    ).toContain("schemastery");
-    // 用例里那些「局部替身」的断言照报：白名单只放行第三方声明面的那一处收窄。
-    expect(
-      bridgeReason("packages/zephyr/zephyr-ui/src/client/__tests__/editor.spec.tsx"),
-    ).toBeUndefined();
-  });
-  test("同名不同包也认（只按 `src/` 之后那一段判）", () => {
-    expect(bridgeReason("packages/agent/dsh-x/src/bootstrap.ts")).toContain("cordis Context");
-    expect(bridgeReason("src/bootstrap.ts")).toContain("cordis Context");
-  });
-});
 
 describe("面判定", () => {
   test("契约 / 端点面", () => {
@@ -109,15 +47,40 @@ describe("面判定", () => {
 });
 
 describe("契约面的值边判定", () => {
-  test("只认上游包根：子路径与其它 scope 不算", () => {
-    expect(isUpstreamPackageRoot("@deepseek-ai/dsh-llm")).toBe(true);
-    expect(isUpstreamPackageRoot("@deepseek-ai/dsh-llm/types")).toBe(false);
-    expect(isUpstreamPackageRoot("@morlay/zephyr")).toBe(false);
+  test("上游包根与子路径同等对待，其它 scope 不算", () => {
+    expect(isUpstreamSpecifier("@deepseek-ai/dsh-llm")).toBe(true);
+    expect(isUpstreamSpecifier("@deepseek-ai/dsh-llm/types")).toBe(true);
+    expect(isUpstreamSpecifier("@deepseek-ai/dsh-llm/remote")).toBe(true);
+    expect(isUpstreamSpecifier("@morlay/zephyr")).toBe(false);
+    expect(isUpstreamSpecifier("@deepseek-ai/")).toBe(false);
+  });
+});
+
+describe("面入口纪律 + 面矩阵（`rules.ts` 的 `FACE_EDGES`）", () => {
+  test("受约束的面是 ui / client / endpoint / contract", () => {
+    expect(CONTRACT_ONLY_FACES).toEqual(["ui", "client", "endpoint", "contract"]);
+    expect(contractOnlyFaceOf("packages/agent/dsh-x/src/ui/a.ts")).toBe("ui");
+    expect(contractOnlyFaceOf("packages/agent/dsh-x/src/client/a.ts")).toBe("client");
+    expect(contractOnlyFaceOf("packages/agent/dsh-x/src/endpoint/b/c.ts")).toBe("endpoint");
+    expect(contractOnlyFaceOf("packages\\agent\\dsh-x\\src\\contract\\a.ts")).toBe("contract");
+    expect(contractOnlyFaceOf("packages/agent/dsh-x/src/server/a.ts")).toBeUndefined();
   });
 
-  test("白名单当前为空：任何上游包根值边都不放行（先出报告）", () => {
-    expect(isAllowedContractValueEdge("@deepseek-ai/dsh-llm")).toBe(false);
-    expect(isAllowedContractValueEdge("@deepseek-ai/dsh-brand")).toBe(false);
+  // 矩阵的每一格都钉在这里：改判据必须先改这张表（出处见 `rules.ts` 的注释）。
+  test("矩阵：ui/client/compat/endpoint 可以到 contract 与 endpoint，contract 不到 endpoint", () => {
+    for (const face of ["ui", "client", "compat", "endpoint"]) {
+      expect(isForbiddenFaceEdge(face, "contract"), face).toBe(false);
+      expect(isForbiddenFaceEdge(face, "server"), face).toBe(true);
+      expect(isForbiddenFaceEdge(face, "root"), face).toBe(true);
+    }
+    expect(isForbiddenFaceEdge("ui", "endpoint")).toBe(false);
+    expect(isForbiddenFaceEdge("contract", "endpoint")).toBe(true);
+    expect(isForbiddenFaceEdge("contract", "root")).toBe(true);
+    // `server` 可以够包根与 endpoint（`*.provide.ts` 装配、`*EndpointDefault extends 契约类`）。
+    expect(isForbiddenFaceEdge("server", "root")).toBe(false);
+    expect(isForbiddenFaceEdge("server", "endpoint")).toBe(false);
+    // `server → ui` 必须是违规（这条以前因为 `faceOf` 的 bug 一条都命中不了）。
+    expect(isForbiddenFaceEdge("server", "ui")).toBe(true);
   });
 });
 
@@ -167,10 +130,6 @@ describe("子入口面（相对导入纪律）", () => {
     expect(isParentSpecifier("@morlay/zephyr")).toBe(false);
     expect(isParentSpecifier("@morlay/zephyr/compat")).toBe(false);
   });
-
-  test("子入口面的基线是正数（0 就该删基线了）", () => {
-    expect(SUBENTRY_BASELINE["parent-import"]).toBeGreaterThan(0);
-  });
 });
 
 describe("子入口面纪律的豁免（`__tests__` 与发布出去的测试装配面）", () => {
@@ -209,28 +168,86 @@ describe("唯一化的 owner 口径（值导入方才算）", () => {
     expect(isSharedUpstreamFace("types")).toBe(false);
   });
 });
-describe("基线（只挡增量）", () => {
-  test("当前数超出基线 → regressed（判据红）", () => {
-    expect(baselineVerdict(173, 172)).toBe("regressed");
-    expect(baselineVerdict(57, 56)).toBe("regressed");
-  });
 
-  test("等于基线 → ok", () => {
-    expect(baselineVerdict(172, 172)).toBe("ok");
-  });
-
-  test("低于基线 → improvable（可以下调基线）", () => {
-    expect(baselineVerdict(171, 172)).toBe("improvable");
-    expect(baselineVerdict(0, 56)).toBe("improvable");
-  });
-
-  test("基线常量覆盖每条判据，且都是正数（0 就该删基线了）", () => {
-    expect(TYPE_DISCIPLINE_BASELINE["contract-value-edge"]).toBeGreaterThan(0);
-    expect(TYPE_DISCIPLINE_BASELINE["double-assertion"]).toBeGreaterThan(0);
-    // 测试域是**独立**的一条：分开计数，否则测试域的存量会把生产面的增量淹掉。
-    expect(TYPE_DISCIPLINE_BASELINE["double-assertion-test"]).toBeGreaterThan(0);
-    expect(TYPE_DISCIPLINE_BASELINE["double-assertion-test"]).not.toBe(
-      TYPE_DISCIPLINE_BASELINE["double-assertion"],
+describe("没有数字基线", () => {
+  // 2026-11 的决定：判据只有「0 = 通过」一种形态，存量债不许用基线合法化。这条机制曾经为子入口面
+  // 跨面相对导入存在，清到 0 之后它自己就成了「一直有 0 处」的空壳，所以连常量与比对函数一起删。
+  // 数字基线与具名豁免一起删了：判据只有「0 = 通过」。这条用例钉住「别再把它加回来」——
+  // 加回来时 `rules.ts` 会重新导出那类常量，导出面一看就知道。
+  test("规则面的导出里没有任何豁免 / 基线常量", async () => {
+    const rules: Record<string, unknown> = await import("../rules.ts");
+    const suspicious = Object.keys(rules).filter((name) =>
+      // 拆开写：这条用例自己不该被「搜常量名」的 grep 当成命中（判据要求 0 命中）。
+      /BASE[N]LINE|EXE[M]PT|PEND[I]NG/u.test(name),
     );
+    expect(suspicious).toEqual([]);
+  });
+});
+
+describe("前后端友好（契约 / 端点面：前端装不了的东西一律不许出现）", () => {
+  // 反向：类型形态也算——`import type` 不建绑定，但类型面贴宿主就说明这一面设计上依赖宿主。
+  test("`node:` 内置模块（任何形态）", () => {
+    expect(isNodeBuiltinSpecifier("node:fs")).toBe(true);
+    expect(isNodeBuiltinSpecifier("node:fs/promises")).toBe(true);
+    expect(isNodeBuiltinSpecifier("node:sqlite")).toBe(true);
+    expect(isNodeBuiltinSpecifier("fs")).toBe(false);
+    expect(isNodeBuiltinSpecifier("@deepseek-ai/dsh-fs")).toBe(false);
+  });
+
+  // 前缀匹配的口径钉在这里：`<prefix>` / `<prefix>/*` / `<prefix>-*` 都算；不相邻的名字不许误伤。
+  test("后端专属上游包按前缀认（新增后端专属包要补进这张单子）", () => {
+    expect(isBackendOnlyUpstreamSpecifier("@deepseek-ai/dsh-subprocess-local")).toBe(true);
+    expect(isBackendOnlyUpstreamSpecifier("@deepseek-ai/dsh-subprocess/local")).toBe(true);
+    expect(isBackendOnlyUpstreamSpecifier("@deepseek-ai/dsh-native-sqlite")).toBe(true);
+    expect(isBackendOnlyUpstreamSpecifier("@deepseek-ai/dsh-shell-env")).toBe(true);
+    expect(isBackendOnlyUpstreamSpecifier("@deepseek-ai/cordis")).toBe(true);
+    expect(isBackendOnlyUpstreamSpecifier("@deepseek-ai/cordis-plugin-loader")).toBe(true);
+    expect(isBackendOnlyUpstreamSpecifier("@deepseek-ai/dsh-llm")).toBe(false);
+    expect(isBackendOnlyUpstreamSpecifier("@deepseek-ai/dsh-shellish")).toBe(false);
+  });
+});
+describe("上游复用的两条口径（按层）", () => {
+  // 层按 `packages/<组>/` 判，不按包名前缀：`zephyr-desktop` 是桌面壳（框架层的上层消费方），
+  // `boot`（`dsh-oxc-node`）是框架的加载器，都不是框架层；也都不是「上层三层」。
+  test("框架组只有 `zephyr`；上层只有 agent / agent-ex / dsh-bundle", () => {
+    expect(isFrameworkGroup("zephyr")).toBe(true);
+    expect(isFrameworkGroup("zephyr-desktop")).toBe(false);
+    expect(isFrameworkGroup("agent")).toBe(false);
+    expect(isUpperLayerGroup("agent")).toBe(true);
+    expect(isUpperLayerGroup("agent-ex")).toBe(true);
+    expect(isUpperLayerGroup("dsh-bundle")).toBe(true);
+    expect(isUpperLayerGroup("boot")).toBe(false);
+    expect(isUpperLayerGroup("zephyr")).toBe(false);
+  });
+
+  test("`/src/*` 的允许条件按层：框架组无条件，其他组只在上游没给出口面时", () => {
+    expect(isUpstreamSourceSpecifier("@deepseek-ai/dsh-scope/src/index.ts")).toBe(true);
+    expect(isUpstreamSourceSpecifier("@deepseek-ai/dsh-scope/client")).toBe(false);
+    expect(isUpstreamSourceSpecifier("@deepseek-ai/dsh-scope")).toBe(false);
+    expect(isUpstreamSourceSpecifier("@morlay/dsh-auth/src/index.ts")).toBe(false);
+    expect(isSourceReuseAllowed({ group: "zephyr", upstreamHasExportFace: true })).toBe(true);
+    expect(isSourceReuseAllowed({ group: "zephyr", upstreamHasExportFace: false })).toBe(true);
+    expect(isSourceReuseAllowed({ group: "agent", upstreamHasExportFace: false })).toBe(true);
+    expect(isSourceReuseAllowed({ group: "agent", upstreamHasExportFace: true })).toBe(false);
+    expect(isSourceReuseAllowed({ group: "agent-ex", upstreamHasExportFace: true })).toBe(false);
+  });
+
+  test("源码子路径归到它的面：`src/<面>/**` → 那个面，其余 → 包根面", () => {
+    expect(upstreamFaceOfSource("client/sessions/service.ts")).toBe("client");
+    expect(upstreamFaceOfSource("types.ts")).toBe("types");
+    expect(upstreamFaceOfSource("index.ts")).toBe("host");
+    expect(upstreamFaceOfSource("brand.ts")).toBe("host");
+    expect(upstreamFaceOfSource("commands.ts")).toBe("host");
+    expect(upstreamFaceOfSource("")).toBe("host");
+  });
+
+  test("架构倒置：只有「框架层 → 上层」算", () => {
+    expect(isArchitectureInversion({ fromGroup: "zephyr", toGroup: "agent" })).toBe(true);
+    expect(isArchitectureInversion({ fromGroup: "zephyr", toGroup: "agent-ex" })).toBe(true);
+    expect(isArchitectureInversion({ fromGroup: "zephyr", toGroup: "dsh-bundle" })).toBe(true);
+    expect(isArchitectureInversion({ fromGroup: "zephyr", toGroup: "zephyr" })).toBe(false);
+    expect(isArchitectureInversion({ fromGroup: "zephyr", toGroup: "boot" })).toBe(false);
+    expect(isArchitectureInversion({ fromGroup: "agent", toGroup: "zephyr" })).toBe(false);
+    expect(isArchitectureInversion({ fromGroup: "zephyr-desktop", toGroup: "agent" })).toBe(false);
   });
 });

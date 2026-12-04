@@ -3,6 +3,7 @@
 // 但 `repository` 仍要跟仓库根走：那是**唯一真源**在根清单的一位，手写包漏改一次就在 npm 上指向错仓库。
 import { relative, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { propertyOf, stringOf } from "../shape.ts";
 import { repoRootOf } from "@local/dts-prepare";
 import { buildPackage, planOf } from "./compile.ts";
 import { writeBuildManifest, type BundleRow } from "./package-exports.ts";
@@ -17,14 +18,28 @@ const plan = await planOf(cwd);
 if (Object.keys(plan.entries).length > 0) {
   const artifacts = await buildPackage(cwd, plan);
   // bundle 包的行声明在 `src/dsh-bundle.ts` 里（`rows`）；读不到就是空清单。
+/**
+ * bundle 入口模块里的 `rows`（`import()` 回来的是外部形状）。
+ * @param module - 模块面。
+ * @returns 行声明。
+ */
+function bundleRowsOf(module: unknown): readonly BundleRow[] {
+  const rows = propertyOf(module, "rows");
+  return Array.isArray(rows) ? rows.filter(isBundleRow) : [];
+}
+
+/**
+ * 判据：值是 bundle 行声明（有 `id` 与 `entry` 两格字符串）。
+ * @param value - 候选值。
+ * @returns 是不是行声明。
+ */
+function isBundleRow(value: unknown): value is BundleRow {
+  return stringOf(value, "id") !== undefined && stringOf(value, "entry") !== undefined;
+}
   const bundleSource = plan.bundleSource;
   const bundleRows: readonly BundleRow[] =
     plan.bundle === true && bundleSource !== undefined
-      ? ((
-          (await import(pathToFileURL(join(cwd, bundleSource)).href)) as {
-            rows?: readonly BundleRow[];
-          }
-        ).rows ?? [])
+      ? bundleRowsOf(await import(pathToFileURL(join(cwd, bundleSource)).href))
       : [];
   const entries =
     plan.client === undefined ? plan.entries : { ...plan.entries, client: plan.client.source };

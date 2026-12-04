@@ -16,6 +16,7 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { parse } from "oxc-parser";
+import { astNodeOf, propertyOf, stringOf } from "../shape.ts";
 
 /** AST 节点（ESTree 形态，字段取法与 `package-audit.ts` 同）。 */
 interface AstNode {
@@ -24,6 +25,33 @@ interface AstNode {
   readonly [key: string]: unknown;
 }
 
+/**
+ * 判据：值是不是 AST 节点（带字符串 `type`）。
+ * @param value - 任意值。
+ * @returns 是不是节点。
+ */
+function isNodeLike(value: unknown): value is AstNode {
+  return typeof value === "object" && value !== null && typeof Reflect.get(value, "type") === "string";
+}
+
+/**
+ * 取一串 AST 节点（不是数组或元素不是节点时给空数组）。
+ * @param value - 读到的值。
+ * @returns 节点数组。
+ */
+function nodesOf(value: unknown): readonly AstNode[] {
+  return Array.isArray(value) ? value.filter(isNodeLike) : [];
+}
+
+/**
+ * 节点的起始偏移（没有就给 0）。
+ * @param node - 节点。
+ * @returns 偏移。
+ */
+function startOf(node: AstNode): number {
+  const start = Reflect.get(node, "start");
+  return typeof start === "number" ? start : 0;
+}
 /** 一条部署值读点违规。 */
 export interface DeployViolation {
   /** 相对仓库根的路径（`/` 分隔）。 */
@@ -113,10 +141,7 @@ function lineAt(text: string, offset: number): number {
 
 /** 节点上的名字（标识符的 `name` 或字面量的 `value`）。 */
 function nameOfNode(node: unknown): string | undefined {
-  if (node === null || typeof node !== "object") return undefined;
-  const typed = node as { name?: unknown; value?: unknown };
-  if (typeof typed.name === "string") return typed.name;
-  return typeof typed.value === "string" ? typed.value : undefined;
+  return stringOf(node, "name") ?? stringOf(node, "value");
 }
 
 /**
@@ -134,13 +159,13 @@ export function homeReadsOf(text: string, program: AstNode): { line: number; wha
       for (const item of node) visit(item);
       return;
     }
-    if (node === null || typeof node !== "object") return;
-    const typed = node as AstNode;
+    if (!isNodeLike(node)) return;
+    const typed = node;
     const push = (what: string): void => {
-      out.push({ line: lineAt(text, typed.start ?? 0), what });
+      out.push({ line: lineAt(text, startOf(typed)), what });
     };
-    if (typed.type === "ImportDeclaration") {
-      for (const specifier of (typed["specifiers"] ?? []) as AstNode[]) {
+    if (propertyOf(typed, "type") === "ImportDeclaration") {
+      for (const specifier of nodesOf(propertyOf(typed, "specifiers"))) {
         const imported = nameOfNode(specifier["imported"]);
         const local = nameOfNode(specifier["local"]);
         if (imported === undefined || local === undefined || !HOME_CALLS.has(imported)) continue;
@@ -149,27 +174,35 @@ export function homeReadsOf(text: string, program: AstNode): { line: number; wha
         aliases.set(local, imported);
       }
     }
-    if (typed.type === "CallExpression") {
-      const callee = typed["callee"] as AstNode | undefined;
+    if (propertyOf(typed, "type") === "CallExpression") {
+      const callee = propertyOf(typed, "callee");
       const local = nameOfNode(callee);
       const resolved = local === undefined ? undefined : (aliases.get(local) ?? local);
       if (resolved !== undefined && HOME_CALLS.has(resolved)) push(resolved + "()");
       // `process.homedir()` 与 `homedir()` 是同一件事。
-      if (callee?.["type"] === "MemberExpression" && nameOfNode(callee["object"]) === "process") {
-        const property = nameOfNode(callee["property"]);
-        if (property === "homedir") push("process.homedir()");
+      if (
+        propertyOf(callee, "type") === "MemberExpression" &&
+        nameOfNode(propertyOf(callee, "object")) === "process"
+      ) {
+        if (nameOfNode(propertyOf(callee, "property")) === "homedir") push("process.homedir()");
       }
     }
     // `process.env.DSH_HOME` / `process.env["DSH_HOME"]`：按名字取 home 的第二种写法。
-    if (typed.type === "MemberExpression") {
-      const object = typed["object"] as AstNode | undefined;
-      const property = nameOfNode(typed["property"]);
-      if (object?.["type"] === "MemberExpression" && nameOfNode(object["object"]) === "process") {
-        if (nameOfNode(object["property"]) === "env" && property === "DSH_HOME")
-          push("process.env.DSH_HOME");
+    if (propertyOf(typed, "type") === "MemberExpression") {
+      const object = propertyOf(typed, "object");
+      const property = nameOfNode(propertyOf(typed, "property"));
+      if (
+        propertyOf(object, "type") === "MemberExpression" &&
+        nameOfNode(propertyOf(object, "object")) === "process" &&
+        nameOfNode(propertyOf(object, "property")) === "env" &&
+        property === "DSH_HOME"
+      ) {
+        push("process.env.DSH_HOME");
       }
     }
-    if (typed.type === "Literal" && typed["value"] === "DSH_HOME") push("字面量 DSH_HOME");
+    if (propertyOf(typed, "type") === "Literal" && propertyOf(typed, "value") === "DSH_HOME") {
+      push("字面量 DSH_HOME");
+    }
     for (const [key, value] of Object.entries(typed)) {
       if (key === "type" || key === "parent" || key === "start" || key === "end") continue;
       visit(value);
@@ -187,7 +220,7 @@ export function homeReadsOf(text: string, program: AstNode): { line: number; wha
  */
 export async function checkDeployFile(path: string, text: string): Promise<DeployViolation[]> {
   if (DEPLOY_READ_ALLOW.has(path)) return [];
-  const program = (await parse(path, text)).program as unknown as AstNode;
+  const program = astNodeOf((await parse(path, text)).program, `解析 ${path}`);
   return homeReadsOf(text, program).map((read) => ({
     file: path,
     line: read.line,

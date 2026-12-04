@@ -107,9 +107,24 @@ export function renderPatchField(key: string, value: unknown, indent: string): s
   return [`${indent}${keyText(key)}:`, ...blockLines(value, indent + INDENT)];
 }
 
+/**
+ * 表达式节点的源文本。
+ *
+ * `__jsExpr` 是**上游 Loader 的约定键**（`vendor/…/loader/src/config/utils.ts` 的 `isJsExpr` 按它认），
+ * 名字不在这里改；读它走字符串键，代码里因此不出现一个"看起来像私有成员"的标识符。
+ * @param expr - 表达式节点（`isJsExpr` 已验过形状）。
+ * @returns 表达式源文本。
+ * @throws 节点上没有源文本。
+ */
+function jsExprTextOf(expr: JsExpr): string {
+  const text: unknown = Reflect.get(expr, "__jsExpr");
+  if (typeof text !== "string") throw new Error(NEED_EXPR);
+  return text;
+}
+
 // 能在 `key:` 后一行写完的写法（含 `!!js <表达式>`）；块状的值返回 undefined。
 function inlineText(value: unknown): string | undefined {
-  if (isJsExpr(value)) return `!!js ${expressionScalar(value.__jsExpr)}`;
+  if (isJsExpr(value)) return `!!js ${expressionScalar(jsExprTextOf(value))}`;
   if (value === null) return "null";
   if (typeof value === "string") return JSON.stringify(value);
   if (typeof value === "number" || typeof value === "boolean") return String(value);

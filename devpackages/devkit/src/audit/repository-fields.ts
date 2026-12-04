@@ -9,6 +9,7 @@
 // 不判——它们不进 registry，`repository` 在那边不写也是对的。根清单没有 `repository.url` 时这条整体不判
 // （没有真源就没有「该是什么」）。
 import { readFile } from "node:fs/promises";
+import { jsonRecordOf } from "../shape.ts";
 import { join, relative } from "node:path";
 import {
   isRepositoryField,
@@ -62,10 +63,10 @@ export async function scanRepositoryFields(root: string): Promise<{
   readonly packages: number;
   readonly violations: readonly RepositoryViolation[];
 }> {
-  const rootManifest = JSON.parse(await readFile(join(root, "package.json"), "utf8")) as Record<
-    string,
-    unknown
-  >;
+  const rootManifest = jsonRecordOf(
+    await readFile(join(root, "package.json"), "utf8"),
+    "根 package.json",
+  );
   const packages = await workspacePackages(root);
   return {
     packages: packages.length,

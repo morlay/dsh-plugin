@@ -5,8 +5,16 @@
 // 每条违规打三行：`文件:行  判据` + 那一行原文 + 为什么不行 —— 报告要能直接定位。
 import { DOC_RULES, formatViolation, scanDocs, type DocRule } from "./docs-links.ts";
 
+/**
+ * 规则清单（`DOC_RULES` 的键就是规则名：`Object.keys` 给字符串，这里按声明收成 `DocRule`）。
+ * @param rules - 规则表。
+ * @returns 规则名数组。
+ */
+function docRulesOf(rules: Readonly<Record<string, unknown>>): DocRule[] {
+  return Object.keys(rules).filter((key: string): key is DocRule => key in rules);
+}
 const { files, violations } = await scanDocs(process.cwd());
-const rules = Object.keys(DOC_RULES) as DocRule[];
+const rules = docRulesOf(DOC_RULES);
 
 // 一份 md 都没扫到 = 判据没跑起来：**不能当通过**（`summarize.ts` 的空输入也是这个口径）。
 if (files === 0) {

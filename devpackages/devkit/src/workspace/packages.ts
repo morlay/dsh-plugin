@@ -3,6 +3,7 @@
 import { spawn } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { propertyOf, recordOfOrUndefined, stringOf } from "../shape.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -53,11 +54,25 @@ export async function workspacePackages(root: string): Promise<WorkspacePackage[
       "workspacePackages: pnpm -r exec 失败\n" + (result.stderr.trim() || result.stdout.trim()),
     );
   }
+/**
+ * `pnpm -r exec` 打的一行 JSON → 工作区包（`dir` + `manifest`）。
+ * @param value - `JSON.parse` 的结果。
+ * @returns 工作区包。
+ * @throws 形状不对（pnpm 的输出变了）。
+ */
+function workspacePackageOf(value: unknown): WorkspacePackage {
+  const dir = stringOf(value, "dir");
+  const manifest = recordOfOrUndefined(propertyOf(value, "manifest"));
+  if (dir === undefined || manifest === undefined) {
+    throw new TypeError("[devkit] pnpm -r exec 的输出缺 dir / manifest");
+  }
+  return { dir, manifest };
+}
   const packages: WorkspacePackage[] = [];
   for (const line of result.stdout.split("\n")) {
     const text = line.trim();
     if (!text.startsWith("{")) continue;
-    packages.push(JSON.parse(text) as WorkspacePackage);
+    packages.push(workspacePackageOf(JSON.parse(text)));
   }
   return packages.sort((left, right) =>
     String(left.manifest["name"]).localeCompare(String(right.manifest["name"])),

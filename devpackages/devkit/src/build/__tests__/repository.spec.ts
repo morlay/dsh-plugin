@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "@morlay/zephyr/testing";
+import { jsonRecordOf } from "../../shape.ts";
 import { onTestFinished } from "vitest";
 import { repositoryFieldOf, writeRepositoryField } from "../repository.ts";
 
@@ -71,18 +72,14 @@ describe("writeRepositoryField", () => {
       repository: { type: "git", url: "https://github.com/morlay/dsh-plugin.git" },
     });
     await writeRepositoryField(cwd, { type: "git", url: URL, directory: "packages/a/b" });
-    const manifest = JSON.parse(await readFile(join(cwd, "package.json"), "utf8")) as {
-      repository?: unknown;
-    };
-    expect(manifest.repository).toEqual({ type: "git", url: URL, directory: "packages/a/b" });
+    const manifest = jsonRecordOf(await readFile(join(cwd, "package.json"), "utf8"), "package.json");
+    expect(manifest["repository"]).toEqual({ type: "git", url: URL, directory: "packages/a/b" });
   });
 
   test("private 包不写", async () => {
     const cwd = await makeRepo({ name: "@local/x", private: true });
     await writeRepositoryField(cwd, { type: "git", url: URL, directory: "packages/a/b" });
-    const manifest = JSON.parse(await readFile(join(cwd, "package.json"), "utf8")) as {
-      repository?: unknown;
-    };
-    expect(manifest.repository).toBeUndefined();
+    const manifest = jsonRecordOf(await readFile(join(cwd, "package.json"), "utf8"), "package.json");
+    expect(manifest["repository"]).toBeUndefined();
   });
 });

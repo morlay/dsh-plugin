@@ -2,6 +2,7 @@
 // 不依赖 tsdown：声明由本文件的构建流程产出（全仓声明树一次 + 按包聚合），清单由 `writeBuildManifest` 写回。
 import { readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { jsonRecordOf, stringOf } from "../shape.ts";
 import { rolldown, type Plugin, type RolldownOptions } from "rolldown";
 import { dtsRootOf, emitDts, ensureWorkspaceDts, repoRootOf } from "@local/dts-prepare";
 import { bundleClientFactory } from "./cordis-client.ts";
@@ -113,11 +114,7 @@ export const INJECTED_RUNTIME: readonly string[] = ["@oxc-project/runtime"];
  * `src/dsh-bundle.ts` 的产物，浏览器半是 `src/dsh-bundle.client.ts`（dsh 读字节的 CJS 工厂）。
  */
 export async function planOf(cwd: string): Promise<BuildPlan> {
-  const manifest = JSON.parse(await readFile(join(cwd, "package.json"), "utf8")) as {
-    name?: string;
-    exports?: Record<string, unknown>;
-    bin?: Record<string, unknown>;
-  };
+  const manifest = jsonRecordOf(await readFile(join(cwd, "package.json"), "utf8"), "package.json");
   // bundle 包按**固定文件**认：`src/dsh-bundle.ts` 存在就是 bundle 包。它的入口也按固定文件推导，
   // 不看 `exports`——那里面是空对象（发布态出口由构建写回 `publishConfig`，源码不被当库消费）。
   // 浏览器半同样是固定文件：`src/dsh-bundle.client.ts` 存在就出 CJS 工厂。
@@ -154,7 +151,7 @@ export async function planOf(cwd: string): Promise<BuildPlan> {
     ? await firstExisting(cwd, ["src/dsh-bundle.client.ts", "src/dsh-bundle.client.tsx"])
     : undefined;
   return {
-    name: manifest.name ?? "package",
+    name: stringOf(manifest, "name") ?? "package",
     entries,
     hidden,
     ...(Object.keys(bin).length === 0 ? {} : { bin }),
@@ -215,7 +212,7 @@ export async function buildPackage(cwd: string, plan: BuildPlan): Promise<BuildA
     });
     const artifacts: Record<string, string[]> = {};
     for (const chunk of output) {
-      if (chunk.type !== "chunk" || chunk.isEntry !== true) continue;
+      if (chunk.type !== "chunk" || ! chunk.isEntry) continue;
       artifacts[chunk.name] = [chunk.fileName];
     }
     // host 面声明：dts 是构建流程的一部分，不是构建的前置人工步骤。

@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { jsonRecordOf, propertyOf } from "../shape.ts";
 import { rolldown } from "rolldown";
 import type { Plugin } from "rolldown";
 import { clientAssetPlugin, NODE_BUILTIN } from "./assets.ts";
@@ -87,10 +88,8 @@ export async function clientBundleSpec(
  * @returns 声明的 specifier（空数组表示只吃 baseline）。
  */
 export async function clientRowExternals(cwd = process.cwd()): Promise<string[]> {
-  const manifest = JSON.parse(await readFile(join(cwd, "package.json"), "utf8")) as {
-    dsh?: { client?: { external?: unknown } };
-  };
-  const declared = manifest.dsh?.client?.external;
+  const manifest = jsonRecordOf(await readFile(join(cwd, "package.json"), "utf8"), "package.json");
+  const declared = propertyOf(propertyOf(propertyOf(manifest, "dsh"), "client"), "external");
   if (!Array.isArray(declared)) return [];
   return declared.filter((name): name is string => typeof name === "string").sort();
 }

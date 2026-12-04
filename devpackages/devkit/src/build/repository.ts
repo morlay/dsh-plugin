@@ -11,6 +11,7 @@
 // 幂等：算出来的值与清单里现有的值相同就不碰文件，否则每次 build 都把清单弄脏。
 import { readFile, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
+import { isRecord, jsonRecordOf, stringOf } from "../shape.ts";
 
 /** 一个发布包要写的 `repository`。 */
 export interface RepositoryField {
@@ -32,11 +33,10 @@ export function repositoryFieldFrom(
   directory: string,
 ): RepositoryField | undefined {
   const repository = rootManifest["repository"];
-  if (typeof repository !== "object" || repository === null) return undefined;
-  const fields = repository as Record<string, unknown>;
-  const url = fields["url"];
-  if (typeof url !== "string" || url.trim() === "") return undefined;
-  const type = fields["type"];
+  if (!isRecord(repository)) return undefined;
+  const url = stringOf(repository, "url");
+  if (url === undefined || url.trim() === "") return undefined;
+  const type = stringOf(repository, "type");
   return {
     type: typeof type === "string" && type !== "" ? type : "git",
     url,
@@ -55,10 +55,7 @@ export async function repositoryFieldOf(
   root: string,
   cwd: string,
 ): Promise<RepositoryField | undefined> {
-  const manifest = JSON.parse(await readFile(join(root, "package.json"), "utf8")) as Record<
-    string,
-    unknown
-  >;
+  const manifest = jsonRecordOf(await readFile(join(root, "package.json"), "utf8"), "根 package.json");
   return repositoryFieldFrom(manifest, relative(root, cwd).split("\\").join("/"));
 }
 
@@ -70,12 +67,11 @@ export async function repositoryFieldOf(
  * @param expected - 派生值。
  */
 export function isRepositoryField(actual: unknown, expected: RepositoryField): boolean {
-  if (typeof actual !== "object" || actual === null) return false;
-  const fields = actual as Record<string, unknown>;
   return (
-    fields["type"] === expected.type &&
-    fields["url"] === expected.url &&
-    fields["directory"] === expected.directory
+    isRecord(actual) &&
+    actual["type"] === expected.type &&
+    actual["url"] === expected.url &&
+    actual["directory"] === expected.directory
   );
 }
 
@@ -95,7 +91,7 @@ export async function writeRepositoryField(
 ): Promise<void> {
   if (repository === undefined) return;
   const path = join(cwd, "package.json");
-  const manifest = JSON.parse(await readFile(path, "utf8")) as Record<string, unknown>;
+  const manifest = jsonRecordOf(await readFile(path, "utf8"), "package.json");
   if (manifest["private"] === true) return;
   if (isRepositoryField(manifest["repository"], repository)) return;
   manifest["repository"] = repository;

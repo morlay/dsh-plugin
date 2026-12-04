@@ -98,12 +98,27 @@ export function keepReason(input: {
   return undefined;
 }
 
-// ── 类型纪律的两条判据（判据 6 契约面值边 / 判据 7 双断言白名单）
+// ── 类型纪律的判据（判据 6 契约面值边）
 //
-// 见 `packages/zephyr/zephyr/.agents/designs/20261113-类型约束.md`。**面边界与边界桥白名单只在这里定义**：
+// 见 `packages/zephyr/zephyr/.agents/designs/20261113-类型约束.md`。**面判定只在这里定义**：
 // 扫描与报告都按这里的规则走，别在别处再写一份。
+//
+// 判据 7（双断言 `as unknown as`）**不在这里**：由 lint 规则 `typescript/no-unsafe-type-assertion` 守，
+// `just lint` 是唯一入口，`just audit` 不再重复计数（记录见 `.agents/standards/how-to-verify.md`）。
 
-/** 契约 / 端点面：`src/{contract,endpoint}/**`——两端共用，值边会把宿主行拖进浏览器。 */
+/**
+ * 契约 / 端点面：`src/{contract,endpoint}/**`——两端共用，值边会把宿主行拖进浏览器。
+ *
+ * 「值边」的口径在 `package-audit.ts` 的 `Occurrence.value`：静态 `import` / 再导出 / 副作用导入里的值位置；
+ * `import type` / `export type` 不建绑定、不进产物，不算值边（它们受**唯一化**那条判据管，见下）。
+ *
+ * **子路径与包根同等对待**：`@deepseek-ai/dsh-llm/remote` 与 `@deepseek-ai/dsh-llm` 都会把上游那个包
+ * 拉进浏览器闭包（前者只是少引几个符号），判据只认「是不是上游」。
+ *
+ * 这一行曾经只判包根，于是 `dsh-agent` 的 `endpoint/index.ts` 用
+ * `export { TYPERT_REMOTE as LLM_REMOTE } from "@deepseek-ai/dsh-llm/remote"` 从判据底下溜了过去：
+ * 注释说的是「值边会把宿主行拖进浏览器」，实现只覆盖了一半。**注释与实现必须一起改**。
+ */
 export function isContractOrEndpointFace(file: string): boolean {
   return /(^|[\\/])src[\\/](contract|endpoint)[\\/]/u.test(file);
 }
@@ -111,124 +126,54 @@ export function isContractOrEndpointFace(file: string): boolean {
 /**
  * 是不是测试代码（`__tests__/**`）。
  *
- * 双断言判据按它分成**两条**：生产面是硬门禁（`"double-assertion"`），测试域只降不升
- * （`"double-assertion-test"`）。两边各记各的基线、各报各的数——测试域的存量比生产面大一个量级，
- * 合成一条会把生产面的增量淹掉。
- *
- * **边界桥白名单对测试域同样适用**（`bridgeReason()` 先判）：另一头是外部形状的断言不因为它在
- * 测试里就变成正当的。测试只在面边界 / 唯一化 / 扩展边界这几条上豁免（那里装整个应用是正当的）。
+ * 用途：deps 键的 remote 字面量扫描（测试里写说明符是正当的）与子入口面纪律的豁免
+ * （`isSubentryDisciplineExempt`）。
  */
 export function isTestPath(file: string): boolean {
   return /(^|[\\/])__tests__[\\/]/u.test(file);
 }
 
 /**
- * 边界桥白名单：`as unknown as` 唯一合法的地方。返回理由；`undefined` 表示不在白名单。
+ * 上游包的说明符：`@deepseek-ai/<name>` 与任意子路径 `@deepseek-ai/<name>/<subpath>`。
  *
- * 判据是「桥的另一头是什么**外部形状**」，不是「这个文件里断言多」。四类：装配入口（cordis Context）、
- * cordis 兼容桥、rdb 行映射（SQL 行）、旧格式落盘（v3 及更早的 JSON）。**域内**的断言一律不白名单——
- * `rdb/log/repair.ts` 的另一头是域对象，不是外部形状，所以它不在表里。
+ * 判据 6 只看「是不是上游」，**不看写法**：子路径（`/remote`、`/types`、`/src/brand.ts` …）与包根
+ * 一样会把那个上游包拉进闭包，只判包根就是漏判（见 {@link isContractOrEndpointFace} 的注释）。
  */
-const BRIDGES: readonly { readonly match: RegExp; readonly reason: string }[] = [
-  { match: /(^|[\\/])src[\\/]bootstrap\.ts$/u, reason: "装配入口：另一头是 cordis Context" },
-  {
-    match: /(^|[\\/])src[\\/]compat[\\/]from-cordis\.ts$/u,
-    reason: "cordis 兼容桥：上游 ctx / 服务 → 本仓契约",
-  },
-  {
-    // agent scope 的事件补发：要 cordis Context 的 `events` / `effect`，本仓的 `Context` 面没有它们。
-    match: /(^|[\\/])src[\\/]agent-session-events\.service\.ts$/u,
-    reason: "agent scope 的事件派发：另一头是 cordis Context",
-  },
-  {
-    match: /(^|[\\/])src[\\/]rdb[\\/].*(rows|read-path|backend|log-import|migration)[^\\/]*\.ts$/u,
-    reason: "rdb 行映射：另一头是 SQL 行（列值 → 域对象）",
-  },
-  {
-    // 只覆盖 desktop 壳的这个文件：Electron 只在**它的**进程里存在，别包的 `src/app.ts` 不是这个桥。
-    match: /(^|[\\/])zephyr-desktop-shell[\\/]src[\\/]app\.ts$/u,
-    reason: "Electron 边界桥：Electron 内置模块、进程对象与 IPC 参数都没有本仓类型面",
-  },
-  {
-    // 本仓 `Context` ↔ cordis `Context` 的转换点：zephyr 的 `Context` 是 cordis `Context` 的**扩展面**，
-    // 在 `exactOptionalPropertyTypes` 下"补得更多"反而不可赋值（同一成员两边一个可选、一个必有）。
-    // 另一头是 cordis 的 `Context` 类型（上游 `ClientSessions` 的构造与 `scopeOf` / `sessionOf` 的入参），
-    // 运行期是同一个对象；同一条边在 zephyr 的 `compat/to-cordis.ts` / `from-cordis.ts` 里也各断言一次，
-    // 那两处归 zephyr 域。只在**这一个文件**里有这一条边，所以只白名单这个文件。
-    match: /(^|[\\/])dsh-conversation[\\/]src[\\/]ui[\\/]upstream-context\.ts$/u,
-    reason:
-      "cordis Context 兼容桥：本仓 Context / SessionScope → 上游 cordis Context（运行期同一对象）",
-  },
-  {
-    // 第三方声明面比运行期**窄**的两处，收在一个 testing 文件里：用例仍按运行期形态写，
-    // 收窄只在 `schemastery-limits.ts` 一处（**用例里那些「局部替身」的断言不在这里放行**）。
-    // 另一头是 vendor 里的第三方类型声明：`@deepseek-ai/schemastery` 的 `Schema.description()` 只写
-    // `string`（运行期与我们的 `FieldMeta.description` 都收本地化字典），`.default(value)` 的形参
-    // 不收 `null`（而 schema 里「默认空」就写成 `null`）。vendor 只读，改了上游同步就丢。
-    match:
-      /(^|[\\/])zephyr-ui[\\/]src[\\/]client[\\/]schema-form[\\/]testing[\\/]schemastery-limits\.ts$/u,
-    reason:
-      "schemastery 声明面比运行期窄：`description()` 只写 string（运行期收字典）、`default()` 不收 null",
-  },
-  {
-    // 旧格式落盘：`better-session` 的读视图要把**历史 JSON 产物**（v3 及更早，字段名/形状与当前不同）
-    // 读成当前的 `SessionHeader` / `SessionEvent[]`。另一头是**盘上已经存在的字节**，不是本仓能重写的域对象。
-    // 为什么不能靠迁移解决：迁移链（`@deepseek-ai/dsh-session-format-*`）只在**导入/升级**时跑，且要求整份
-    // 产物过严格校验——读路径要处理的是「不保证过校验的旧文件」（用户机器上的存量），只能就地按结构收窄。
-    match: /(^|[\\/])src[\\/]data[\\/]store[\\/]read-view[\\/]legacy\.ts$/u,
-    reason:
-      "旧格式落盘：另一头是 v3 及更早的 JSON 产物（旧字段/旧形状 → 当前 SessionHeader / SessionEvent[]）",
-  },
-  {
-    // 本仓 `Context` ↔ cordis `Context` 的**类型面**差异：`@deepseek-ai/cordis` 与
-    // `vendor/deepseek-harness/vendor/cordis` 在 tsc program 里是两个模块实例，前者缺
-    // `events.ts` / `fiber.ts` 的模块增强（`set` / `accessor` / `mixin` / `fiber` 那 9 个成员）。
-    // 另一头是上游 `Context` 的类型；运行期是同一个对象。只在 spec 里做一次收窄（生产侧归 zephyr 域）。
-    // **精确到文件**，不用 `src/__tests__/**` 通配：那条通配会把全仓所有测试文件的 `as unknown as`
-    // 一起放行（review 抓到过——测试域基线 168→102 的降幅大部分是它吞掉的，不是真收干净）。
-    // 只有这两个文件里那 5 处是真的「本仓 `Context` ↔ cordis `Context`」的类型面差异。
-    match:
-      /(^|[/])zephyr[/]zephyr[/]src[/](__tests__[/]scoped-rows|compat[/]__tests__[/]from-cordis)\.spec\.ts$/u,
-    reason: "cordis Context 的两个模块实例：类型面差异（增强未加载），运行期同一对象",
-  },
-  {
-    // 契约的返回面是**两半共用上界**（`Reply<T> = T | RemoteResultWire<T>`：宿主回裸值、客户端回 `Remote`
-    // 封装），而上游的 `ClientWorkspaceModel` 只认客户端那一半。这一处是两者相接的唯一点。
-    match: /(^|[/])dsh-workspace[/]src[/]ui[/]workspace-controller\.service\.ts$/u,
-    reason: "契约上界 → 客户端形态：`Reply<T>` 收窄到 `RemoteResult`（两半共用的声明只能写上界）",
-  },
-];
-
-/**
- * 这条 `as unknown as` 所在文件是不是边界桥。
- * @param file 文件路径（可含任意前缀：只匹配 `src/` 之后那一段）。
- * @returns 桥的理由；不在白名单则 `undefined`。
- */
-export function bridgeReason(file: string): string | undefined {
-  for (const bridge of BRIDGES) if (bridge.match.test(file)) return bridge.reason;
-  return undefined;
+export function isUpstreamSpecifier(specifier: string): boolean {
+  return specifier.startsWith("@deepseek-ai/") && specifier.length > "@deepseek-ai/".length;
 }
 
-/** 上游包根说明符：`@deepseek-ai/<name>`（带子路径的不算——判据只看包根）。 */
-export function isUpstreamPackageRoot(specifier: string): boolean {
-  return /^@deepseek-ai\/[^/]+$/u.test(specifier);
-}
-
-// ── 上游包唯一化（`summarize.ts` 的 `conflicts`）的 owner 口径
+// ── 上游包的两条判据：**唯一化**（谁承载）与**非承载者不许直连上游**（谁能直接用）。
 //
-// **只有值导入方才算 owner**：
+// **① 唯一化**（`summarize.ts` 的 `conflicts`）：一个上游包的一个**面**，在本仓只许**一个**包导入它。
+//    任何导入都算**（`import type` / `export type` 也算）：类型边同样建立「谁负责这个面」的耦合，
+//    而且 `@deepseek-ai/dsh-llm` 曾被八个包 import、其中七个只借类型 —— 那是后端代码溜进前端的通道。
 //
-//   import { ClientSessions } from "@deepseek-ai/dsh-api-session-controller/src/client/…";  // owner
-//   import type { ISessions } from "@deepseek-ai/dsh-api-session-controller/client";        // 不算
+//      import { ClientSessions } from "@deepseek-ai/dsh-api-session-controller/src/client/…";  // 算
+//      import type { ISessions } from "@deepseek-ai/dsh-api-session-controller/client";        // 也算
 //
-// 为什么 `import type` 不算：这条判据问的是「上游的这个面在本仓由谁**装**」——面里的运行时绑定
-// （插件类、服务、`TYPERT_REMOTE` 常量、`provide` 行）只能有一份；两个包各装一份就是两条会各自漂的
-// 实现路线，那才是要挡的「两个 owner」。类型导入只借形状：不建绑定、不进产物、同一个形状谁都能借。
-// `dsh-session` / `dsh-skill` 都只 `import type` 会话控制器的类型，它们是**消费者**，不是第二个 owner。
+// **② 非承载者不许直连上游**（`summarize.ts` 的 `carrierOfFace` + `bypasses`）：某个上游**面**一旦有了
+//    本仓承载者（那个面的唯一导入方），**其他包一律不许再直接 import 那个面——`import type` 也算**。
+//    消费方只能从承载者的出口取：类型走 `@morlay/<承载包>/contract`（或 `/endpoint`），值走
+//    `@morlay/<承载包>`（包根 = 宿主值面）。
 //
-// 把类型消费者算成 owner，唯一的解法就是删掉那份类型引用——判据把好写法逼成更差的写法，那是判据
-// 自己的缺陷。所以计数只认值边：静态导入里的值位置（`package-audit.ts` 的 `valueStatic`）、动态导入、
-// 运行期字面量（descriptor 里那类说明符字符串）。
+//    与「唯一化」不是同一件事，两条都要：
+//    - 唯一化按 `pkg#面` 计数 —— **两个人抢同一个面**才红；
+//    - 这条判「面已有主、第三个包还直接 import」—— 哪怕桶里一直只有它一个人（「我只是路过来看一眼」）。
+//    盲区在**写法**：同一个面写成 `P/src/client/x.ts` 就换了个桶，所以源码子路径先按
+//    `upstreamFaceOfSource` 归到面上再判（`dsh-conversation` 绕过 `dsh-session` 就是这么发生的）。
+//
+//    为什么类型边也禁：`import type` 不产生运行期依赖，但它建立的是对上游包的**认知耦合**——
+//    「谁负责这个上游面」变模糊，上游形状一变所有只借类型的包跟着动，那正是后端代码顺着类型边溜进前端的
+//    通道（`@deepseek-ai/dsh-llm` 曾被八个包 import，其中七个只借类型）。
+//
+//    例外只有三类：**承载者自己**（`dsh-agent` 引 `@deepseek-ai/dsh-llm` 是它的本职）、**声明面**
+//    `pkg/remote`（`TYPERT_REMOTE` 是交出去装的多值令牌，多处挂载是设计，见 `UPSTREAM_SHARED_FACES`）、
+//    以及**框架层**（`isFrameworkGroup`：直连上游源码是它的复用方式，见下 ③）。
+//    纯 util 上游包没有面，也就没有承载者，不在两条判据的计数里（见 `UPSTREAM_UTIL_PACKAGES`）。
+//
+// **③ 按层**：上面两条是「上层怎么复用上游」的判据；框架层（`zephyr`）走的是另一条口径——直连
+//    `@deepseek-ai/*/src/*` 源码子路径，且不引上层包。两套并行的理由与判据见下「上游复用的两条口径」。
 
 /**
  * 唯一化判据的豁免：**没有面的纯 util 上游包**（多个消费者是设计，不是「两个 owner」）。
@@ -282,76 +227,235 @@ export function isSharedUpstreamFace(face: string): boolean {
   return UPSTREAM_SHARED_FACES.has(face);
 }
 
-/**
- * 契约面允许的上游**值边**白名单（`import type` / `export type` 在调用方就已排除，不进这里）。
- *
- * 现在是**空的**：判据 6 的 56 条一条都还没收敛，先出报告。要放行哪条先在这里登记说明符。
- */
-export const CONTRACT_VALUE_EDGE_ALLOWLIST: readonly string[] = [];
+// ── 上游复用的两条口径：**按层**（框架层直连源码 / 能力层与扩展层走本地 owner 出口）。
+//
+// 用户口径原话：「框架侧复用走源码上游 `src/*`，不直接引用上游公开实现」。
+//
+// | 层 | 复用上游的方式 |
+// | --- | --- |
+// | 框架层（`zephyr`） | 直连 `@deepseek-ai/*/src/*`（源码子路径）：只取需要的符号，不引上游公开实现（包根出口，会拖它的运行期依赖），也不引上层包（架构倒置） |
+// | 能力层 / 扩展层（`agent*` / `agent-ex*`） | 从上游面的**本地 owner** 出口取：`@morlay/<owner>`（值）/ `/contract`（类型）/ `/endpoint`（两端共用词汇） |
+//
+// **两套并行不是例外，是同一设计意图的两面**：框架层的定位就是「直连上游、组装能力」，所以它
+// ① 在唯一化里**不进红名单**（同一个上游面被本层多个包共用是设计，见 `packages/zephyr/AGENTS.md` 判据④），
+//    但仍算占面的人（上层再直连同一个面就红）；
+// ② 直连 `/src/*` 无条件允许（不看上游有没有出口面）——它就是这条口径的受益者；
+// ③ 反过来**不许**引上层包（`@morlay/dsh-*` / `@morlay/agent-*` 这类）：那是架构倒置，比值边严重。
+// 上层包反过来做：不直连上游源码面（`/src/*` 只在上游没给出口面时才允许），一律从本地 owner 的出口取。
+//
+// 判据的实现：`summarize.ts` 的 `conflicts`（按 `report.group` 判层）、`carrierOfFace` + `bypasses`（非承载者直连）与 `inversions`（层方向）。
 
 /**
- * 契约面这条上游值边是否放行。
- * @param specifier 说明符原文（如 `@deepseek-ai/dsh-llm`）。
+ * 框架层的组名（`packages/<组>/<包>`）：**目录就是层的 truth**，不按包名前缀硬编码。
+ *
+ * 只有 `zephyr`：`packages/zephyr/{zephyr,zephyr-app,zephyr-ui,zephyr-dev,zephyr-cli,zephyr-rdb}`。
+ * `zephyr-desktop` 是桌面壳（框架层的上层消费方，见 `packages/zephyr/AGENTS.md` 第 4 行）。
  */
-export function isAllowedContractValueEdge(specifier: string): boolean {
-  return CONTRACT_VALUE_EDGE_ALLOWLIST.includes(specifier);
+export const FRAMEWORK_GROUPS: readonly string[] = ["zephyr"];
+
+/**
+ * 这个组是不是框架层。
+ * @param group 组名（`packages/<组>` 的末段）。
+ */
+export function isFrameworkGroup(group: string): boolean {
+  return FRAMEWORK_GROUPS.includes(group);
 }
 
 /**
- * 类型纪律判据的**存量基线**（过渡：收敛后删，改回 0 容忍）。
+ * 上层：能力层 / 扩展层 / bundle 层（框架层**不许**引这三个组的包）。
  *
- * 为什么要有：这几条的存量是**已接受的债**（当前：契约面值边 56 处；白名单外双断言 85 处，
- * 另有**测试域**同一判据 237 处记在 `"double-assertion-test"`），0 容忍会把 `just audit` 长期弄红，
- * 判据就没人看了。基线只挡**增量**——超出才红，等于打印当前数，低于提示下调。
- *
- * 删基线的判据：`just audit` 打出来的当前数降到 0（T5 清完契约面值边、T4 清完双断言），
- * 然后删掉这里的常量与 `summarize.ts` 的 `reportAgainstBaseline`，判据改回 `report()` 的 0 容忍。
+ * 口径与 `deploy-values.ts` 的「上层三层」一致（那里也是这三组）；`boot`（`dsh-oxc-node` 这个 TS
+ * 运行时入口）不在其中——它是框架的命令行/桌面壳自己的加载器，不属于任何域。
  */
-export const TYPE_DISCIPLINE_BASELINE = {
-  /** 契约 / 端点面的上游包根值边（T5 收敛）。 */
-  "contract-value-edge": 56,
-  /**
-   * 边界桥白名单外的 `as unknown as`（T4 收敛）。
-   *
-   * 168 已扣掉 desktop 壳 `src/app.ts` 的 4 处 Electron 边界桥（Electron 内置模块 / 进程对象 /
-   * IPC 参数没有本仓类型面，见 `BRIDGES` 最后一条）——那 4 处此前计在 172 里，进白名单后随之下调。
-   * 阶段 2 又下调 8 处：`dsh-session/src/testing/log.ts` 的会话事件夹具用品牌构造器装成了合法事件
-   * （那一份在 `src/testing/` 下，算**生产面**）。
-   */
-  "double-assertion": 65,
-  /**
-   * **测试域**（`__tests__/**`）的同一条双断言判据：只降不升。
-   *
-   * 为什么单独一条：测试域的存量（实测 284 处）接近生产面（144 处）的两倍，两边合成一条时
-   * 生产面的增量会被测试域的噪声淹掉，生产面那条「只挡增量」也就失效了。分成两条之后：生产面是
-   * **硬门禁**（红就是红），测试域只挡增量、跟着每个阶段**逐档下调**。
-   *
-   * 边界桥白名单对两边同样适用（`bridgeReason()` 先于分类判）：另一头是外部形状（cordis Context /
-   * SQL 行 / 上游私有内存）的断言在测试里也是正当的，不因为它落在 `__tests__` 里就变成可以随便写。
-   */
-  // 170 是**收紧白名单之后**的真实数：原来的 `src/__tests__/**` 通配吞掉了 68 处（review 抓到的），
-  // 它们本来就是各包测试域的存量，不是「本仓 Context ↔ cordis Context」那一类边界桥。
-  // 白名单只留 `zephyr` 的两个装配 spec（那 5 处才是真的类型面差异）。
-  "double-assertion-test": 170,
-} as const;
-
-/** 当前数与基线比出来的三种结果。 */
-export type BaselineVerdict = "ok" | "regressed" | "improvable";
+export const UPPER_LAYER_GROUPS: readonly string[] = ["agent", "agent-ex", "dsh-bundle"];
 
 /**
- * 当前数与基线比。
- * @param current 当前数。
- * @param baseline 基线（存量债的数）。
- * @returns `regressed` 超出基线（判据红）；`improvable` 低于基线（可以下调）；`ok` 正好。
+ * 这个组是不是上层（能力层 / 扩展层 / bundle 层）。
+ * @param group 组名（`packages/<组>` 的末段）。
  */
-export function baselineVerdict(current: number, baseline: number): BaselineVerdict {
-  if (current > baseline) return "regressed";
-  if (current < baseline) return "improvable";
-  return "ok";
+export function isUpperLayerGroup(group: string): boolean {
+  return UPPER_LAYER_GROUPS.includes(group);
+}
+
+/**
+ * 是不是上游的**源码子路径**说明符（`@deepseek-ai/<包>/src/<文件>`）。
+ *
+ * 这条是「框架层直连上游」的唯一形态：`/src/*` 不经过上游的出口面（包根 / `/types` / `/client`），
+ * 只取那个文件里的符号，不拖它的运行期依赖。
+ * @param specifier 说明符原文（也可以是唯一化的桶名——`/src/*` 的桶名就是完整说明符）。
+ */
+export function isUpstreamSourceSpecifier(specifier: string): boolean {
+  return isUpstreamSpecifier(specifier) && specifier.split("/")[2] === "src";
+}
+
+/**
+ * `/src/*` 源码子路径的复用**是否允许**（按层）。
+ *
+ * - 框架组：无条件允许（它是这条口径的受益者）；
+ * - 其他组：只在上游没给出口面时允许——直连源码是唯一写法。
+ * @param input 导入方所在组、上游给没给出口面（`summarize.ts` 的 `isSourceOnlyUpstream`）。
+ */
+export function isSourceReuseAllowed(input: {
+  readonly group: string;
+  readonly upstreamHasExportFace: boolean;
+}): boolean {
+  return isFrameworkGroup(input.group) || !input.upstreamHasExportFace;
+}
+
+/**
+ * 上游 `src/` 下**按面开目录**的那几个目录名（`src/client/**` 属 client 面…）。
+ *
+ * 用途：把源码子路径归到它的**面**上——`@deepseek-ai/P/src/client/sessions/service.ts` 拿到的是
+ * `P#client` 那个面，与 `@deepseek-ai/P/client` 是同一件事的两种写法。判「非承载者直连」时两种写法要
+ * 算到同一个面上，否则源码子路径就是唯一化的盲区（`dsh-conversation` 就这么绕过 `dsh-session`）。
+ */
+export const UPSTREAM_SOURCE_FACES: readonly string[] = ["client", "server", "types", "remote", "contract", "endpoint"];
+
+/**
+ * 源码子路径归到哪个面：`src/<面>/**` → 那个面；其余（`src/index.ts` / `src/brand.ts` / `src/commands.ts`）
+ * → 包根面 `host`。
+ * @param file 说明符里 `src/` 之后的相对路径（`client/sessions/service.ts`、`brand.ts`）。
+ */
+export function upstreamFaceOfSource(file: string): string {
+  const head = file.split("/")[0] ?? "";
+  const face = head.replace(/\.\w+$/u, "");
+  return UPSTREAM_SOURCE_FACES.includes(face) ? face : "host";
+}
+
+/**
+ * 架构倒置：框架层的包引了上层的包。
+ *
+ * 比「上游值边」严重：值边是「多装一份运行时」，倒置是**依赖方向反了**——框架层认识域之后，
+ * 它就成了那一个域的框架，其他域装不进来（`packages/zephyr/AGENTS.md` 红线①）。
+ * @param input 导入方所在组、被引包所在组。
+ */
+export function isArchitectureInversion(input: {
+  readonly fromGroup: string;
+  readonly toGroup: string;
+}): boolean {
+  return isFrameworkGroup(input.fromGroup) && isUpperLayerGroup(input.toGroup);
+}
+
+// ── 契约 / 端点面的上游值边：**零容忍，没有豁免表**。
+//
+// 这两面两端共用：一出现上游值边，引它的每个消费方（含浏览器半）都多一份上游运行时。所以判据就是
+// 「不许有」，判据在 `package-audit.ts` 的 A / B 两段，一次跑完全部命中，不早退、不设数字基线。
+//
+// **该由谁来提供那个值**（三条腿，都不是豁免）：
+//   ① 品牌铸造（`SessionId` / `SessionSeq` / `SessionLogOffset` / `ToolCallId` / `MessageId`…）——
+//      消费方直连上游 `brand.ts` 子路径（那个文件只 `import type`，纯前端安全）；
+//   ② 纯函数 / 错误类 / 常量 / 服务基类——搬包根（宿主值面）：宿主侧从 `@morlay/<pkg>` 取；
+//      契约 / 端点面只 `import type`（服务基类还要配 `AssertCoveredStrict` 守卫）；
+//   ③ 契约面自己要用的令牌 / 字符串 key——契约面**自声明**，再用
+//      `AssertTrue<Equal<typeof X, typeof import("…")["X"]>>` 把它钉到上游同名常量上。
+//
+// 反例（曾经的漏洞，也是「为什么不能有表」）：`@deepseek-ai/dsh-llm/remote` 曾被 `dsh-agent` 的端点
+// barrel 转出，引那个 barrel 的浏览器半被动拖进 llm 的 zod 表。
+
+// ── 端点面的静态闭包（判据 A）：从 `src/endpoint/**` 出发，跟着 `./` 与 `../contract/**` 走一遍
+//
+// 判据：这条闭包里**不许出现上游值边**（`@deepseek-ai/*`，含子路径与 `export … from`）。
+//
+// **只算值边**：`import type` / `export type` 不建绑定、不进产物（`llm.endpoint.ts` 里
+// `import type { LlmRuntime } from "@deepseek-ai/dsh-llm"` 是正当的——它只要形状），口径与判据 B 一致。
+//
+// **没有例外**：品牌铸造与纯函数在别处给（见上面「该由谁来提供那个值」的三条腿）。
+//
+// 为什么闭包而不是只看文件本身：端点 barrel 转出的一样东西，会被**引这个 barrel 的每个模块**继承。
+// `dsh-agent` 的 `endpoint/index.ts` 曾写 `export { TYPERT_REMOTE as LLM_REMOTE } from
+// "@deepseek-ai/dsh-llm/remote"`：那个文件本身只多了一行，但每个引 `@morlay/dsh-agent/endpoint` 的
+// 客户端（含只做 subagents 转发的那个）静态闭包里都多了 llm 的一整套运行时。
+//
+// `src/ui/**` 同样可以有上游值边（`llm.endpoint.client.ts` 挂上游 `TYPERT_REMOTE` 是设计，且**唯一**
+// 该挂的地方）；所以「ui 闭包里不许有上游」不是判据——那是实现细节，会随挂载方式漂。
+
+// ── 面入口纪律（判据 A2）：`ui` 与 `endpoint` 两个面能引到的东西，会被**每个消费方**继承
+//
+// `@morlay/<包>/endpoint` 被客户端引一次，那条链上的每个文件都成了浏览器闭包的一部分；`src/ui/**`
+// 同理（它是 `./ui` 出口）。所以这两个面里有一条无条件的硬规则：
+//
+//   **不许够到包根**——`from "../index.ts"`（`src/index.ts*`）与 `from "@morlay/<本包>"` 都是。
+//
+// 包根是**宿主桶**（root → server / web）：够到它等于把宿主侧整桶拉进浏览器半。要共享什么都有一份
+// 该走的东西——面内 `./` 与**包出口** `@morlay/<本包>/contract`（自引到子出口是合规的，那正是「走出口」
+// 的样子；`/server`、`/ui` 这些**别的**子出口不行——那是把宿主桶或浏览器桶整个拉进来）。
+//
+// **面外的一切都要判**（`../contract/**`、`../endpoint/**`、`../server/**`、包根）：相对路径够兄弟目录等于
+// 把「面」退化成目录结构，改文件布局就破对外契约；`../contract/**` 尤其要判——它让同包不同出口的产物里
+// 各内联一份契约类/令牌（多份实例，令牌身份对不上）。走出口才能把共享的那一份收在发布面里。
+//
+// 判据为什么该这么严：`ui` 面直连 `../endpoint/**` 等于把端点面的实现（含它转出的上游令牌）直接并进
+// 浏览器半，而不是走出口；出口是发布面的一部分，改文件布局不会破对外契约。
+
+/**
+ * 受面入口纪律约束的面（`src/<面>/`）：`ui` / `client`（浏览器半）、`endpoint` / `contract`（两端共用面）。
+ *
+ * 四个面都是**入口面**：它们引到的东西会被每个消费方继承（`@morlay/<包>/endpoint` 被客户端引一次，
+ * 那条链上每个文件都进浏览器闭包）。所以这四个面里不许用相对路径够兄弟目录，一律走包出口
+ * `@morlay/<本包>/contract`。
+ */
+export const CONTRACT_ONLY_FACES = ["ui", "client", "endpoint", "contract"] as const;
+
+/**
+ * 这个文件落在哪个受约束的面里。
+ * @param file 文件路径（Windows 分隔符也认）。
+ * @returns 面名；不在 `src/{ui,client,endpoint,contract}/` 里则 `undefined`。
+ */
+export function contractOnlyFaceOf(file: string): (typeof CONTRACT_ONLY_FACES)[number] | undefined {
+  const normalized = file.split("\\").join("/");
+  return CONTRACT_ONLY_FACES.find(
+    (face) =>
+      normalized.includes("/src/" + face + "/") || normalized.startsWith("src/" + face + "/"),
+  );
+}
+
+// ── 面矩阵（判据 `面边界` 的唯一 truth）：哪一面可以相对引哪一面。
+//
+// 出处（规则不自己编）：
+// - `packages/zephyr/zephyr/.agents/standards/how-to-write.md:11-17`（目录布局：`contract` / `server` /
+//   `endpoint` / 包根各放什么）；
+// - `.agents/standards/ui-module.md:12`（「`ui→host` 与 `server→ui` 为零」）、`:31`（`ui` 不引包根：
+//   包根聚合了宿主实现）、`:52-57`（`endpoint` 是**两端共用的契约**，无实现）——所以 `ui` 引 `endpoint` 合法；
+// - 用户裁决：`server` 可以够包根（`*.provide.ts` 装配 root 的服务实现）；`ui` 可以用 `contract` 与 `endpoint`。
+//
+// 读法：行是**从**，列是**到**；表里没有的组合就是违规。
+//
+// | 从 ＼ 到   | 面内 `./` | `../contract` | `../endpoint` | `../server` | 包根 |
+// | --------- | -------- | ------------- | ------------- | ----------- | ---- |
+// | `ui`      | ✓       | ✓            | ✓            | ✗          | ✗   |
+// | `client`  | ✓       | ✓            | ✓            | ✗          | ✗   |
+// | `compat`  | ✓       | ✓            | ✓            | ✗          | ✗   |
+// | `endpoint`| ✓       | ✓            | ✓            | ✗          | ✗   |
+// | `contract`| ✓       | ✓            | ✗            | ✗          | ✗   |
+// | `server`  | ✓       | ✓            | ✓            | ✓          | ✓   |
+// | 包根      | ✓       | ✓            | ✓            | ✓          | —   |
+//
+// 豁免（理由见下）：`__tests__/**` 与 `src/testing/**`（「装整应用」是它们的职能）；`exports` 指向的
+// 出口文件（它**就是**收拢共享契约的地方，判它等于判「不该开出口」）。
+export const FACE_EDGES: ReadonlyMap<string, readonly string[]> = new Map([
+  ["ui", ["ui", "contract", "endpoint"]],
+  ["client", ["client", "contract", "endpoint"]],
+  ["compat", ["compat", "contract", "endpoint"]],
+  ["endpoint", ["endpoint", "contract"]],
+  ["contract", ["contract"]],
+  ["server", ["server", "contract", "endpoint", "root"]],
+  // 包根是**门面**：它按 `exports` 把各面转出去，所以它可以引任何面（它不在「面」的约束里）。
+  ["root", ["root", "ui", "client", "compat", "endpoint", "contract", "server", "testing"]],
+]);
+
+/**
+ * 这一条「从某面到某面」的相对引用违不违规（查 {@link FACE_EDGES}）。
+ * @param from 源面名（`ui` / `client` / `compat` / `endpoint` / `contract` / `server` / `root`）。
+ * @param to 目标面名（同上；`root` 表示包根）。
+ * @returns 是否违规。
+ */
+export function isForbiddenFaceEdge(from: string, to: string): boolean {
+  const allowed = FACE_EDGES.get(from);
+  if (allowed === undefined) return false;
+  return !allowed.includes(to);
 }
 
 // ── 子入口面（`src/compat/**`、`src/testing/**` …）的相对导入纪律
-//
 // 子入口面是包的**子出口**：对外是一层门面，对内不该伸手进兄弟目录。所以这些面里只许 `./` 与
 // 包名/出口，跨目录的 `../` 一律禁——否则"面"退化成目录结构的一部分，改文件布局就破面向外契约。
 
@@ -397,7 +501,7 @@ export function isParentSpecifier(specifier: string): boolean {
 }
 
 /**
- * 子入口面纪律（`SUBENTRY_BASELINE["parent-import"]`）的豁免：测试目录与**发布出去的测试装配面**。
+ * 子入口面纪律（`summarize.ts` 的那条）的豁免：测试目录与**发布出去的测试装配面**。
  *
  * 两类同一个理由——**它们的职能就是装整应用**：
  *
@@ -410,8 +514,8 @@ export function isParentSpecifier(specifier: string): boolean {
  * 实现只在包根那一桶里，走包出口就只能引 `@morlay/<包>` 本身——那才真把宿主桶（root → server / web）
  * 变成 `./testing` 出口的运行期边，而 `./testing` 是这个包**发出去的**面，一引包根就把它的产物绑在宿主侧。
  *
- * 口径与 `isTestPath` **分开**：`src/testing/**` 仍然是生产面（双断言、面边界、扩展边界照判——那里装
- * 整应用不等于可以随手双断言）。只有这条「面不许跨面」的纪律豁免它，理由只对这一条成立。
+ * 口径与 `isTestPath` **分开**：`src/testing/**` 仍然是生产面（面边界、扩展边界照判——那里装整应用
+ * 不等于可以让面互相伸手）。只有这条「面不许跨面」的纪律豁免它，理由只对这一条成立。
  * @param file 文件路径（Windows 分隔符也认）。
  */
 export function isSubentryDisciplineExempt(file: string): boolean {
@@ -419,56 +523,295 @@ export function isSubentryDisciplineExempt(file: string): boolean {
   return /(^|[\\/])src[\\/]testing[\\/]/u.test(file);
 }
 
-/**
- * 子入口面相对导入的**存量基线**（过渡：收敛后删，改回 0 容忍）。
- *
- * 数的是五个子入口面（`ui` / `client` / `server` / `compat` / `testing`）里业务代码**跨面**相对导入的处数
- * （`../` 解析后落在同一个 `src/<面>/` 之外的；面内的 `../` 不算）。大户是 `ui` → `../contract/`、
- * `server` → `../contract/` 这类「够兄弟目录」的写法，以及 `client/typert/typert.service.ts` 要实现的实例
- * （`LocalRemote` 就是典型：它 `inject(RemoteHandlers)` 且 `extend Remote`，天然把实现面拖进 `client` 出口）。
- *
- * **两类不在这 113 里**（判据见上面 `isSubentryDisciplineExempt`）：`__tests__/**` 与 `src/testing/**`
- * ——它们装整应用是职能。之前 `src/testing/**` 那 19 处记在这条基线里（127 里的大头），是口径分叉：
- * 同一条理由（「装整应用是正当的」）已经给 `__tests__` 用了，发布形态的 `./testing` 面不该另算。
- *
- * 先把这笔债记下来、只挡增量；清到 0 时删掉这条常量与 `summarize.ts` 的对应判据，改回 0 容忍。
- *
- * **改数字前先分清「新增」与「既有族」**：之前两次把基线定低（144 / 146）都是因为测在了别人改动的
- * 中间态。定法只有一条：先改豁免/判据，再让 `just audit` 自己报出当前数，照那个数下调。
- */
-export const SUBENTRY_BASELINE = {
-  /** 子入口面里**跨出面**的相对导入（`__tests__` 与 `src/testing/**` 豁免；面内 `../` 不算）。 */
-  "parent-import": 113,
-} as const;
 // ── 端点认领差集（`remote-claims.ts` 的规则面）
 //
 // 判据：客户端会调的每个 remote 组，宿主侧必须有认领者，且该认领者所在的行必须出现在应用的装配清单里。
 // 组名级——只抓「整个组没认领」（浏览器侧 404 的形态）；「组在但某方法没实现」由各包的闭环判据守。
 
-/**
- * 档位：`report` 只打印差集、不计失败；`gate` 计入退出码。
- *
- * 上线两档：先 `report` 跑一轮、把差集逐条归档（真缺 → 修装配；假阳性 → 进下面的豁免并写清解析缺口），
- * 归档完把这里改成 `"gate"`。**不用数值基线**：这条判据的正确值是 0，基线会把「一直差 3 个」合法化。
- */
-export const REMOTE_CLAIM_MODE: "report" | "gate" = "gate";
+// ── **没有豁免表**：这条判据的正确值是 0，差集里的每一项都要么补解析、要么修装配。
+//
+// 之前这里有 4 条具名豁免（`$events` / `remote.mux` / `sessionReferenceResolver` / `sessionStatus`）。
+// 前两条是**过期登记**：它们各自有 route 认领，差集里根本不会出现；后两条是**解析缺口**——认领者是
+// 上游插件自带的 `@Remote` 方法，我们的行只 `fromCordis` 挂住那个上游类。缺口补在解析侧：
+// `remote-claims.ts` 现在把「行挂载了上游类」本身记成一条认领（`kind: "mount"`），组名由汇总器从
+// 上游那个包声明的 namespace 解析。**缺口不是豁免理由**。
+
+// ── 前后端友好（契约 / 端点面）：这两面两端共用，出现「前端装不了」的东西就是把宿主拖进浏览器。
+//
+// 这一节是「**前后端友好**」的可执行定义：契约 / 端点面里出现下面两类就红。为什么它比「值边」更本质——
+// 值边只判上游包里有什么，这两条判的是**这一面自己贴了什么**：一个 `node:fs` 的 `import type` 就足以
+// 说明这个面在设计上依赖宿主，前端拿到的那份 d.ts 也就跟着废了。
 
 /**
- * 豁免清单：**确认不归静态判据管**的组，每条必须写理由（`组名 → 理由`）。
+ * 是不是 `node:` 内置模块（`node:fs` / `node:crypto` …，**含 `import type` 形态**）。
  *
- * 只有两类该进这里：① 上游内部频道，不是可调的 remote 方法；② 挂载点只在运行期（按 scope 装配、
- * 上游插件在自己的 `ctx.plugin(...)` 里挂的行），静态看不到。**解析缺口不算豁免理由**——
- * 那要补解析，或者进 `remoteUnknownSources` 告警。
+ * 为什么类型形态也红：类型面里出现 `node:`，说明这一面设计上就贴了宿主（前端没有那份 d.ts）。
+ * @param specifier 说明符原文。
  */
-export const REMOTE_CLAIM_EXEMPT: ReadonlyMap<string, string> = new Map([
-  ["$events", "上游内部频道（`$events/result` 是转发事件的结算口，不是可调方法）"],
-  ["remote.mux", "`/api/remote.mux` 是 WebSocket upgrade 载体，不是 unary 端点"],
-  [
-    "sessionReferenceResolver",
-    "认领者是上游 `dsh-session-reference` 插件自带的 `@Remote('candidates')`：我们的行只 `fromCordis` 挂它，源码里没有 `registerRemoteGroup` 行（设计如此，不是解析缺口）",
-  ],
-  [
-    "sessionStatus",
-    "认领者是上游 `SessionStatusService` 自带的 `sessionStatus/*`：我们的行只做准入与转发（同上）",
-  ],
-]);
+export function isNodeBuiltinSpecifier(specifier: string): boolean {
+  return specifier.startsWith("node:");
+}
+
+/**
+ * 后端专属的上游包前缀：它们只有宿主侧能装（子进程 / 原生模块 / 执行器 / cordis 运行期）。
+ *
+ * **新增后端专属包时要补进这张单子**。判据按前缀匹配（`<prefix>`、`<prefix>/*`、`<prefix>-*`），
+ * 所以 `dsh-subprocess-local` / `dsh-shell-env` / `cordis-plugin-*` 都被这里的三条覆盖。
+ * 类型形态不单独拦：这些包一旦在类型面引到 `node:`，闭包里就出现 `node:`，由 {@link isNodeBuiltinSpecifier} 当场红。
+ */
+export const BACKEND_ONLY_UPSTREAM_PREFIXES: readonly string[] = [
+  "@deepseek-ai/dsh-subprocess",
+  "@deepseek-ai/dsh-native",
+  "@deepseek-ai/dsh-shell",
+  "@deepseek-ai/cordis",
+];
+
+/**
+ * 是不是后端专属的上游包（**运行期形态**出现在契约 / 端点面上即红）。
+ * @param specifier 说明符原文。
+ */
+export function isBackendOnlyUpstreamSpecifier(specifier: string): boolean {
+  return BACKEND_ONLY_UPSTREAM_PREFIXES.some(
+    (prefix) =>
+      specifier === prefix ||
+      specifier.startsWith(prefix + "/") ||
+      specifier.startsWith(prefix + "-"),
+  );
+}
+
+// ── 引上游必须有类型守卫（契约面）：`abstract class` 投影上游服务时，光有 import 不算对齐。
+//
+// 守卫生效的三种写法，取任一即可：
+//   `AssertCoveredStrict<上游, 我们>`（上游每个成员都要有对应项——**双向对齐**的那一半）
+//   `AssertWireFace<…>`（wire 面：形参与返回双向）
+//   `implements <上游接口>`（**单向**：我们的类满足上游那个位置；它看不见「上游多了一个成员」）。
+//
+// 所以：依赖双向对齐的契约（成员集合本身就是契约、或令牌要被上游当实现注入）必须另有 `AssertCoveredStrict`；
+// 只是「能塞进上游那个位置」的，`implements` 够。
+//
+// **守卫按类核**：一个文件里常有好几个投影类，其中一条 `AssertCoveredStrict<上游, A>` 只对 A 生效——
+// 「文件里有守卫」就放行整份文件的话，新加的第三个类会静默通过（这就是「文件级短路」，已删）。
+
+/**
+ * 「投影」用法的记号：拿上游符号做投影 / 索引 / 实现（`Parameters<上游[…]`、`ReturnType<上游[…]`、
+ * `上游["method"]`、`typeof 上游`）。
+ *
+ * **只在签名里当类型用**（`attach(sessionId: SessionId)`）不算投影：上游没有对应的服务，那一面是本仓自有的
+ * 端口（`dsh-session` 的 `SessionWorkspace` 就是），给它套 `AssertCoveredStrict` 反而是错的抽象。
+ * @param local 上游 import 的本地名。
+ */
+function projectionPatternOf(local: string): RegExp {
+  return new RegExp(
+    "Parameters<\\s*" +
+      local +
+      "\\[|ReturnType<\\s*" +
+      local +
+      "\\[|\\b" +
+      local +
+      "\\[\\s*['\"]|typeof\\s+" +
+      local +
+      "\\b",
+    "u",
+  );
+}
+
+/**
+ * 这个类自己的守卫在不在：`AssertCoveredStrict<上游, 类名>` / `AssertWireFace<…, 类名>`，
+ * 或 `class 类名 implements 上游`。
+ * @param text 文件原文。
+ * @param name 类名。
+ * @param upstreamLocals 上游 import 的本地名。
+ * @returns 有没有守卫。
+ */
+function guardedClassOf(text: string, name: string, upstreamLocals: ReadonlySet<string>): boolean {
+  // 实参里可能有嵌套尖括号（`AssertCoveredStrict<Omit<ToolRuntime, "registrations">, ToolRegistry>`）：
+  // 所以按「窗口内出现类名」判，而不是 `[^>]*`。
+  const asserted = new RegExp(
+    "Assert(?:CoveredStrict|WireFace)<[\\s\\S]{0,200}?\\b" + name + "\\b",
+    "u",
+  ).test(text);
+  if (asserted) return true;
+  const implemented = new RegExp("class\\s+" + name + "\\b[^{]*\\bimplements\\b[^{]*\\b", "u").exec(
+    text,
+  );
+  const clause = implemented?.[0];
+  if (clause === undefined) return false;
+  return [...upstreamLocals].some((local) => new RegExp("\\b" + local + "\\b", "u").test(clause));
+}
+
+/**
+ * 这个文件里「有成员且**投影**上游的 `abstract class`」哪些缺类型守卫（**全部**，不是第一个）。
+ *
+ * 守卫三种写法取任一（`AssertCoveredStrict<…>` / `AssertWireFace<…>` / `implements <上游接口>`）：
+ * `implements` 只算**单向**（我们的类满足上游那个位置），看不见「上游多了一个成员」；依赖双向对齐的契约
+ * （成员集合本身就是契约、或令牌要被上游当实现注入）必须另有 `AssertCoveredStrict`。
+ * 空类（`{}`）是**令牌**（服务/事件 key），不是投影；只在签名里用上游类型的自有端口也不算投影。
+ * @param text 文件原文。
+ * @param upstreamLocals 从 `@deepseek-ai/*` 引进来的**本地名**（`import { A as B }` 记 B）。
+ * @returns 缺守卫的类名（按出现顺序；不需要守卫时为空数组）。
+ */
+export function unguardedProjectionsOf(
+  text: string,
+  upstreamLocals: ReadonlySet<string>,
+): readonly string[] {
+  if (upstreamLocals.size === 0) return [];
+  const missing: string[] = [];
+  for (const match of text.matchAll(/export abstract class (\w+)[^{]*\{([\s\S]*?)\n\}/gu)) {
+    const [, name, body] = match;
+    if (name === undefined || body === undefined || body.trim() === "") continue;
+    if (guardedClassOf(text, name, upstreamLocals)) continue;
+    if ([...upstreamLocals].some((local) => projectionPatternOf(local).test(body)))
+      missing.push(name);
+  }
+  return missing;
+}
+
+// ── 判据 D：**用了但没声明**（判据 3「声明未用」的反面）
+//
+// 一个裸说明符在**对应区段**里有没有声明，取决于用它的文件是生产还是测试：
+//
+// | 来源 | 必须声明在 | 理由 |
+// | --- | --- | --- |
+// | 生产文件（`src/**`，排除 `__tests__` / `src/testing`） | `dependencies` 或 `peerDependencies` | 装发布包的人拿到的就是这两份 |
+// | 测试文件（`__tests__` / `src/testing`） | `devDependencies`（或 `dependencies`） | 只在开发期用 |
+//
+// **声明位置不对也算违规**：生产文件用一个只声明在 `devDependencies` 的包，本仓 install 后能跑（根 install
+// 装上了），用户装发布包时那个 import 解析不到。这是「本仓能跑 / 发布了就散」的典型形态。
+//
+// 这条判据为什么不设基线：它抓的是**每一处新引入的隐式依赖**。设了基线，新漏的那一条会被老的 N 条掩护掉，
+// `devDependencies` 也就重新变成「谁想加就加」的自由区。
+
+/** 判据 D 的一处引用（由包的扫描侧收集，按 `import` / `export … from` / `import()` 逐处）。 */
+export interface UseOf {
+  /** 文件路径（包内相对或绝对都行：只有「是不是测试文件」这一点被读）。 */
+  readonly file: string;
+  /** 说明符原文。 */
+  readonly specifier: string;
+  /** 1 起的行号。 */
+  readonly line: number;
+  /** 该行原文（报告里带上下文）。 */
+  readonly text: string;
+}
+
+/** 一条「用了但没声明」的结论。 */
+export interface UndeclaredUse {
+  /** 包名。 */
+  readonly name: string;
+  /** 问题措辞（缺哪一份声明、声明位置错在哪）。 */
+  readonly problem: string;
+  /** 全部证据（同一包名的多处引用）。 */
+  readonly uses: readonly UseOf[];
+}
+
+/**
+ * 这份文件是不是**测试文件**（`__tests__/**` 与 `src/testing/**`）：两者都只在开发期跑。
+ * @param file - 文件路径（Windows 分隔符也认）。
+ * @returns 是不是测试文件。
+ */
+export function isTestSource(file: string): boolean {
+  return isTestPath(file) || /(^|[\\/])src[\\/]testing[\\/]/u.test(file);
+}
+
+/**
+ * 这个说明符是不是**外部依赖**（要落到 `package.json` 的那一类）。
+ *
+ * 不判的都不产生声明义务：相对路径 / 绝对路径 / `node:` 内建 / `#` 内部导入 / 协议说明符（`virtual:` 这类
+ * 虚拟模块）/ 自引用（`@morlay/<本包>`，`keepReason` ② 的那一类——它不是外部依赖）。
+ * @param specifier - 说明符原文。
+ * @param self - 本包的包名。
+ * @returns 是不是外部依赖。
+ */
+export function isExternalSpecifier(specifier: string, self: string): boolean {
+  if (!isBareSpecifier(specifier) || specifier.includes(":")) return false;
+  return packageNameOf(specifier) !== self;
+}
+
+/**
+ * 裸说明符对应的 DefinitelyTyped 包名（`mdast` → `@types/mdast`；作用域包按 DT 的 `@types/<scope>__<name>`）。
+ * @param name - 包名（`packageNameOf` 的结果）。
+ * @returns `@types` 包名。
+ */
+function typesPackageOf(name: string): string {
+  return name.startsWith("@") ? "@types/" + name.slice(1).replace("/", "__") : "@types/" + name;
+}
+
+/**
+ * 判据 D 的结论：这些引用里哪些包名在**对应区段**缺声明。
+ *
+ * 按「包名 + 问题」合并（同一个包在十个文件里用，报告一行，证据列前几处）：判据要的是「缺哪一份声明」，
+ * 不是「缺了多少次」——按次数报会让人以为要改十处，其实只改一行 `package.json`。
+ * @param input - 本包包名、三份依赖区段、全部引用。
+ * @returns 结论（按包名排序）。
+ */
+export function undeclaredUsesOf(input: {
+  readonly self: string;
+  readonly sections: {
+    readonly dependencies: readonly string[];
+    readonly devDependencies: readonly string[];
+    readonly peerDependencies: readonly string[];
+  };
+  readonly uses: readonly UseOf[];
+}): readonly UndeclaredUse[] {
+  const { sections } = input;
+  const found = new Map<string, { name: string; problem: string; uses: UseOf[] }>();
+  for (const use of input.uses) {
+    if (!isExternalSpecifier(use.specifier, input.self)) continue;
+    const name = packageNameOf(use.specifier);
+    const declared = {
+      dependencies: sections.dependencies.includes(name),
+      devDependencies: sections.devDependencies.includes(name),
+      peerDependencies: sections.peerDependencies.includes(name),
+    };
+    // `@types/<x>` 的对应关系：这不是豁免，是 TypeScript 的解析规则本身——`@types/mdast` 声明的就是
+    // `module "mdast"`。裸说明符 `x` 没有自己的声明、但 `@types/x` 在清单里 → 不红（unified 生态的
+    // 标准写法就是 `import type { Root } from "mdast"` 只声明 `@types/mdast`，`mdast-util-*` 全这么写）。
+    // **只放行 import 侧**：`@types/x` 本身仍按「声明未用」判（`keepReason` 的 ③），不替类型包找理由。
+    // 范围只有这一条对应关系，不扩到别的包。
+    const typesDeclared = [
+      sections.dependencies,
+      sections.devDependencies,
+      sections.peerDependencies,
+    ].some((list) => list.includes(typesPackageOf(name)));
+    if (
+      typesDeclared &&
+      !declared.dependencies &&
+      !declared.devDependencies &&
+      !declared.peerDependencies
+    ) {
+      continue;
+    }
+    const problem = declarationProblemOf({ testFile: isTestSource(use.file), declared });
+    if (problem === undefined) continue;
+    const key = name + "  " + problem;
+    const hit = found.get(key) ?? { name, problem, uses: [] };
+    hit.uses.push(use);
+    found.set(key, hit);
+  }
+  return [...found.values()].sort((left, right) => left.name.localeCompare(right.name));
+}
+
+/**
+ * 判据 D 的单处结论：这个包名在「这份文件 + 这些区段」下缺哪种声明。
+ * @param input - 是不是测试文件、三份区段里有没有它。
+ * @returns 问题措辞；声明齐全时 `undefined`。
+ */
+function declarationProblemOf(input: {
+  readonly testFile: boolean;
+  readonly declared: {
+    readonly dependencies: boolean;
+    readonly devDependencies: boolean;
+    readonly peerDependencies: boolean;
+  };
+}): string | undefined {
+  const { testFile, declared } = input;
+  if (testFile) {
+    if (declared.dependencies || declared.devDependencies) return undefined;
+    return declared.peerDependencies
+      ? "只声明在 peerDependencies（测试文件要 devDependencies）"
+      : "没声明（测试文件要 devDependencies）";
+  }
+  if (declared.dependencies || declared.peerDependencies) return undefined;
+  return declared.devDependencies
+    ? "只声明在 devDependencies（生产文件要 dependencies / peerDependencies：装发布包的人解析不到）"
+    : "没声明（生产文件要 dependencies 或 peerDependencies）";
+}

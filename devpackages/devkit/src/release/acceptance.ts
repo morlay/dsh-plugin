@@ -15,6 +15,7 @@ import {
 import { createRequire, isBuiltin, registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
+import { callableOf, jsonRecordOf, propertyOf, recordOrEmpty, stringOf } from "../shape.ts";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { workspacePackages } from "../workspace/packages.ts";
 import {
@@ -108,10 +109,24 @@ const walk = async (base: string, dir = base): Promise<string[]> => {
   return files.sort();
 };
 
+/**
+ * 清单 → 判据要的那几格（`package.json` 是外部形状：每个字段按名字读、按声明判）。
+ * @param source - 清单表。
+ * @returns 清单面。
+ * @throws 缺 `name` / `version`。
+ */
+function manifestOf(source: Record<string, unknown>): Manifest {
+  const name = stringOf(source, "name");
+  const version = stringOf(source, "version");
+  if (name === undefined || version === undefined) {
+    throw new TypeError("[devkit] package.json 缺 name / version");
+  }
+  return { name, version };
+}
 /** 工作区里每个包的目录与清单（包列表由 pnpm 的递归给出）。 */
 const loadPackages = async (root: string): Promise<Pkg[]> => {
   const packages = await workspacePackages(root);
-  return packages.map((pkg) => ({ dir: pkg.dir, manifest: pkg.manifest as unknown as Manifest }));
+  return packages.map((pkg) => ({ dir: pkg.dir, manifest: manifestOf(pkg.manifest) }));
 };
 
 /** 判据 2：发布包的 `publishConfig.exports` 覆盖顶层 `exports` 每个键，且目标文件存在。 */
@@ -406,14 +421,27 @@ const buildNodeModules = async (
   return unresolved;
 };
 
+/**
+ * `loose()` 的返回值当构造出来的实例用（Proxy 恒以对象为目标，这里判一次）。
+ * @param value - `loose()` 的结果。
+ * @returns 同一个值（按对象看）。
+ * @throws 它不是对象（不该发生）。
+ */
+function looseObjectOf(value: unknown): object {
+  if (typeof value !== "object" || value === null) {
+    throw new TypeError("[devkit] 宽松替身不是对象");
+  }
+  return value;
+}
 /** 给 client 工厂用的宽松替身：任何属性与调用都返回新的替身。 */
 const loose = (): unknown => {
   const target = function looseTarget(): void {};
-  return new Proxy(target as unknown as Record<string | symbol, unknown>, {
+  return new Proxy(target, {
     get: (_target, prop) =>
       prop === "then" ? undefined : prop === Symbol.toPrimitive ? () => "" : loose(),
     apply: () => loose(),
-    construct: (): object => loose() as object,
+    // 构造出来的实例就是下一个宽松替身（`loose()` 返回 `unknown`：这里只要求是对象）。
+    construct: (): object => looseObjectOf(loose()),
   });
 };
 
@@ -444,12 +472,16 @@ const moduleLoader = {
   },
 };
 // client.cjs 是浏览器半，工厂在 `document` / `window` 上取环境；Node 里给宽松替身，只判「执行不抛」。
-(globalThis as unknown as Record<string, unknown>).window = new Proxy(
-  { __ModuleLoader__: moduleLoader } as Record<string, unknown>,
-  {
-    get: (target, prop) =>
-      prop === "__ModuleLoader__" ? moduleLoader : (target[prop as string] ?? loose()),
-  },
+Reflect.set(
+  globalThis,
+  "window",
+  new Proxy(
+    { __ModuleLoader__: moduleLoader },
+    {
+      get: (target, prop) =>
+        prop === "__ModuleLoader__" ? moduleLoader : (Reflect.get(target, prop) ?? loose()),
+    },
+  ),
 );
 for (const name of [
   "document",
@@ -461,7 +493,7 @@ for (const name of [
   "matchMedia",
   "requestAnimationFrame",
 ]) {
-  (globalThis as unknown as Record<string, unknown>)[name] ??= loose();
+  if (propertyOf(globalThis, name) === undefined) Reflect.set(globalThis, name, loose());
 }
 
 const reasonOf = (
@@ -530,8 +562,8 @@ const checkSmoke = async (
         );
         continue;
       }
-      const module = (await import(pathToFileURL(full).href)) as Record<string, unknown>;
-      const names = Object.keys(module);
+      const module = await import(pathToFileURL(full).href);
+      const names = Object.keys(recordOrEmpty(module));
       report.lines.push(
         "  + " +
           face +
@@ -540,11 +572,10 @@ const checkSmoke = async (
           (names.length > 6 ? " …" : ""),
       );
       if (key === "./dsh-bundle") {
-        const dshBundle = module["default"] as { name?: string; apply?: unknown } | undefined;
+        const dshBundle = propertyOf(module, "default");
         if (
-          dshBundle === undefined ||
-          typeof dshBundle.apply !== "function" ||
-          typeof dshBundle.name !== "string"
+          typeof callableOf(dshBundle, "apply") !== "function" ||
+          stringOf(dshBundle, "name") === undefined
         ) {
           report.status = "fail";
           report.lines.push(
@@ -765,7 +796,9 @@ export async function run(args: readonly string[]): Promise<number> {
         tarballReport.lines.push(pkg.manifest.name + ": 解包失败（" + tgz + "）");
         continue;
       }
-      const manifest = JSON.parse(await readFile(join(dir, "package.json"), "utf8")) as Manifest;
+      const manifest = manifestOf(
+        jsonRecordOf(await readFile(join(dir, "package.json"), "utf8"), "package.json"),
+      );
       const one: Packed = { name: pkg.manifest.name, dir, source: pkg.manifest, manifest };
       packed.push(one);
       await checkTarball(one, tarballReport);

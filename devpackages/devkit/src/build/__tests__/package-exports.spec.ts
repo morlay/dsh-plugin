@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "@morlay/zephyr/testing";
+import { jsonRecordOf, propertyOf, recordOfOrUndefined, recordOrEmpty, stringOf } from "../../shape.ts";
 import { onTestFinished } from "vitest";
 import { writeBuildManifest, writePackageManifest } from "../package-exports.ts";
 import { jsExpr } from "../patch-expr.ts";
@@ -38,10 +39,7 @@ async function makePackage(extra: Record<string, unknown> = {}): Promise<string>
 }
 
 async function manifestOf(directory: string): Promise<Record<string, unknown>> {
-  return JSON.parse(await readFile(join(directory, "package.json"), "utf8")) as Record<
-    string,
-    unknown
-  >;
+  return jsonRecordOf(await readFile(join(directory, "package.json"), "utf8"), "package.json");
 }
 
 async function withHarnessVersion(version: string | undefined, run: () => Promise<void>) {
@@ -62,9 +60,9 @@ describe("client 出口", () => {
       clientEntry: "client",
     });
     const manifest = await manifestOf(directory);
-    const published = (manifest["publishConfig"] as { exports?: Record<string, unknown> }).exports;
+    const published = recordOfOrUndefined(propertyOf(manifest["publishConfig"], "exports"));
     expect(published?.["./client"]).toEqual({ default: "./dist/client.cjs" });
-    expect((manifest["exports"] as Record<string, unknown>)["."]).toBe("./src/index.ts");
+    expect(recordOrEmpty(manifest["exports"])["."]).toBe("./src/index.ts");
   });
 });
 
@@ -77,7 +75,7 @@ describe("private 分档", () => {
     const manifest = await manifestOf(directory);
     expect(manifest["publishConfig"]).toBeUndefined();
     expect(manifest["engines"]).toBeUndefined();
-    expect((manifest["exports"] as Record<string, unknown>)["."]).toBe("./src/index.ts");
+    expect(recordOrEmpty(manifest["exports"])["."]).toBe("./src/index.ts");
   });
 
   test("public 包写发布态清单与 engines.dsh", async () => {
@@ -87,7 +85,7 @@ describe("private 分档", () => {
     });
     const manifest = await manifestOf(directory);
     expect(manifest["publishConfig"]).toBeDefined();
-    expect((manifest["engines"] as { dsh?: string }).dsh).toBe(">= 0.2.1-alpha.5 < 0.2.2");
+    expect(stringOf(manifest["engines"], "dsh")).toBe(">= 0.2.1-alpha.5 < 0.2.2");
   });
 });
 
@@ -104,7 +102,7 @@ describe("bundle 包的出口形态", () => {
     });
     const manifest = await manifestOf(directory);
     expect(manifest["exports"]).toEqual({});
-    const published = (manifest["publishConfig"] as { exports?: Record<string, unknown> }).exports;
+    const published = recordOfOrUndefined(propertyOf(manifest["publishConfig"], "exports"));
     expect(published?.["."]).toEqual({ default: "./dist/index.mjs" });
     expect(published?.["./package.json"]).toBe("./package.json");
     expect(published?.["./client"]).toEqual({ default: "./dist/client.cjs" });
@@ -125,7 +123,7 @@ describe("bundle 包的出口形态", () => {
     });
     const manifest = await manifestOf(directory);
     expect(manifest["exports"]).toEqual({});
-    const published = (manifest["publishConfig"] as { exports?: Record<string, unknown> }).exports;
+    const published = recordOfOrUndefined(propertyOf(manifest["publishConfig"], "exports"));
     expect(published?.["./locale/*.json"]).toBe("./locale/*.json");
   });
 
@@ -138,7 +136,7 @@ describe("bundle 包的出口形态", () => {
       bundle: { rows: [{ id: "session-store", disabled: true }] },
     });
     const manifest = await manifestOf(directory);
-    const published = (manifest["publishConfig"] as { exports?: Record<string, unknown> }).exports;
+    const published = recordOfOrUndefined(propertyOf(manifest["publishConfig"], "exports"));
     expect(published?.["./locale/*.json"]).toBeUndefined();
   });
 });
@@ -157,7 +155,7 @@ describe("没有产物形态的出口", () => {
       artifacts: { index: ["index.mjs"] },
     });
     const manifest = await manifestOf(directory);
-    const published = (manifest["publishConfig"] as { exports?: Record<string, unknown> }).exports;
+    const published = recordOfOrUndefined(propertyOf(manifest["publishConfig"], "exports"));
     expect(published?.["./brand-font.css"]).toBe("./src/styles/brand-font.css");
     expect(published?.["."]).toBe("./dist/index.mjs");
     expect(published?.["./missing"]).toBeUndefined();
@@ -180,7 +178,7 @@ describe("bundle patch", () => {
     expect(manifest["dsh"]).toEqual({ bundle: { patch: "./dist/cordis.patch.yml" } });
     // bundle 包的顶层 `exports` 是空对象；patch 是发布产物，只在 `publishConfig.exports` 里。
     expect(manifest["exports"]).toEqual({});
-    const published = (manifest["publishConfig"] as { exports?: Record<string, unknown> }).exports;
+    const published = recordOfOrUndefined(propertyOf(manifest["publishConfig"], "exports"));
     expect(published?.["./cordis.patch.yml"]).toBe("./dist/cordis.patch.yml");
   });
 });

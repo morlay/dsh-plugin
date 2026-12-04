@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { runInThisContext } from "node:vm";
 import { rolldown } from "rolldown";
 import { describe, expect, test } from "@morlay/zephyr/testing";
+import { propertyOf, stringRecordOf } from "../../shape.ts";
 import { onTestFinished } from "vitest";
 import { bundleClientFactory } from "../cordis-client.ts";
 import { cssInlinePlugins } from "../css.ts";
@@ -104,7 +105,7 @@ describe("client bundle CSS", () => {
     test("inlines CSS Modules as a hashed class map plus an injected style tag", async () => {
       const directory = await fixtureOf();
       const code = await codeOf(directory);
-      const classes = runFactory(code)["classes"] as Record<string, string>;
+      const classes = stringRecordOf(propertyOf(runFactory(code), "classes"));
       // `[hash]_[local]`：同一个样式表的每个 local 共享同一段 hash，local 名作为后缀。
       expect(classes["root"]).toMatch(/^[A-Za-z0-9_-]+_root$/);
       expect(classes["title"]).toBe(classes["root"]?.replace(/_root$/, "_title"));
