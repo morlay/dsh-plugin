@@ -21,8 +21,25 @@ import type {
 /** 消息 id 的类型（品牌只在编译期；从 `user/message` 事件的数据面派生，不另引上游包）。 */
 type MessageId = SessionEvent<"user/message">["data"]["id"];
 
-/** 把一个裸字符串铸成消息 id（与上游 `brandString` 同一步：品牌只在编译期）。 */
-const messageIdOf = (id: string): MessageId => id as MessageId;
+/**
+ * 判据：值能当消息 id 用（品牌只在编译期：运行期能查的就是「是非空字符串」）。
+ * @param value - 候选值。
+ * @returns 能不能当 `MessageId` 用。
+ */
+function isMessageId(value: unknown): value is MessageId {
+  return typeof value === "string" && value !== "";
+}
+
+/**
+ * 把一个裸字符串铸成消息 id（与上游 `brandString` 同一步：品牌只在编译期）。
+ * @param id - 裸字符串。
+ * @returns 同一个字符串（按 `MessageId` 看）。
+ * @throws 它不是非空字符串。
+ */
+function messageIdOf(id: string): MessageId {
+  if (!isMessageId(id)) throw new TypeError("[session/testing] 消息 id 必须是非空字符串");
+  return id;
+}
 
 /**
  * 造一份会话 header。
@@ -357,17 +374,24 @@ export function eventOf<K extends Exclude<SessionEventType, SurfaceEventType>>(
   return { type, seq: SessionSeq(seq), time: seq, data };
 }
 /**
+ * 判据：这条事件带 surface 操作（`surfaceOp` 是这一支事件真正的判别位）。
+ * @param event - 要追加的事件。
+ * @returns 能不能当 `SessionEvent<SurfaceEventType>` 用。
+ */
+function isSurfaceEvent(event: SessionEvent): event is SessionEvent<SurfaceEventType> {
+  return event.surfaceOp !== undefined;
+}
+/**
  * 往一份**活会话**里追加一批事件（保留 `surfaceOp` 与来源序号）。
  * @param session - 目标会话。
  * @param events - 要追加的事件。
  */
 export function appendLog(session: Session, events: readonly SessionEvent[]): void {
   for (const e of events) {
-    const se = e as SessionEvent<SurfaceEventType>;
-    if (se.surfaceOp !== undefined) {
+    if (isSurfaceEvent(e)) {
       const intent: SurfaceIntent = {
-        surfaceOp: se.surfaceOp,
-        ...(se.sourceEventSeqs !== undefined ? { sourceEventSeqs: se.sourceEventSeqs } : {}),
+        surfaceOp: e.surfaceOp,
+        ...(e.sourceEventSeqs !== undefined ? { sourceEventSeqs: e.sourceEventSeqs } : {}),
       };
       session.append(e.type, e.data, intent);
     } else {

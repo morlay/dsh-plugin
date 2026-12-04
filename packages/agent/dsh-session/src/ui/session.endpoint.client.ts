@@ -23,6 +23,34 @@ import type {
   SessionFollowRequest,
 } from "@morlay/dsh-session/endpoint";
 
+/**
+ * 一个值得人读的失败文案（`catch` 到的值是 `unknown`）。
+ * @param value - `catch` 到的值。
+ * @returns 文案。
+ */
+function messageOf(value: unknown): string {
+  return value instanceof Error ? value.message : String(value);
+}
+
+/**
+ * 判据：值能不能当流式方法面用（本组真正被调的那几个方法在）。
+ * @param value - `remote.<组名>` 的方法表。
+ * @returns 能不能当 `SessionStreamFace` 用。
+ */
+function isStreamFace(value: unknown): value is SessionStreamFace {
+  if (typeof value !== "object" || value === null) return false;
+  // 判据查的是**本文件真正转发的那两条流**（`follow` / `control`）：名字写错会让每次调用都「还没挂载」。
+  return ["follow", "control"].every((name) => typeof Reflect.get(value, name) === "function");
+}
+
+/**
+ * 取流式方法面。
+ * @param value - 方法表。
+ * @returns 方法面，或 `undefined`（还没挂载）。
+ */
+function streamFaceOf(value: unknown): SessionStreamFace | undefined {
+  return isStreamFace(value) ? value : undefined;
+}
 /** `remote.session` 面里本文件手写的那两条流（其余方法由生成的转发覆盖）。 */
 interface SessionStreamFace {
   follow(request: SessionFollowRequest, signal: AbortSignal): AsyncIterable<SessionFollowFrame>;
@@ -57,7 +85,7 @@ export class SessionEndpointClient extends SessionEndpoint implements OnInit {
       // 「哪个 ns 要提前可读」只有本域知道，所以由本行发布，不放在框架的 `onInit` 里。
       this.remote.publishNamespace(this.groupName());
     } catch (error) {
-      throw new Error(`挂载 remote.${this.groupName()} 失败：${(error as Error).message}`, {
+      throw new Error(`挂载 remote.${this.groupName()} 失败：${messageOf(error)}`, {
         cause: error,
       });
     }
@@ -106,7 +134,7 @@ export class SessionEndpointClient extends SessionEndpoint implements OnInit {
   private face(): SessionStreamFace {
     // 一次断言：`remote.<组名>` 的方法表就是这一面（`Record<string, unknown>` → 契约面）；
     // 缺了在下面抛，不收窄成双断言。
-    const face = remoteNamespaceOf(this.remote, this.groupName()) as SessionStreamFace | undefined;
+    const face = streamFaceOf(remoteNamespaceOf(this.remote, this.groupName()));
     if (face === undefined) {
       throw new Error(
         `remote.${this.groupName()} 还没有挂载：等 remote.whenNamespace("${this.groupName()}") 之后再调用`,

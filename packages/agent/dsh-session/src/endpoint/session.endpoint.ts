@@ -53,7 +53,11 @@ import type {
   SessionUpdateQueueValue,
   SessionWorkspacePathApplication,
 } from "@deepseek-ai/dsh-api-session-controller/types";
-import type { AssertTrue, AssertWireFace } from "@morlay/zephyr-app/client";
+import type {
+  AssertCoveredStrict,
+  AssertTrue,
+  AssertWireFace,
+} from "@morlay/zephyr-app/client";
 import type { AsyncReturn, DropParam } from "@morlay/zephyr-app/typert";
 import { RemoteGroup, RemoteMethod, groupNameOf } from "@morlay/zephyr-app/remote";
 import type SessionControllerHost from "@deepseek-ai/dsh-api-session-controller";
@@ -385,7 +389,12 @@ export class SessionEndpoint {
     throw new Error("session/wait：契约类未实现（宿主侧要在子类里实现它）");
   }
 }
-/** 本组覆盖的 **unary** 端点（显式列出：按 `keyof` 取会放过「契约掉了一个端点」）。 */
+/**
+ * 本组覆盖的 **unary** 端点（显式列出：按 `keyof` 取会放过「契约掉了一个端点」）。
+ *
+ * 与 {@link StreamEndpoints} 合起来就是 {@link SessionRemoteMethods}——那是本组 `@Remote` 方法名的
+ * **唯一一处声明**，正向与反向守卫都从它派生（理由见 `subagents.endpoint.ts` 的同名联合）。
+ */
 type UnaryEndpoints =
   | "list"
   | "create"
@@ -417,6 +426,20 @@ type StreamEndpoints =
   | "observeState";
 
 /**
+ * 上游 `session` 这一组的 `@Remote` 方法名（unary ⊕ 流式，**唯一一处声明**）。
+ *
+ * 为什么要有这个联合：直接在 `Pick` 里写字面量时，「上游多一个 `@Remote`」不会红——`Pick` 只挑
+ * 已知的那几个（`subagents/selectModelByUser` 就是这么漏成 404 的）。现在三份清单要对上：
+ * 1. 上游真多一个方法 → `zephyr-app` 的 `__tests__/remote-contract-methods.spec.ts` 的运行期枚举红；
+ * 2. 加进联合却没实现（或签名不对）→ 下面的 `SessionEndpointCovered` 编译期红；
+ * 3. 加进契约类却没进联合 → 末尾的 `SessionMethodsDeclared` 编译期红。
+ *
+ * 上游那份方法表只有运行期产物（`TYPERT.invocations`）是机器可读的，类型层没有对应来源，
+ * 所以第 1 条只能是运行期判据。
+ */
+export type SessionRemoteMethods = UnaryEndpoints | StreamEndpoints;
+
+/**
  * 上游 `session` 的 **wire 面**：宿主类 `SessionController` 的三步投影（规则与出处见
  * `@morlay/zephyr-app/typert` 的 `params.ts`）：去末尾 `signal`（走 cancellation）→ `AsyncReturn`
  * （unary 异步化；`AsyncIterable` 不包 `Promise`）。本组没有 lookup 形参（`sessionId` 在请求体里）。
@@ -440,4 +463,13 @@ export type SessionEndpointStreamCovered = AssertTrue<
     Pick<SessionWire, StreamEndpoints>,
     Pick<DropParam<SessionEndpoint, AbortSignal>, StreamEndpoints>
   >
+>;
+
+/**
+ * 反方向：契约类的每个成员都必须在 {@link SessionRemoteMethods} 里。
+ *
+ * 少了这一条，往契约类上加方法却不把它放进联合，就会**绕开**上面两条守卫（`Pick` 看不到它）。
+ */
+export type SessionMethodsDeclared = AssertTrue<
+  AssertCoveredStrict<SessionEndpoint, Pick<SessionEndpoint, SessionRemoteMethods>>
 >;

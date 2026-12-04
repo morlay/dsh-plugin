@@ -55,9 +55,11 @@
     "@morlay/zephyr": "workspace:^",
     "@morlay/zephyr-app": "workspace:^"
   },
-  "devDependencies": {},
+  "devDependencies": {
+    "@deepseek-ai/dsh-session": "workspace:^",
+    "vitest": "5.x"
+  },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "workspace:~",
     "@deepseek-ai/dsh-api-session-controller": "workspace:^",
     "@deepseek-ai/dsh-session": "workspace:^",
     "@deepseek-ai/dsh-session-format": "workspace:^",

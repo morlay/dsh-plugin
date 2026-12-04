@@ -5,7 +5,7 @@
 import * as SessionStatsPlugin from "@deepseek-ai/dsh-session-stats";
 import { inject, Injectable, type Context } from "@morlay/zephyr";
 import { fromCordis } from "@morlay/zephyr/compat";
-import { SessionProjectionStore } from "../contract/session-projection-store.contract.ts";
+import { SessionProjectionStore } from "@morlay/dsh-session/contract";
 
 @Injectable()
 export class SessionStatsDefault extends fromCordis(SessionStatsPlugin) {

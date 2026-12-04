@@ -5,8 +5,9 @@ import type { AssertCoveredStrict, AssertTrue } from "@morlay/zephyr-app/client"
 
 // 能力词汇：会话日志本身（会话对象、事件与 header、它们的身份与坐标）。上游按 `@deepseek-ai/dsh-session`
 // 的包根与 `/types` 两个入口散着出，这里按「一份会话日志」归成一处：扩展/替换实现只引它，不引上游。
-/** 一份会话：内存里的日志与它的 header。按**值**转出：消费方要用 `Session.create(...)` 造只读视图。 */
-export { Session } from "@deepseek-ai/dsh-session";
+// `Session`（`Session.create(...)` 造只读视图的运行期类）与 `KNOWN_SESSION_EVENT_TYPES`（盘上 `type` 的
+// 已知集合）**在包根**（宿主值面）：它们是运行期值与数据，不是两端共用的形状——契约面转出它们会把
+// 上游运行时拖进引契约面的每个消费方（判据 A / B）。
 /** 一条会话事件（按 `type` 收窄的联合）。 */
 export type { SessionEvent } from "@deepseek-ai/dsh-session";
 // 事件表的类型面：`SessionEventMap[K]` / `K extends SessionEventType` 是「type 与 data 相配」的唯一表达方式，
@@ -20,14 +21,10 @@ export type { SessionSeqCursor } from "@deepseek-ai/dsh-session";
 export type { SurfaceOp } from "@deepseek-ai/dsh-session";
 /** agent 取消的原因（用户取消 / 超时 …）。 */
 export type { AgentCancelCause } from "@deepseek-ai/dsh-session";
-/** 会话身份：品牌类型与同名铸造函数（两用，所以按值转出）。 */
-export { SessionId } from "@deepseek-ai/dsh-session";
-/** 事件序号：品牌数字与同名铸造函数（两用，所以按值转出）。 */
-export { SessionSeq } from "@deepseek-ai/dsh-session";
-/** 种子前缀长度：品牌数字与同名铸造函数（两用，所以按值转出）。 */
-export { SessionLogOffset } from "@deepseek-ai/dsh-session";
-/** 会话格式版本号：读出旧日志时按它判断要不要迁移。 */
-export { SESSION_FORMAT_VERSION } from "@deepseek-ai/dsh-session";
+// 三个品牌（`SessionId` / `SessionSeq` / `SessionLogOffset`）与格式版本号**不在这里转出上游**：
+// 它们自声明在 `./session-identity.contract.ts`（同一次 `export *` 已把名字带到这一面），
+// 品牌铸造是运行期值，从上游转出会把上游运行时拖进引契约面的每个消费方。
+
 
 /**
  * 会话存储：建立 / 读取 / 分叉 / 落盘。

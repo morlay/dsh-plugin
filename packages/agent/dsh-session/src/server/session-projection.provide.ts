@@ -1,5 +1,5 @@
 import { provide } from "@morlay/zephyr";
-import { SessionProjectionStoreDefault } from "../session-projection-store.service.ts";
+import { SessionProjectionStoreDefault } from "@morlay/dsh-session";
 import { SessionStatsDefault } from "./session-stats.service.ts";
 
 /** 会话投影：`SessionControllerHost` 建 agent 前的 `Session` 观测来源。 */

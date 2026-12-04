@@ -75,7 +75,121 @@ const WORK = "/w";
 // `ctx.plugin(...)` 返回的是 cordis 的 fiber：运行期有 `dispose`（构造函数里赋值的 readonly 属性），
 // 但 oxlint 的 typeCheck 在 `Fiber` 类型面上看不见它。这里按实际用到的面收窄一次，别在每个用例里重复。
 function disposeFiber(fiber: object): Promise<void> {
-  return (fiber as { dispose(): Promise<void> }).dispose();
+  if (!isDisposable(fiber)) throw new TypeError("[session/testing] fiber 上没有 dispose");
+  return disposableOf(fiber).dispose();
+}
+
+/**
+ * 判据：值能当消息 id 用（品牌只在编译期，运行期能查的是「非空字符串」）。
+ * @param value - 候选值。
+ * @returns 能不能当消息 id 用。
+ */
+function isMessageId(value: unknown): value is UserMessageData["id"] {
+  return typeof value === "string" && value !== "";
+}
+
+/**
+ * 把裸字符串铸成消息 id（与上游 `brandString` 同一步：品牌只在编译期）。
+ * @param id - 裸字符串。
+ * @returns 同一个字符串（按消息 id 看）。
+ * @throws 它不是非空字符串。
+ */
+function messageIdOf(id: string): UserMessageData["id"] {
+  if (!isMessageId(id)) throw new TypeError("[session/testing] 消息 id 必须是非空字符串");
+  return id;
+}
+/**
+ * 判据：值能当 `CoordinatorContext` 用（`sessions` 在：这份契约只用它）。
+ * @param value - 夹具给的 ctx。
+ * @returns 能不能当协调器 ctx 用。
+ */
+function isCoordinatorContext(value: unknown): value is CoordinatorContext {
+  return typeof value === "object" && value !== null && Reflect.get(value, "sessions") !== undefined;
+}
+
+/**
+ * 取协调器 ctx。
+ * @param value - 夹具给的 ctx。
+ * @returns 同一个 ctx。
+ * @throws 它没有 `sessions`。
+ */
+function coordinatorContextOf(value: unknown): CoordinatorContext {
+  if (!isCoordinatorContext(value)) throw new TypeError("[session/testing] ctx 上没有 sessions");
+  return value;
+}
+
+/**
+ * 消息数据里的第一块文本（写不进就抛 TypeError：数据面是只读的，这条用例验的就是它）。
+ * @param data - `user/message` 的数据。
+ * @param text - 要写入的文本。
+ * @returns 永不返回（写入成功说明数据面没被冻住，这条用例要红）。
+ */
+function overwriteFirstTextOf(data: unknown, text: string): void {
+  const block = firstTextBlockOf(data);
+  block.text = text;
+}
+
+/**
+ * 取消息数据里的第一块文本。
+ * @param data - `user/message` 的数据。
+ * @returns 那块文本。
+ * @throws 数据里没有文本块。
+ */
+function firstTextBlockOf(data: unknown): { text: string } {
+  const content = typeof data === "object" && data !== null ? Reflect.get(data, "content") : undefined;
+  if (!Array.isArray(content)) throw new TypeError("[session/testing] 消息数据没有 content");
+  const block = content.find(
+    (item: unknown) =>
+      typeof item === "object" && item !== null && Reflect.get(item, "type") === "text",
+  );
+  if (typeof block !== "object" || block === null) {
+    throw new TypeError("[session/testing] 消息数据里没有文本块");
+  }
+  return isTextBlock(block) ? block : rejectTextBlock();
+}
+
+/**
+ * 判据：值是一块文本（`text` 是字符串）。
+ * @param value - 候选块。
+ * @returns 是不是文本块。
+ */
+function isTextBlock(value: object): value is { text: string } {
+  return typeof Reflect.get(value, "text") === "string";
+}
+
+/**
+ * 上面那条判据不成立时的出口。
+ * @returns 永不返回。
+ * @throws 恒抛。
+ */
+function rejectTextBlock(): never {
+  throw new TypeError("[session/testing] 文本块没有 text");
+}
+
+/**
+ * 消息数据里的第一块文本。
+ * @param data - `user/message` 的数据（没有就给 `undefined`）。
+ * @returns 文本，或 `undefined`。
+ */
+function firstTextOf(data: unknown): string | undefined {
+  if (data === undefined) return undefined;
+  return firstTextBlockOf(data).text;
+}
+/**
+ * 取可卸载面（`isDisposable` 判过之后的那一份：`dispose` 绑回原对象调用）。
+ * @param value - 已判过是 `{ dispose }` 的对象。
+ * @returns 同一个对象（按可卸载面看）。
+ */
+function disposableOf(value: { dispose(): Promise<void> }): { dispose(): Promise<void> } {
+  return value;
+}
+/**
+ * 判据：值有 `dispose`（fiber 的卸载口）。
+ * @param value - 候选值。
+ * @returns 能不能卸载。
+ */
+function isDisposable(value: unknown): value is { dispose(): Promise<void> } {
+  return typeof value === "object" && value !== null && typeof Reflect.get(value, "dispose") === "function";
 }
 
 // 夹具里的一条用户消息：`id` 是品牌字符串，这里在边界铸一次（不引 llm 的工厂，
@@ -83,12 +197,13 @@ function disposeFiber(fiber: object): Promise<void> {
 type UserMessageData = Extract<SessionEvent, { type: "user/message" }>["data"];
 
 function userMessageOf(id: string, text: string): UserMessageData {
+  const messageId = messageIdOf(id);
   return {
-    id,
+    id: messageId,
     role: "user",
     content: [{ type: "text", text }],
     source: { kind: "user" },
-  } as unknown as UserMessageData;
+  };
 }
 
 function send(session: Session, events: readonly SessionEvent[]): void {
@@ -103,7 +218,7 @@ export function runCoordinatorContract(
     async function freshCtx(
       fix: CoordinatorFixture,
     ): Promise<{ ctx: CoordinatorContext; fiber: { dispose(): Promise<void> } }> {
-      const ctx = fix.createCtx() as CoordinatorContext;
+      const ctx = coordinatorContextOf(fix.createCtx());
       const fiber = await fix.mount(ctx);
       return { ctx, fiber };
     }
@@ -208,18 +323,15 @@ export function runCoordinatorContract(
         const ev = session.append("user/message", userMessageOf("mutate-user", "original"), {
           surfaceOp: "append",
         });
-        expect(() => {
-          (ev.data as unknown as { content: { type: "text"; text: string }[] }).content[0]!.text =
-            "HACKED";
-        }).toThrow(TypeError);
+        expect(() => overwriteFirstTextOf(ev.data, "HACKED")).toThrow(TypeError);
         session.append("turn/end", { turn: 1, reason: { kind: "completed" } });
         await ctx.sessions.flush(session);
 
         const loaded = await readAll(ctx, SessionId("mutate"));
         const message = loaded.events.find((event) => event.type === "user/message");
-        expect(
-          message?.type === "user/message" && (message.data.content[0] as { text: string }).text,
-        ).toBe("original");
+        expect(firstTextOf(message?.type === "user/message" ? message.data : undefined)).toBe(
+          "original",
+        );
       } finally {
         await fiber.dispose();
         await fix.cleanup();
@@ -283,7 +395,7 @@ export function runCoordinatorContract(
 
     it("HMR: applying the plugin seeds existing live sessions", async () => {
       const fix = await makeFixture();
-      const ctx = fix.createCtx() as CoordinatorContext;
+      const ctx = coordinatorContextOf(fix.createCtx());
 
       const session = ctx.sessions.create(SessionId("pre-existing"), { meta: { cwd: WORK } });
       session.append("turn/start", { turn: 1 });
@@ -305,7 +417,7 @@ export function runCoordinatorContract(
 
     it("HMR: dispose drains remaining buffers", async () => {
       const fix = await makeFixture();
-      const ctx = fix.createCtx() as CoordinatorContext;
+      const ctx = coordinatorContextOf(fix.createCtx());
       const fiber = await fix.mount(ctx);
       const session = ctx.sessions.create(SessionId("drain"), { meta: { cwd: WORK } });
       session.append("turn/start", { turn: 1 });

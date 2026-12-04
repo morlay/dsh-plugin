@@ -10,7 +10,7 @@
 //
 // 每个成员的**签名**都取上游 `ISessions`（`Parameters` / `ReturnType` / 直接别名），不手抄形状：手抄过的
 // `list`（`{ ids, byId }` 对上游 `{ items }`）就是这么漂开的（wire 契约那侧同源的问题见
-// `session-endpoint.ts` 的 `SessionPageRequest`）。实现由 `SessionControllerDefault` 组合 `ClientSessions` 提供。
+// `session.endpoint.ts` 的 `SessionPageRequest`）。实现由 `SessionControllerDefault` 组合 `ClientSessions` 提供。
 import { Injectable } from "@morlay/zephyr";
 import type { ISessions } from "@deepseek-ai/dsh-api-session-controller/client";
 

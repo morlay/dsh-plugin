@@ -1,9 +1,10 @@
 // session-query seam 的契约：令牌按服务语义命名（上游注册名 `sessionQuery`）。
 import type { SessionQueryEngine } from "@deepseek-ai/dsh-session-query";
 
-// 上游查询面的**值与类型**从这里转出：消费方（本仓的包）只引 `@morlay/dsh-session`，
+// 上游查询面的**类型**从这里转出：消费方（本仓的包）只引 `@morlay/dsh-session`，
 // 不直接引 `@deepseek-ai/dsh-session-query`（同 `@morlay/dsh-storage` 转出 storage-domain 的门面口径）。
-export { SessionQueryEngine, SessionQueryError } from "@deepseek-ai/dsh-session-query";
+// **值**（引擎类、错误类、六个纯函数、窗口常量）在包根（宿主值面）：它们只被宿主侧用，
+// 契约面转出它们会把上游运行时拖进引这一面的每个消费方（判据 A / B）。
 export type {
   SessionEventReadRequest,
   SessionEventTraceObservation,
@@ -27,17 +28,7 @@ export type {
   SessionListMetadata,
 } from "@deepseek-ai/dsh-session-query";
 
-// 查询面的**纯函数与常量**：构建记录 / 搜索文档、过滤、物化分页窗口。
-// 消费方（RDB 查询实现、导出面）要用它们，跟类型一起从这里出。
-export {
-  SESSION_QUERY_READ_WINDOW_MAX,
-  buildSessionEventRecords,
-  buildSessionEventSearchDocuments,
-  extractSessionEventText,
-  filterSessionEventDocuments,
-  materializeSessionEventResultFilters,
-  materializeSessionResultFilters,
-} from "@deepseek-ai/dsh-session-query";
+
 import { Injectable } from "@morlay/zephyr";
 import type { AssertCoveredStrict, AssertTrue } from "@morlay/zephyr-app/client";
 

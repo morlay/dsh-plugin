@@ -14,6 +14,21 @@ import type {
 } from "@deepseek-ai/dsh-session";
 
 /**
+ * 判据：这是一条 `type` 与 `data` 成对的事件（且就是传进来的那两格）。
+ * @param value - 候选事件。
+ * @param type - 期望的类型。
+ * @param data - 期望的数据。
+ * @returns 能不能当 `SessionEvent<T>` 用。
+ */
+function isEventOf<T extends SessionEventType>(
+  value: unknown,
+  type: T,
+  data: SessionEventMap[T],
+): value is SessionEvent<T> {
+  if (typeof value !== "object" || value === null) return false;
+  return Reflect.get(value, "type") === type && Reflect.get(value, "data") === data;
+}
+/**
  * 把一条事件的 `type` 与 `data` **成对**换掉。
  *
  * 「`event.type` 与 `event.data` 相配」这件事在联合类型上表达不出来（展开一条联合事件时 `type` 各支冲突，
@@ -29,7 +44,13 @@ export function withEventType<T extends SessionEventType>(
   type: T,
   data: SessionEventMap[T],
 ): SessionEvent<T> {
-  return { ...event, type, data } as unknown as SessionEvent<T>;
+  const next = { ...event, type, data };
+  // 配对由签名保证（`T` 与 `SessionEventMap[T]` 一起传）；这里判的是「产物的 type/data 就是给的那两格」，
+  // 失败说明有人在中途改写了事件 —— 不是类型问题，是数据问题，所以当场抛。
+  if (!isEventOf(next, type, data)) {
+    throw new TypeError(`[session] 换事件 type/data 之后不配对：${type}`);
+  }
+  return next;
 }
 import { EventEmitter } from "@morlay/zephyr";
 

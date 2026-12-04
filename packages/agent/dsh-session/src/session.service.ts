@@ -2,7 +2,7 @@
 import SessionStoreService from "@deepseek-ai/dsh-session";
 import { Injectable, type Context } from "@morlay/zephyr";
 import { fromCordis } from "@morlay/zephyr/compat";
-import { SessionStore } from "./contract/session.contract.ts";
+import { SessionStore } from "@morlay/dsh-session/contract";
 
 @Injectable()
 export class SessionStoreDefault extends fromCordis(SessionStore, SessionStoreService) {
