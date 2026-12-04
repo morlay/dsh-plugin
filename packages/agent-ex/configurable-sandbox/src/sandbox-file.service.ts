@@ -10,8 +10,9 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { AppEnv } from "@morlay/zephyr-app";
 import { inject, Injectable, Logger } from "@morlay/zephyr";
-import { SandboxFile } from "./contract/sandbox-file.contract.ts";
+import { SandboxFile } from "@morlay/configurable-sandbox/contract";
 import { defaultSandboxToml } from "./defaults.ts";
+import { errnoCodeOf } from "./shape.ts";
 
 @Injectable()
 export class SandboxFileDefault extends SandboxFile {
@@ -44,7 +45,7 @@ export class SandboxFileDefault extends SandboxFile {
     try {
       return await readFile(this.path, "utf8");
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      if (errnoCodeOf(error) !== "ENOENT") {
         // 权限、路径是目录这类是环境问题：读成「没配规则」会让沙箱静默退回官方行为，比启动失败更难查。
         throw error;
       }
@@ -71,7 +72,7 @@ export class SandboxFileDefault extends SandboxFile {
       this.log("info", "已创建默认沙箱规则：%s", this.path);
     } catch (error) {
       // `EEXIST`：并发启动时别人先写了，读回来用他的那份。其它错误：内置那份照样生效。
-      if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+      if (errnoCodeOf(error) === "EEXIST") {
         return await readFile(this.path, "utf8").catch(() => text);
       }
       this.log("warn", "默认沙箱规则写不进去（%s），本次用内置那份：%s", this.path, String(error));

@@ -2,6 +2,7 @@
 import type { BigIntStats } from "node:fs";
 import { stat } from "node:fs/promises";
 import { dirname, sep } from "node:path";
+import { errnoCodeOf } from "./shape.ts";
 
 const MISSING_CODES: ReadonlySet<string> = new Set(["ENOENT", "ENOTDIR"]);
 
@@ -9,7 +10,7 @@ async function statIfPresent(path: string): Promise<BigIntStats | undefined> {
   try {
     return await stat(path, { bigint: true });
   } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
+    const code = errnoCodeOf(error);
     if (code !== undefined && MISSING_CODES.has(code)) return undefined;
     throw error;
   }

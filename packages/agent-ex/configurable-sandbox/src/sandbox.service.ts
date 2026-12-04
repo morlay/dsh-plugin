@@ -13,8 +13,9 @@ import { LocalSandboxProvider } from "@morlay/dsh-sandbox";
 import { Sandbox } from "@morlay/dsh-sandbox";
 import { inject, Injectable, Logger, type Context } from "@morlay/zephyr";
 import { fromCordis } from "@morlay/zephyr/compat";
-import { SandboxRules, type SandboxSettings } from "./contract/sandbox-rules.contract.ts";
+import { SandboxRules, type SandboxSettings } from "@morlay/configurable-sandbox/contract";
 import { extendConfinedArgv } from "./dialects.ts";
+import { hasMethodOf, serviceNamedOf } from "./shape.ts";
 import {
   compileRules,
   isEmptyRules,
@@ -38,6 +39,28 @@ export function upstreamConfigOf(settings: SandboxSettings) {
   };
 }
 
+/**
+ * 判据：值是规则面（`source` / `resolve` 是这份代码真正调的两格）。
+ * @param value - 候选值。
+ * @returns 能不能当 `SandboxRules` 用。
+ */
+function isSandboxRules(value: unknown): value is SandboxRules {
+  // 判据查**这份代码真正调的两格**：`source()`（编规则）与 `settings()`（交给官方基类的配置）。
+  return hasMethodOf(value, "source") && hasMethodOf(value, "settings");
+}
+
+/**
+ * 按名字取**必需**的规则面（装配清单保证它在）。
+ * @param ctx - 上游 ctx。
+ * @param name - 服务名。
+ * @returns 规则面。
+ * @throws 没有它（或形状不对）。
+ */
+function requiredRulesOf(ctx: unknown, name: string): SandboxRules {
+  const found = serviceNamedOf(ctx, name, isSandboxRules);
+  if (found === undefined) throw new TypeError(`[sandbox] 装配里没有 ${name}（或形状不对）`);
+  return found;
+}
 // 官方提供者 + 规则追加。构造面与官方一致（`(ctx, config)`），规则从 deps 注入的读面取。
 export class ConfigurableSandboxProvider extends LocalSandboxProvider {
   // `#` 私有：与包在外面的 Provider 字段不会撞名（TS 的 `private` 会）。
@@ -47,9 +70,7 @@ export class ConfigurableSandboxProvider extends LocalSandboxProvider {
 
   constructor(ctx: UpstreamSandboxContext, config: UpstreamSandboxConfig) {
     super(ctx, config);
-    this.rules = (ctx as unknown as { get(name: string, strict?: boolean): unknown }).get(
-      RULES_DEP,
-    ) as SandboxRules;
+    this.rules = requiredRulesOf(ctx, RULES_DEP);
   }
 
   override async confine(

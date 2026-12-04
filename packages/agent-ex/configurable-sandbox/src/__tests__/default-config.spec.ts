@@ -13,15 +13,44 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SandboxFile, SandboxRules, SandboxRulesDefault } from "@morlay/configurable-sandbox";
-import { bootstrapApplication, Logger } from "@morlay/zephyr";
+import { bootstrapApplication, Logger, type App } from "@morlay/zephyr";
 import { AppEnv } from "@morlay/zephyr-app";
 import { createTestingAppEnv } from "@morlay/zephyr-app/testing";
 import { describe, expect, test } from "@morlay/zephyr/testing";
 import { onTestFinished } from "vitest";
 import { SandboxFileDefault } from "../sandbox-file.service.ts";
 import { defaultSandboxToml } from "../defaults.ts";
+import { propertyOf } from "../shape.ts";
 import { RecordingLogger } from "./support/recording-logger.ts";
 
+/**
+ * 装配里的记录型日志替身（`RecordingLogger` 是这份装配的 `Logger` 提供者）。
+ * @param app - 装配结果。
+ * @returns 替身。
+ * @throws `Logger` 不是记录型替身（用例的前提不成立）。
+ */
+function recordingLoggerOf(app: App): RecordingLogger {
+  const logger = app.get(Logger);
+  return isRecordingLogger(logger) ? logger : rejectRecordingLogger();
+}
+
+/**
+ * 判据：值是记录型日志替身（`warns` 是它真正被读的那一格）。
+ * @param value - 候选值。
+ * @returns 能不能当替身用。
+ */
+function isRecordingLogger(value: unknown): value is RecordingLogger {
+  return Array.isArray(propertyOf(value, "warns"));
+}
+
+/**
+ * 上面那条判据不成立时的出口。
+ * @returns 永不返回。
+ * @throws 恒抛。
+ */
+function rejectRecordingLogger(): never {
+  throw new TypeError("[spec] Logger 不是 RecordingLogger");
+}
 /** 默认文件会读的那五个变量：本用例给哪几个值、删哪几个，都在这里说清。 */
 const ENV_NAMES = [
   "HOME",
@@ -110,7 +139,7 @@ describe("默认 sandbox.toml", () => {
 
       // 判据四：一条 warn 都没有。退化路径（读不到 / 坏 TOML / 字段不认识 / 条目展开失败）都只留一条 warn，
       // 规则源随即是空的。
-      expect((app.get(Logger) as RecordingLogger).warns).toEqual([]);
+      expect(recordingLoggerOf(app).warns).toEqual([]);
 
       // 判据五：八条规则逐条落成规则源（环境已钉住，可以精确比）。
       const source = app.get(SandboxRules).source();
@@ -157,7 +186,7 @@ describe("默认 sandbox.toml", () => {
       expect(source.readOnly).toEqual(["/env/home/.config"]);
       expect(source.deny).toEqual(["mise.*.toml", "**/*.pem"]);
       // 回退不是退化：一条 warn 都不该有。
-      expect((app.get(Logger) as RecordingLogger).warns).toEqual([]);
+      expect(recordingLoggerOf(app).warns).toEqual([]);
     } finally {
       await app.dispose().catch(() => {});
     }
@@ -186,7 +215,7 @@ describe("默认 sandbox.toml", () => {
       expect(source.deny).toEqual(["mise.*.toml", "**/*.pem"]);
 
       // 关键：**恰好一条** warn，且点名缺了哪些变量——不静默、也不刷屏。
-      const warns = (app.get(Logger) as RecordingLogger).warns;
+      const warns = recordingLoggerOf(app).warns;
       expect(warns).toHaveLength(1);
       for (const name of ["HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME"]) {
         expect(warns[0]).toContain(name);

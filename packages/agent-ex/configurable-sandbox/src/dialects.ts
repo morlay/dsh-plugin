@@ -112,4 +112,8 @@ export function extendConfinedArgv(argv: readonly string[], rules: CompiledRules
     case "windows-acl":
       return [...argv];
   }
+  // 联合已经穷尽（`dialectOf` 的返回值去掉 `undefined` 后只剩上表四支）：到这里说明它加了新方言
+  // 却没接上——`never` 让这一行在编译期就红，运行期也 fail loud 而不是静默返回 `undefined`。
+  const exhausted: never = dialect;
+  throw new Error(`sandbox rules: 未知的沙箱方言 ${String(exhausted)}`);
 }

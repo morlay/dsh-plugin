@@ -20,6 +20,9 @@ export function renderPolicyContext(policy: SandboxExecutionPolicy, rules: RuleS
       case "danger-full-access":
         return "文件策略：全权——文件改动不再受限。";
     }
+    // 三种 mode 已穷尽（`never` 让新增 mode 在编译期红）：运行期到这里就 fail loud，不静默给空文本。
+    const exhausted: never = policy.mode;
+    throw new Error(`sandbox policy: 未知的文件策略模式 ${String(exhausted)}`);
   })();
 
   const extras: string[] = [];

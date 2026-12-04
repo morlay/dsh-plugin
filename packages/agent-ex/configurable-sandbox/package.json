@@ -3,6 +3,11 @@
   "version": "0.2.0-alpha.0",
   "private": false,
   "description": "可配置沙箱：替换进程沙箱与文件围栏，在官方语义之上叠加额外可写根、只读根与拒绝项；规则来自 {AppEnv.dataDir}/sandbox.toml。",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/morlay/zephyr.git",
+    "directory": "packages/agent-ex/configurable-sandbox"
+  },
   "files": [
     "dist",
     "src",
@@ -11,6 +16,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./contract": "./src/contract/index.ts",
     "./package.json": "./package.json"
   },
   "publishConfig": {
@@ -18,6 +24,10 @@
       ".": {
         "types": "./dist/index.d.mts",
         "default": "./dist/index.mjs"
+      },
+      "./contract": {
+        "types": "./dist/contract.d.mts",
+        "default": "./dist/contract.mjs"
       },
       "./package.json": "./package.json"
     }
@@ -34,14 +44,10 @@
     "@morlay/zephyr-app": "workspace:^"
   },
   "devDependencies": {
-    "@morlay/dsh-session": "workspace:^"
+    "@morlay/dsh-session": "workspace:^",
+    "vitest": "5.x"
   },
   "engines": {
     "dsh": ">= 0.2.3-alpha.3 < 0.2.4"
-  },
-  "repository": {
-    "type": "git",
-    "url": "https://github.com/morlay/zephyr.git",
-    "directory": "packages/agent-ex/configurable-sandbox"
   }
 }

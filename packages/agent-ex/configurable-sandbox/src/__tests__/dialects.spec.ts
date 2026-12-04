@@ -2,6 +2,20 @@ import { describe, expect, test } from "@morlay/zephyr/testing";
 import { DIALECT_CAPABILITIES, dialectOf, extendConfinedArgv } from "@morlay/configurable-sandbox";
 import { compileRules, ruleSourceOf } from "@morlay/configurable-sandbox";
 
+/**
+ * 取 argv 的第 n 项（用例验的是「第 N 段是 profile 文本」：缺了就说明形状变了）。
+ * @param argv - 命令行。
+ * @param index - 下标。
+ * @returns 那一项。
+ * @throws 没有那一项。
+ */
+function argvAt(argv: readonly string[], index: number): string {
+  const item = argv[index];
+  if (item === undefined) throw new Error(`[spec] argv 没有第 ${String(index)} 项`);
+  return item;
+}
+
+
 const WORKSPACE = "/ws";
 
 function rules(config: { access?: string[] }) {
@@ -82,7 +96,7 @@ describe("extendConfinedArgv", () => {
       SEATBELT_ARGV,
       rules({ access: ["rw /cache", "-- mise.*.toml", "-- secrets"] }),
     );
-    const profile = extended[2] as string;
+    const profile = argvAt(extended, 2);
     expect(extended.slice(0, 2)).toEqual(["/usr/bin/sandbox-exec", "-p"]);
     expect(extended.slice(3)).toEqual(SEATBELT_ARGV.slice(3));
     expect(profile).toContain('(allow file-write* (subpath "/cache"))');
@@ -142,10 +156,10 @@ describe("extendConfinedArgv", () => {
   });
 
   test("Seatbelt：r- 只 deny 写入，-- 才 deny 读", () => {
-    const profile = extendConfinedArgv(
-      SEATBELT_ARGV,
-      rules({ access: ["r- /config", "-- mise.toml"] }),
-    )[2] as string;
+    const profile = argvAt(
+      extendConfinedArgv(SEATBELT_ARGV, rules({ access: ["r- /config", "-- mise.toml"] })),
+      2,
+    );
     expect(profile).toContain('(deny file-write* (subpath "/config"))');
     expect(profile).toContain('(deny file-read* file-write* (subpath "/ws/mise.toml"))');
   });

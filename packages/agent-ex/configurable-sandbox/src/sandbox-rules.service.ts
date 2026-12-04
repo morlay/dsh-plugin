@@ -9,8 +9,8 @@
 // 拒绝规则被静默丢掉就是沙箱静默放宽。
 import { inject, Injectable, Logger, type Context, type OnInit } from "@morlay/zephyr";
 import { AppEnv, parseToml } from "@morlay/zephyr-app";
-import { SandboxFile } from "./contract/sandbox-file.contract.ts";
-import { SandboxRules, type SandboxSettings } from "./contract/sandbox-rules.contract.ts";
+import { SandboxFile } from "@morlay/configurable-sandbox/contract";
+import { SandboxRules, type SandboxSettings } from "@morlay/configurable-sandbox/contract";
 import { ruleSourceOf, type RuleSource, type SkippedAccessEntry } from "./rules.ts";
 
 // 认得的顶层字段；其余一律按坏配置处理。

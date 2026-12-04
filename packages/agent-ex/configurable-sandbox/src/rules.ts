@@ -6,7 +6,8 @@
 // 模板里的变量未设置或为空时**按前缀分档**：`rw` / `r-` 是用户想要的能力，跳过该条并点名（可选变量
 // 不该让整份配置失效）；`--` 是用户写下的边界，跳过它就是静默放宽沙箱，所以照旧整份失败。
 import { isAbsolute, resolve, sep } from "node:path";
-import { canonicalPath, writableRoots } from "@morlay/dsh-sandbox/contract";
+// 两个纯函数是**值**（契约面只出类型）：从包根（宿主值面）取。
+import { canonicalPath, writableRoots } from "@morlay/dsh-sandbox";
 import type { SandboxExecutionPolicy } from "@morlay/dsh-sandbox/contract";
 
 const ENV_TEMPLATE = /\{\{\s*env\.([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g;
@@ -26,7 +27,10 @@ const REGEX_META = /[\\^$+.(){}|]/;
  * @returns 缺失的变量名；全部有值时是空数组。
  */
 function unsetEnvNames(value: string, env: NodeJS.ProcessEnv): string[] {
-  const names = [...value.matchAll(ENV_TEMPLATE)].map((match) => match[1] as string);
+  const names = [...value.matchAll(ENV_TEMPLATE)].flatMap((match) => {
+    const name = match[1];
+    return name === undefined ? [] : [name];
+  });
   return [...new Set(names)].filter((name) => (env[name] ?? "").length === 0);
 }
 
@@ -37,13 +41,13 @@ export function expandEnvTemplates(value: string, env: NodeJS.ProcessEnv): strin
       `sandbox rules: "${value}" references the unset environment variable "${missing}"`,
     );
   }
-  return value.replace(ENV_TEMPLATE, (_match, name: string) => env[name] as string);
+  return value.replace(ENV_TEMPLATE, (_match, name: string) => env[name] ?? "");
 }
 
 export function globToRegexSource(pattern: string): string {
   let source = "";
   for (let index = 0; index < pattern.length; index += 1) {
-    const char = pattern[index] as string;
+    const char = pattern[index] ?? "";
     if (char === "*") {
       if (pattern[index + 1] === "*") {
         index += 1;
@@ -92,13 +96,10 @@ export interface SkippedAccessEntry {
   readonly variables: readonly string[];
 }
 
-export interface RuleSource {
-  readonly allowWrite: readonly string[];
-
-  readonly readOnly: readonly string[];
-
-  readonly deny: readonly string[];
-}
+// `RuleSource` 的定义在契约面（`./contract/sandbox-rules.contract.ts`）：契约面的 `SandboxRules.source()`
+// 返回它，两个实现按它取同一份规则。这里转出，解析侧的消费方（`./rules.ts` 的老入口）不用改路径。
+import type { RuleSource } from "@morlay/configurable-sandbox/contract";
+export type { RuleSource };
 
 export interface CompiledPattern {
   readonly source: string;
