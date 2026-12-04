@@ -21,7 +21,7 @@ import * as PtcExecutorPlugin from "@deepseek-ai/dsh-tool-registry-ptc";
 import { SystemPrompt, ToolRegistry } from "@morlay/dsh-agent";
 import { inject, Injectable, type Context } from "@morlay/zephyr";
 import { fromCordis } from "@morlay/zephyr/compat";
-import { PtcRuntime } from "./contract/ptc-runtime.contract.ts";
+import { PtcRuntime } from "@morlay/dsh-ptc/contract";
 import { AgentScoped } from "@morlay/dsh-agent";
 
 @AgentScoped()

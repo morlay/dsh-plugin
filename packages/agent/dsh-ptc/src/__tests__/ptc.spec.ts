@@ -19,7 +19,8 @@ import { FileSystem } from "@morlay/dsh-fs";
 import { providePtc } from "@morlay/dsh-ptc";
 import { provideSandbox, SandboxPolicyDefault } from "@morlay/dsh-sandbox";
 import { provideSessionProjection } from "@morlay/dsh-session/server";
-import { Subprocess } from "@morlay/dsh-shell";
+import { Subprocess } from "@morlay/dsh-subprocess/contract";
+import { provideSubprocess } from "@morlay/dsh-subprocess/server";
 import { provideShell } from "@morlay/dsh-shell/server";
 import { bootstrapApplication, type App, configure, type Context } from "@morlay/zephyr";
 import { describe, expect, test } from "@morlay/zephyr/testing";
@@ -32,6 +33,7 @@ async function boot(): Promise<App> {
     providers: [
       ...provideSessionProjection(),
 
+      ...provideSubprocess(),
       ...provideShell(),
       ...provideSandbox(
         configure(SandboxPolicyDefault, { mode: "read-only", workspaceRoot: root }),
@@ -55,7 +57,31 @@ async function boot(): Promise<App> {
  * @returns 派生的 scope ctx。
  */
 function freshScope(app: App): Context {
-  return (app.ctx as unknown as Context).extend();
+  return zephyrContextOf(app.ctx).extend();
+}
+
+/**
+ * 把 `App.ctx` 交成本仓的 `Context` 面。
+ *
+ * `App.ctx` 是上游 `cordis/src/context.ts` 那份声明，本仓 `Context` 是包根那份——同一个运行期对象、
+ * 两份类型面（cordis 的方法混入与 `logger` / `reflect` 只在后者上声明得全）。判据照装配入口同一口径
+ * （`bootstrap.ts` 的 `isCordisContextFace`）：装行、注册服务、派发事件要用的方法都在。
+ * @param value - `app.ctx`。
+ * @returns 同一个 ctx 的完整面。
+ * @throws Error 缺成员时抛。
+ */
+function zephyrContextOf(value: unknown): Context {
+  if (isZephyrContext(value)) return value;
+  throw new Error(
+    "ptc spec：app.ctx 缺 cordis 的 ctx 面（plugin / effect / get / provide / on / emit）",
+  );
+}
+
+function isZephyrContext(value: unknown): value is Context {
+  if (typeof value !== "object" || value === null) return false;
+  return ["plugin", "effect", "get", "provide", "on", "emit"].every(
+    (name) => typeof Reflect.get(value, name) === "function",
+  );
 }
 
 describe("ptc 域", () => {

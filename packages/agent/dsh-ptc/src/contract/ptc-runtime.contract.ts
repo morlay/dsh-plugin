@@ -3,8 +3,8 @@ import type NodePtcRuntimeService from "@deepseek-ai/dsh-ptc-runtime-node";
 import { Injectable } from "@morlay/zephyr";
 import type { AssertCoveredStrict, AssertTrue } from "@morlay/zephyr-app/client";
 
-/** 能力词汇：把 JSON Schema 转成 TypeScript 类型字面量（PTC 的程序里给模型看的那种，纯函数）。 */
-export { jsonSchemaToTs } from "@deepseek-ai/dsh-tool-registry-ptc";
+// `jsonSchemaToTs`（把 JSON Schema 转成 PTC 程序里的类型字面量）是上游的**纯函数**（值）：不在契约面，
+// 在包根（`@morlay/dsh-ptc` 的宿主值面）。契约面只出类型，前端取这一面不必碰上游运行期。
 
 @Injectable({ name: "ptcRuntime" })
 export abstract class PtcRuntime {

@@ -6,10 +6,10 @@
 import NodePtcRuntimeService from "@deepseek-ai/dsh-ptc-runtime-node";
 import { FileSystem } from "@morlay/dsh-fs";
 import { Sandbox, SandboxPolicy } from "@morlay/dsh-sandbox";
-import { Subprocess } from "@morlay/dsh-shell";
+import { Subprocess } from "@morlay/dsh-subprocess/contract";
 import { Injectable, inject, type Context } from "@morlay/zephyr";
 import { fromCordis } from "@morlay/zephyr/compat";
-import { PtcRuntime } from "./contract/ptc-runtime.contract.ts";
+import { PtcRuntime } from "@morlay/dsh-ptc/contract";
 
 @Injectable()
 export class PtcRuntimeDefault extends fromCordis(PtcRuntime, NodePtcRuntimeService) {
