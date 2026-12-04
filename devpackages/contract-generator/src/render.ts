@@ -123,10 +123,21 @@ export function renderContract(
       ? service.typeName
       : `${service.typeName} as ${localType}`;
   const lines: string[] = [headerOf(facts.name, "契约")];
-  lines.push(`import type { ${importClause} } from "${importSpecifier}";`);
+  // **空契约不写上游类型 import**（G4）：成员为 0 时那个 `XxxService` 一个地方都用不到，
+  // 写出去就是 `no-unused-vars`（实测 49 处）。空令牌不需要投影基准。
+  // **判据是「渲染结果会不会引用 `localType`」**，不是「成员数是否为 0」：
+  // `project` 支在成员都拿得到签名时不引用它（签名是抄的原文），只有走回退分支才引用。
+  // 所以先算出这一支到底用不用得上 `localType`。
+  const needsLocalType =
+    shape === "wrap" ||
+    members.some((member) => member.signature === undefined);
+  if (needsLocalType) lines.push(`import type { ${importClause} } from "${importSpecifier}";`);
   // **签名里的类型要各自 import**：签名抄的是原文（`spec: JobSpec`），那些类型名得有来源，
   // 否则产物是「有签名、没 import」的半成品。按说明符分组，一组一行。
   // 服务自身的类型名排除在外（上面那行已经 import 了）。
+  // **按成员逐个判**：抄到签名的成员，其 `typeRefs` 会真的出现在产物里；
+  // 走回退分支的成员（`signature` 缺失）渲染成 `localType["成员"]`，它的 `typeRefs` 一个都不出现——
+  // 写出去就是 `no-unused-vars`（实测 24 处）。
   if (typeSpecifiers !== undefined) {
     const bySpecifier = new Map<string, string[]>();
     for (const member of members) {

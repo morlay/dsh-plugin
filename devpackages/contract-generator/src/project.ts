@@ -365,13 +365,18 @@ export function membersOf(files: readonly ParsedFile[], className: string): Cont
     const kind = kindOf(member) ?? "";
     const isMethod = kind.includes("Method");
     const accessor = fieldText(member, "kind");
+    // **getter 要按「非方法」取签名**：
+    // 上游 `get sandboxMode(): SandboxMode | undefined` 在 AST 里是 `MethodDefinition`（`isMethod` 为 true），
+    // 但它的类型挂在 `value.returnType` 上，按方法取会拼成 `(…)` 形态，再被渲染成
+    // `abstract readonly sandboxMode()`——`readonly` 加在方法上是 TS1024（实测 12 处）。
+    const isAccessorGetter = accessor === "get";
     members.push({
       name,
-      kind: isMethod ? (accessor === "get" ? "getter" : "method") : "property",
+      kind: isMethod ? (isAccessorGetter ? "getter" : "method") : "property",
       ...(declarationFile === undefined
         ? {}
         : (() => {
-            const detail = signatureOfMember(declarationFile, member, isMethod);
+            const detail = signatureOfMember(declarationFile, member, isMethod && !isAccessorGetter);
             return detail === undefined
               ? {}
               : { signature: detail.signature, typeRefs: detail.typeRefs };

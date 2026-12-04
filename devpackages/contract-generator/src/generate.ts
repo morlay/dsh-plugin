@@ -576,15 +576,28 @@ async function signatureSpecifiersOf(
     // 契约文件本身就在那个 contract 面里，从自己面的出口 import 自己是**循环**。
     // 这种情况直接引上游子路径——当前包就是承载者，不违反分层（非承载者才不许直连上游）。
     if (owner !== undefined && owner !== ownerPackage) {
+      // **G10：先判会不会成环**。反向依赖时不走承载者出口，直连上游——
+      // 分层优先于转出：`dsh-session` 的契约要用 `ReasoningEffortId`，而它永远不可能依赖 `dsh-agent`。
+      // 这种情况下契约文件从上游引，就是它该做的事（契约本来就是上游声明的投影）。
+      if (await dependsOn(repoRootOf(upstreamRoot), owner, ownerPackage)) {
+        origins.set(name, owner === ownerPackage ? packageName : upstreamPackage + suffixOf(specifier, upstreamPackage));
+        continue;
+      }
+      // **G11：承载者出口** —— 生成物自动补 `export type`，手写物标「等 M 阶段」。
+      await ensureCarrierExportsType(repoRootOf(upstreamRoot), owner, name);
       origins.set(name, owner + "/contract");
       continue;
     }
-    void upstreamPackage;
-    if (specifier === packageName) {
-      // ④ 无承载者：子路径按「类型在哪个导出文件」算——`/types` 是多数情况
-      //（纯类型出口，浏览器半引它安全；包根会拖宿主实现）。
+    // **自投影短路在所有检查之前**：本包投影自己的上游时，那个包通过 `vendor` 路径解析，
+    // 与「清不清单」「装没装」都无关（`@deepseek-ai/cordis` 永远不在清单里、
+    // `@deepseek-ai/dsh-session` 从不进 `node_modules`——但它们都能解析）。
+    if (upstreamPackage === packageName) {
       origins.set(name, await subpathOfType(upstreamRoot, packageName, name));
+      continue;
     }
+    // **G9：跨包的上游必须可解析**。清单里有、但 `node_modules` 里没有的（没装）写出去就是 TS2307，
+    // 不许静默写（实测 `dsh-fs` 的 `PatchHunk` → `@deepseek-ai/dsh-fs-patch` 没装）。
+    await assertUpstreamResolvable(repoRootOf(upstreamRoot), upstreamPackage, name);
   }
   return origins;
 }
@@ -970,4 +983,138 @@ function wrappedFieldOf(
 function brandFileNameOf(facts: UpstreamFacts): string {
   const short = facts.name.replace("@deepseek-ai/", "").replace(/^dsh-/u, "");
   return short + ".brand.ts";
+}
+
+/**
+ * 上游根 → 仓库根（`vendor/deepseek-harness` 往上两级）。
+ * @param upstreamRoot - 上游根。
+ * @returns 仓库根。
+ */
+function repoRootOf(upstreamRoot: string): string {
+  return join(upstreamRoot, "..", "..");
+}
+
+/**
+ * `owner` 是否依赖 `ownerPackage`（用本仓包的 `dependencies` / `peerDependencies` 判）。
+ *
+ * **反向依赖时不能走承载者出口**：那会成环。`dsh-command` 要 `conversation` 的 `ClientSessionContext`，
+ * 而 `conversation` 依赖 `command`；`dsh-session` 要 `agent` 的 `ReasoningEffortId`，而 `agent` 依赖 `session`。
+ * @param repoRoot - 仓库根。
+ * @param owner - 承载者包名。
+ * @param ownerPackage - 当前正在生成的包。
+ * @returns 承载者依赖当前包时 true（会成环）。
+ */
+async function dependsOn(
+  repoRoot: string,
+  owner: string,
+  ownerPackage: string,
+): Promise<boolean> {
+  const { readFile: readFileOf } = await import("node:fs/promises");
+  const shortName = owner.replace(/^@[^/]+\//u, "");
+  for (const layer of ["agent", "agent-ex", "zephyr"]) {
+    const text = await readFileOf(
+      join(repoRoot, "packages", layer, shortName, "package.json"),
+      "utf8",
+    ).catch(() => undefined);
+    if (text === undefined) continue;
+    const parsed: unknown = JSON.parse(text);
+    if (typeof parsed !== "object" || parsed === null) return false;
+    for (const field of ["dependencies", "peerDependencies", "devDependencies"]) {
+      const table: unknown = Reflect.get(parsed, field);
+      if (typeof table !== "object" || table === null) continue;
+      if (Reflect.get(table, ownerPackage) !== undefined) return true;
+    }
+    return false;
+  }
+  return false;
+}
+
+/**
+ * 从 `@scope/pkg/sub/path` 里剥出 `/sub/path`（`@scope/pkg` 本身给空串）。
+ * @param specifier - 完整说明符。
+ * @param upstreamPackage - 上游包名。
+ * @returns 子路径（含前导 `/`）或空串。
+ */
+function suffixOf(specifier: string, upstreamPackage: string): string {
+  return specifier.startsWith(upstreamPackage) ? specifier.slice(upstreamPackage.length) : "";
+}
+
+/**
+ * **G11**：确保承载者的 contract 面转出了那个类型。
+ *
+ * 分两种：
+ * - 承载者的 contract 是**生成物**（有 `@generated` 头注）→ 往 `src/contract/index.ts` 追加
+ *   `export type { T } from "<承载者包名>"`；
+ * - 承载者的 contract 是**手写物** → 打警告「等 M 阶段」，**不阻塞**（那个包迁移后自动变第一种）。
+ * @param repoRoot - 仓库根。
+ * @param ownerPackage - 承载者包名。
+ * @param typeName - 类型名。
+ */
+async function ensureCarrierExportsType(
+  repoRoot: string,
+  ownerPackage: string,
+  typeName: string,
+): Promise<void> {
+  const { readFile: readFileOf, readdir: readdirOf, writeFile: writeFileOf } = await import(
+    "node:fs/promises",
+  );
+  const shortName = ownerPackage.replace(/^@[^/]+\//u, "");
+  for (const layer of ["agent", "agent-ex", "zephyr"]) {
+    const contractDir = join(repoRoot, "packages", layer, shortName, "src", "contract");
+    const indexPath = join(contractDir, "index.ts");
+    const indexText = await readFileOf(indexPath, "utf8").catch(() => undefined);
+    if (indexText === undefined) continue;
+    if (indexText.includes(typeName)) return;
+    for (const name of await readdirOf(contractDir).catch(() => [] as string[])) {
+      if (!name.endsWith(".ts") || name === "index.ts") continue;
+      const text = await readFileOf(join(contractDir, name), "utf8").catch(() => "");
+      if (text.includes(typeName)) return;
+    }
+    if (!indexText.includes("@generated by @local/contract-generator")) {
+      console.warn(
+        "⚠ " + ownerPackage + " 的 contract 是手写物，未转出 " + typeName + "（等 M 阶段迁移后自动修）。",
+      );
+      return;
+    }
+    const addition =
+      "\n// 承载者出口补全（G11）：别的包的契约要用它，而承载者的生成物原本只出自己那一份。\n" +
+      "export type { " + typeName + " } from \"" + ownerPackage + "\";\n";
+    await writeFileOf(indexPath, indexText.trimEnd() + "\n" + addition);
+    return;
+  }
+}
+
+/**
+ * **G9**：跨包的上游包必须能找到它的 `package.json`（清单 + vendor 目录都在）。
+ *
+ * 判据不查 `node_modules`：本仓的上游包通过 `vendor` 路径解析，装没装是另一件事。
+ * 真正要拦的是「清单里没有 / 目录里没有 package.json」——那种写出去必然 TS2307。
+ * @param repoRoot - 仓库根。
+ * @param upstreamPackage - 上游包名。
+ * @param typeName - 类型名（报错文案用）。
+ * @throws 清单里没有、或目录里没有 package.json。
+ */
+async function assertUpstreamResolvable(
+  repoRoot: string,
+  upstreamPackage: string,
+  typeName: string,
+): Promise<void> {
+  // **`@deepseek-ai/cordis` 是框架本身，不在 package-exports 清单里**——但它是所有包的
+  // 直接依赖，一定能解析。豁免它，别让「清单里没有」被当成「不可解析」。
+  if (upstreamPackage === "@deepseek-ai/cordis") return;
+  const { readFile: readFileOf } = await import("node:fs/promises");
+  const manifest = await readManifest(repoRoot);
+  const dir = manifest[upstreamPackage]?.dir;
+  if (typeof dir !== "string") {
+    throw new Error(upstreamPackage + " 不在清单里，无法定位 " + typeName + " 的导出入口。");
+  }
+  const upstreamRoot = join(repoRoot, "vendor", "deepseek-harness");
+  const manifestText = await readFileOf(join(upstreamRoot, dir, "package.json"), "utf8").catch(
+    () => undefined,
+  );
+  if (manifestText === undefined) {
+    throw new Error(
+      upstreamPackage + " 的目录 " + dir + " 里没有 package.json，无法解析 " + typeName + "。",
+    );
+  }
 }
