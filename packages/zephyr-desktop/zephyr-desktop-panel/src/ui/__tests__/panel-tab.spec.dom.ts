@@ -42,7 +42,7 @@ async function mountRegistry() {
       DesktopPanelTab,
     ],
     timeoutMs: 60_000,
-  } as never);
+  });
 }
 
 describe("桌面浏览器面板的注册", { timeout: 60_000 }, () => {
@@ -66,7 +66,7 @@ describe("桌面浏览器面板的注册", { timeout: 60_000 }, () => {
   });
 
   test("有桥（桌面宿主）：类型 + guide 入口都在", async () => {
-    (globalThis as { __DSH_BROWSER_PANE__?: BrowserPaneBridgeLike }).__DSH_BROWSER_PANE__ = BRIDGE;
+    Reflect.set(globalThis, "__DSH_BROWSER_PANE__", BRIDGE);
     const app = await mountRegistry();
     try {
       const tabs = app.get(SidebarRightTabs);
@@ -79,7 +79,7 @@ describe("桌面浏览器面板的注册", { timeout: 60_000 }, () => {
         "没有打开路径：guide 缺这一项，而全仓没有 openTab(PANEL_ID)——这一页永远打不开",
       ).toContain(PANEL_ID);
     } finally {
-      delete (globalThis as { __DSH_BROWSER_PANE__?: BrowserPaneBridgeLike }).__DSH_BROWSER_PANE__;
+      Reflect.deleteProperty(globalThis, "__DSH_BROWSER_PANE__");
       await app.dispose();
     }
   });

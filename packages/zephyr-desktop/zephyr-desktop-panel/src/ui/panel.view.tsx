@@ -10,6 +10,7 @@ import { inject, Injectable, type OnInit } from "@morlay/zephyr";
 import { Slots } from "@morlay/zephyr-app/client";
 import { browserPaneOf, panelBoundsOf, type PaneState } from "./panel-bridge.ts";
 import { PANEL_ID } from "./panel-slots.ts";
+import { isRecord, stringOf } from "./shape.ts";
 
 const BAR_STYLE = {
   display: "flex",
@@ -31,7 +32,8 @@ export function DesktopPanelBody(props: {
 
   // 状态只有一条来源：主进程推来的那一份；卸载时退订。
   useEffect(() => {
-    if (bridge === undefined) return;
+    // 显式回 `undefined`：这条 effect 的另一支回的是清理函数，返回值口径要一致。
+    if (bridge === undefined) return undefined;
     const off = bridge.subscribe((change) => {
       if (change.id !== PANEL_ID) return;
       setState(change.state);
@@ -44,9 +46,10 @@ export function DesktopPanelBody(props: {
 
   // 开与关都跟着这一块走：挂上就开（view 由主进程建），卸下就关（销毁 webContents）。
   useEffect(() => {
-    if (bridge === undefined) return;
+    // 两个早退都显式回 `undefined`（另一支回清理函数）。
+    if (bridge === undefined) return undefined;
     const bounds = panelBoundsOf(host.current);
-    if (bounds === undefined) return;
+    if (bounds === undefined) return undefined;
     void bridge.open({ id: PANEL_ID, bounds });
     return () => {
       void bridge.close(PANEL_ID);
@@ -55,7 +58,8 @@ export function DesktopPanelBody(props: {
 
   // 矩形跟随：挂载、缩放、右栏开合都会改变它。
   useEffect(() => {
-    if (bridge === undefined) return;
+    // 显式回 `undefined`：这条 effect 的另一支回的是清理函数。
+    if (bridge === undefined) return undefined;
     const push = (): void => {
       const bounds = panelBoundsOf(host.current);
       if (bounds !== undefined) void bridge.bounds(PANEL_ID, bounds);
@@ -73,8 +77,9 @@ export function DesktopPanelBody(props: {
   const go = (): void => {
     if (bridge === undefined) return;
     void bridge.navigate(PANEL_ID, address).then((result) => {
-      const rejected = result as { ok?: boolean; reason?: string };
-      setReason(rejected.ok === false ? (rejected.reason ?? "打不开这个地址") : undefined);
+      const rejected = isRecord(result) ? result : {};
+      setReason(rejected.ok === false ? (stringOf(rejected, "reason") ?? "打不开这个地址") : undefined);
+      return rejected;
     });
   };
 
@@ -121,6 +126,16 @@ export function DesktopPanelBody(props: {
   );
 }
 
+/** 位置条目（位置名运行期才知道：只用到 `name` 与 `key`）。 */
+interface RuntimeSlotEntry {
+  readonly name: string;
+  readonly key?: string;
+}
+
+/** 注册表的擦除面（上游 `register` 的实现签名：收运行时拼出来的条目与任意组件）。 */
+interface RuntimeSlotRegistrar {
+  register(entry: RuntimeSlotEntry, component: unknown): () => void;
+}
 /**
  * 右栏的浏览器面板（位置上的那一页）。
  *
@@ -134,11 +149,19 @@ export class DesktopPanelView implements OnInit {
   private off: (() => void) | undefined;
 
   onInit(): void {
-    // 位置名只有运行时才知道，走上游同一支 `register`：调用点用 `as never` 收窄
-    // （与 `slot-view.tsx` 的装配器注册同一写法）。
-    const options = { name: "sidebar.right.pane.tab", key: PANEL_ID };
+    // 位置名只有运行时才知道：走上游 `register` 的**实现签名**（擦除面，`name` 是字符串）。
+    // 与 `zephyr-app` 的 `registerAtRuntime` 同一写法：同一个对象按实现签名看一次，不做类型转换。
+    const options: RuntimeSlotEntry = { name: "sidebar.right.pane.tab", key: PANEL_ID };
     const component = (): ReactNode => <DesktopPanelBody bridge={browserPaneOf()} />;
-    this.off = this.slots.register(options as never, component as never);
+    this.off = this.registrar().register(options, component);
+  }
+
+  /**
+   * 本链注册表的擦除面（`register` 的重载之外那条实现签名）。
+   * @returns 擦除面。
+   */
+  private registrar(): RuntimeSlotRegistrar {
+    return this.slots;
   }
 
   onDispose(): void {

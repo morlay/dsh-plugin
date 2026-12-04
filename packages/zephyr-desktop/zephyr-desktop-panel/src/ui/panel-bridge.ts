@@ -8,6 +8,21 @@
 // + 权限全拒 + 无 preload」。两者是**架构冲突**，不是实现不同——接过去就等于放弃已经做好的隔离面。
 // 取舍见 `../../.agents/designs/20261126-地址栏沿用上游chrome.md`。
 
+import { isObjectLike, propertyOf } from "./shape.ts";
+
+/**
+ * 一次量出来的盒子（`DOMRect` 的子集：本包只读这四个数）。
+ *
+ * 声明成子集而不是 `DOMRect`：`getBoundingClientRect` 的真实返回是 `DOMRect`（超集，可直接传），
+ * 而测试给一个 `{ x, y, width, height }` 的结构化替身也合法——判据本来就只有这四个数。
+ */
+export interface PaneBox {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
 /** 面板在窗口坐标系里占的矩形（与壳的 `PaneRect` 同一个形状：两个包不互相依赖，各写一份）。 */
 export interface PaneRect {
   readonly x: number;
@@ -53,14 +68,44 @@ export interface BrowserPaneBridgeLike {
 }
 
 /**
+ * 判据：值能不能当「带桥的宿主」用（`__DSH_BROWSER_PANE__` 这一格在，或者本来就是普通对象）。
+ * @param value - `globalThis` 或替身。
+ * @returns 能不能当宿主。
+ */
+function isBridgeHost(value: unknown): value is { readonly __DSH_BROWSER_PANE__?: BrowserPaneBridgeLike } {
+  return isObjectLike(value);
+}
+
+/**
+ * 取桥宿主（页面侧是 `globalThis`，用例里是替身）。
+ * @param value - `globalThis` 或替身。
+ * @returns 宿主面。
+ * @throws 它不是对象。
+ */
+function bridgeHostOf(value: unknown): { readonly __DSH_BROWSER_PANE__?: BrowserPaneBridgeLike } {
+  if (!isBridgeHost(value)) throw new TypeError("[panel] 宿主不是对象");
+  return value;
+}
+/**
+ * 判据：值能不能当面板桥用（本包真正调的那几格：`open` / `bounds` / `navigate` / `close` / `state` / `subscribe`）。
+ * @param value - `__DSH_BROWSER_PANE__` 上读到的值。
+ * @returns 能不能当桥用。
+ */
+function isBrowserPaneBridge(value: unknown): value is BrowserPaneBridgeLike {
+  return ["open", "bounds", "navigate", "close", "state", "subscribe"].every(
+    (name) => typeof propertyOf(value, name) === "function",
+  );
+}
+/**
  * 拿桥（非桌面宿主里没有它：面板在这种宿主里不渲染）。
  * @param host - 默认当前 window（测试可注入）。
  * @returns 桥，或 `undefined`。
  */
 export function browserPaneOf(
-  host: { readonly __DSH_BROWSER_PANE__?: BrowserPaneBridgeLike } = globalThis as never,
+  host: { readonly __DSH_BROWSER_PANE__?: BrowserPaneBridgeLike } = bridgeHostOf(globalThis),
 ): BrowserPaneBridgeLike | undefined {
-  return host.__DSH_BROWSER_PANE__;
+  const found = propertyOf(host, "__DSH_BROWSER_PANE__");
+  return isBrowserPaneBridge(found) ? found : undefined;
 }
 
 /**
@@ -75,7 +120,7 @@ export function browserPaneOf(
  * @returns 面板矩形，或 `undefined`（元素不在就什么都不报）。
  */
 export function panelBoundsOf(
-  element: { getBoundingClientRect(): DOMRect } | null,
+  element: { getBoundingClientRect(): PaneBox } | null,
 ): PaneRect | undefined {
   if (element === null) return undefined;
   const rect = element.getBoundingClientRect();

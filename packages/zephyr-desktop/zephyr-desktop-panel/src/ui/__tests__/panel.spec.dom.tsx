@@ -9,12 +9,53 @@ import {
 } from "../panel-bridge.ts";
 import { PANEL_ID } from "../panel-slots.ts";
 import { DesktopPanelBody } from "../panel.view.tsx";
+import type { PaneBox } from "../panel-bridge.ts";
+import { callableOf, isObjectLike } from "../shape.ts";
+
+/**
+ * 判据：值能当「可量尺寸的元素」用（`panelBoundsOf` 只调 `getBoundingClientRect`）。
+ * @param value - 候选值。
+ * @returns 能不能当那个面用。
+ * @throws 它没有 `getBoundingClientRect`。
+ */
+function elementOf(value: unknown): { getBoundingClientRect(): PaneBox } {
+  if (!isObjectLike(value) || typeof callableOf(value, "getBoundingClientRect") !== "function") {
+    throw new TypeError("[spec] 不是可量尺寸的元素");
+  }
+  return isMeasurable(value) ? value : rejectElement();
+}
+
+/**
+ * 判据：值有 `getBoundingClientRect`（结构化收窄）。
+ * @param value - 候选值。
+ * @returns 成立与否。
+ */
+function isMeasurable(value: object): value is { getBoundingClientRect(): PaneBox } {
+  return typeof Reflect.get(value, "getBoundingClientRect") === "function";
+}
+
+/**
+ * 上面那条判据不成立时的出口。
+ * @returns 永不返回。
+ * @throws 恒抛。
+ */
+function rejectElement(): never {
+  throw new TypeError("[spec] 不是可量尺寸的元素");
+}
+
 // happy-dom 没有 ResizeObserver：面板只用它来收「矩形变了」，测试里给个空实现。
-globalThis.ResizeObserver ??= class {
-  observe(): void {}
-  unobserve(): void {}
-  disconnect(): void {}
-} as never;
+// happy-dom 没有 ResizeObserver：面板只用它来收「矩形变了」，给个空实现（按名字装，不转换类型）。
+if (globalThis.ResizeObserver === undefined) {
+  Reflect.set(
+    globalThis,
+    "ResizeObserver",
+    class {
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    },
+  );
+}
 /** 假桥：记下每个意图，能让测试自己推 state。 */
 function fakeBridge(): BrowserPaneBridgeLike & {
   readonly calls: string[];
@@ -62,7 +103,7 @@ describe("面板矩形（panelBoundsOf）", () => {
     const element = {
       getBoundingClientRect: () => ({ x: 10.4, y: 20.6, width: 300.5, height: 200.4 }),
     };
-    expect(panelBoundsOf(element as never)).toEqual({ x: 10, y: 21, width: 301, height: 200 });
+    expect(panelBoundsOf(elementOf(element))).toEqual({ x: 10, y: 21, width: 301, height: 200 });
   });
 });
 describe("面板桥的取用（browserPaneOf）", () => {
