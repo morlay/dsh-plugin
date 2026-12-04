@@ -14,7 +14,7 @@ import { CommandRegistryDefault } from "@morlay/dsh-command";
 import { provideUpload } from "@morlay/dsh-upload/server";
 import { bootstrapApplication, Injectable, type App, configure } from "@morlay/zephyr";
 import { RemoteHandlers } from "@morlay/zephyr-app";
-import { Connection, RemoteHandlersDefault } from "@morlay/zephyr-app";
+import { Connection, RemoteHandlersDefault, provideRemoteGroups } from "@morlay/zephyr-app";
 import { describe, expect, test } from "@morlay/zephyr/testing";
 import { onTestFinished } from "vitest";
 
@@ -118,7 +118,7 @@ class FakeConnection extends Connection {
   readonly rpc: Connection["rpc"] = {
     handle: () => async () => {},
     intercept: () => async () => {},
-  } as Connection["rpc"];
+  };
 
   readonly fetch: Connection["fetch"] = {
     register:
@@ -134,7 +134,7 @@ class FakeConnection extends Connection {
     throw new Error("spec: 不接连接");
   }
 
-  readonly browserPeer = {} as Connection["browserPeer"];
+  readonly browserPeer = {};
 }
 
 /** 起一套真附件存储（临时 `dshHome`）+ 真上传行 + 本包的 wire 端点。 */
@@ -154,6 +154,7 @@ async function boot(): Promise<{ app: App; root: string }> {
       FakeAgentDirectory,
       FakeConnection,
       ...provideUpload(),
+      ...provideRemoteGroups(),
     ],
     timeoutMs: 10_000,
   });
@@ -177,13 +178,12 @@ interface UploadValueWire {
  */
 function uploadValueOf(value: unknown): UploadValueWire | undefined {
   if (typeof value !== "object" || value === null) return undefined;
-  const payload = value as Record<string, unknown>;
-  if (!("receiptId" in payload) || typeof payload.receiptId !== "string") return undefined;
-  if (!("file" in payload) || typeof payload.file !== "object" || payload.file === null)
+  if (!("receiptId" in value) || typeof value.receiptId !== "string") return undefined;
+  if (!("file" in value) || typeof value.file !== "object" || value.file === null)
     return undefined;
-  const file = payload.file;
+  const file = value.file;
   if (!("attachmentId" in file) || typeof file.attachmentId !== "string") return undefined;
-  return { receiptId: payload.receiptId, file: { attachmentId: file.attachmentId } };
+  return { receiptId: value.receiptId, file: { attachmentId: file.attachmentId } };
 }
 
 describe("fileUploads/upload 的 wire 端点", () => {

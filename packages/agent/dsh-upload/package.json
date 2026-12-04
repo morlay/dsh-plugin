@@ -12,6 +12,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./server": "./src/server/index.ts",
+    "./contract": "./src/contract/index.ts",
     "./endpoint": "./src/endpoint/index.ts",
     "./package.json": "./package.json",
     "./ui": "./src/ui/index.ts"
@@ -25,6 +26,10 @@
       "./server": {
         "types": "./dist/server.d.mts",
         "default": "./dist/server.mjs"
+      },
+      "./contract": {
+        "types": "./dist/contract.d.mts",
+        "default": "./dist/contract.mjs"
       },
       "./endpoint": {
         "types": "./dist/endpoint.d.mts",
@@ -47,6 +52,10 @@
     "@morlay/dsh-session": "workspace:^",
     "@morlay/zephyr": "workspace:^",
     "@morlay/zephyr-app": "workspace:^"
+  },
+  "devDependencies": {
+    "@deepseek-ai/dsh-client-file-upload": "workspace:^",
+    "vitest": "5.x"
   },
   "peerDependencies": {
     "@deepseek-ai/dsh-client-file-upload": "workspace:^"

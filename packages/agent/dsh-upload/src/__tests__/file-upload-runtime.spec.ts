@@ -24,7 +24,7 @@ class FakeHostConnection extends Connection {
   readonly rpc: Connection["rpc"] = {
     handle: () => async () => {},
     intercept: () => async () => {},
-  } as Connection["rpc"];
+  };
 
   readonly fetch: Connection["fetch"] = {
     register:
@@ -40,7 +40,7 @@ class FakeHostConnection extends Connection {
     throw new Error("spec: 不接连接");
   }
 
-  readonly browserPeer = {} as Connection["browserPeer"];
+  readonly browserPeer = {};
 }
 
 /** 假连接面（**浏览器面**）：`Remote` 行构造期只用到这一面的形状（本 spec 不建连）。 */

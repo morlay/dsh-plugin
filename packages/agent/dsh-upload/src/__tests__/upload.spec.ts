@@ -89,16 +89,16 @@ class FakeConnection extends Connection {
   readonly routes: { readonly path: string }[] = [];
 
   readonly fetch: Connection["fetch"] = {
-    register: (route: never): (() => void) => {
-      this.routes.push(route as { readonly path: string });
-      return () => {};
+    register: (route) => {
+      this.routes.push(route);
+      return async () => {};
     },
-  } as Connection["fetch"];
+  };
 
   readonly rpc: Connection["rpc"] = {
     handle: () => async () => {},
     intercept: () => async () => {},
-  } as Connection["rpc"];
+  };
 
   createSharedFetchHandler(): never {
     throw new Error("spec: 不建共享分派器");
@@ -108,7 +108,7 @@ class FakeConnection extends Connection {
     throw new Error("spec: 不接连接");
   }
 
-  readonly browserPeer = {} as Connection["browserPeer"];
+  readonly browserPeer = {};
 }
 
 async function boot(appEnv: AppEnvFixture): Promise<{ app: App; connection: FakeConnection }> {
@@ -131,8 +131,8 @@ async function boot(appEnv: AppEnvFixture): Promise<{ app: App; connection: Fake
   // 卸载登记在 `appEnv.onCleanup`：fixture 先卸它、再删临时目录（`onTestFinished` 跑在删目录之后，
   // 那会把 sessions / cache 写回已删的路径）。
   appEnv.onCleanup(() => app.dispose());
-  // 按**契约**取：`FakeConnection` 的令牌是它继承的 `ClientConnection`（`app.get` 认令牌、不认实现类）。
-  return { app, connection: app.get(Connection) as FakeConnection };
+  // 按**契约**取：`FakeConnection` 的令牌是它继承的 `Connection`（`app.get` 认令牌、不认实现类）。
+  return { app, connection: app.get(FakeConnection) };
 }
 
 describe("fileUploads：上游单槽 resolver 语义", () => {

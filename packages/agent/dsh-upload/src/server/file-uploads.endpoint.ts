@@ -7,33 +7,25 @@
 // 上游实例挂上来了，这里只做「会话 → agent」的解析与结果的转发。
 //
 // 组名与方法名都来自契约（`@RemoteGroup` / `@RemoteMethod`），这里不出现 `"fileUploads/upload"` 这种字符串。
+// descriptor 与注册到 wire 都由装载入口（`provideRemoteGroups()`）按这个类的声明统一做。
 import type {
   EncodedFileUploadRequest,
   FileUploadValue,
 } from "@deepseek-ai/dsh-client-file-upload/types";
 import { SessionId } from "@morlay/dsh-session/endpoint";
 import { AgentDirectory } from "@morlay/dsh-agent";
-import { inject, Injectable, type OnDispose } from "@morlay/zephyr";
-import { RemoteHandlers } from "@morlay/zephyr-app";
-import { RemoteGroup, registerRemoteGroup } from "@morlay/zephyr-app/remote";
-import { FileUploadStore } from "../contract/file-upload-store.contract.ts";
-import { FileUploadsEndpoint } from "../endpoint/index.ts";
+import { inject, Injectable } from "@morlay/zephyr";
+import { RemoteGroup } from "@morlay/zephyr-app/remote";
+import { FileUploadStore } from "@morlay/dsh-upload/contract";
+import { FileUploadsEndpoint } from "@morlay/dsh-upload/endpoint";
 
 /** `fileUploads` 组的宿主实现。 */
 @RemoteGroup()
 @Injectable()
-export class FileUploadEndpointRow extends FileUploadsEndpoint implements OnDispose {
-  private readonly handlers = inject(RemoteHandlers);
-
+export class FileUploadEndpointRow extends FileUploadsEndpoint {
   private readonly uploads = inject(FileUploadStore);
 
   private readonly agents = inject(AgentDirectory);
-
-  private readonly disposers: (() => void)[] = [];
-
-  onInit(): void {
-    this.disposers.push(registerRemoteGroup(this.handlers, this));
-  }
 
   /**
    * 一次编码上传：解析接收方 agent，交给上游 `upload`（它落附件并暂存回执）。
@@ -49,9 +41,5 @@ export class FileUploadEndpointRow extends FileUploadsEndpoint implements OnDisp
     if (found === undefined) throw new Error(`fileUploads/upload: 会话 "${agent}" 没有 agent`);
     // 裸值协议（与上游 `@Remote` 一致）：失败是异常，不再包 `{ ok, value }`。
     return await this.uploads.upload(found, request, new AbortController().signal);
-  }
-
-  onDispose(): void {
-    for (const dispose of this.disposers.splice(0)) dispose();
   }
 }
