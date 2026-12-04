@@ -68,6 +68,17 @@ async function boot(): Promise<App> {
   return app;
 }
 
+/**
+ * 判一个 ctx 能不能当 `AgentScopedRows.install` 的入参（类型从那个方法派生：不另抄一份 `Context`）。
+ *
+ * 两边运行期是同一颗 cordis ctx（本仓 `Context` 只补了成员声明），所以判 cordis 的读面在不在。
+ * @param value - 待判的值。
+ * @returns 是不是 install 收的 ctx。
+ */
+function isInstallContext(value: object): value is Parameters<AgentScopedRows["install"]>[0] {
+  return typeof Reflect.get(value, "effect") === "function" && typeof Reflect.get(value, "get") === "function";
+}
+
 describe("skill 域的技能工具行", () => {
   test(
     "这一行按 agent 装配：装进某个 scope 才登记 `skill`，应用根上没有它",
@@ -77,7 +88,9 @@ describe("skill 域的技能工具行", () => {
       // 行声明了 `@AgentScoped()`：装配期不装根，工具也就还没登记。
       expect(app.get(ToolRegistrations).getAll(), "应用根上不该有它").toEqual([]);
 
-      const scope = (app.ctx as unknown as Context).extend();
+      // `app.ctx` 就是那颗根 ctx（coralis `Context.extend()` 是它的公开成员）：开一个子 scope。
+      const scope = app.ctx.extend();
+      if (!isInstallContext(scope)) throw new Error("装配根 ctx 不是 cordis ctx：装不了 per-agent 行");
       // 装进这个 scope 不抛 = 上游 `ctx.tools.register` 在这个 agent 的服务面上成功了；
       // 若还传的是根那份实例，第二个 scope 再装就会撞名。
       await app.get(AgentScopedRows).install(scope);

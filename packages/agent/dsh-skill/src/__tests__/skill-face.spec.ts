@@ -17,9 +17,10 @@ describe("技能注册表的契约面", () => {
       timeoutMs: 20_000,
     });
     onTestFinished(() => app.dispose().catch(() => {}));
-    const skill = app.get(Skill) as unknown as Record<string, unknown>;
-    expect(typeof skill["list"]).toBe("function");
-    expect(typeof skill["get"]).toBe("function");
-    expect(typeof skill["snapshot"]).toBe("function");
+    // `app.get(Skill)` 就是那份契约面：三个成员直接按类型读，不必先抹成一张表。
+    const skill = app.get(Skill);
+    expect(typeof skill.list).toBe("function");
+    expect(typeof skill.get).toBe("function");
+    expect(typeof skill.snapshot).toBe("function");
   });
 });

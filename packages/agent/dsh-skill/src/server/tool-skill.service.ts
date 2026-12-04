@@ -3,7 +3,7 @@ import { Injectable, inject, type Context } from "@morlay/zephyr";
 import { fromCordis } from "@morlay/zephyr/compat";
 import * as ToolSkillPlugin from "@deepseek-ai/dsh-tool-skill";
 import { AgentDirectory } from "@morlay/dsh-agent";
-import { Skill } from "../contract/skill.contract.ts";
+import { Skill } from "@morlay/dsh-skill/contract";
 import { ToolRegistry } from "@morlay/dsh-agent";
 import { WorkingDirectory } from "@morlay/dsh-agent";
 import { AgentScoped } from "@morlay/dsh-agent";

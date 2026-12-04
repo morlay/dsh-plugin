@@ -1,9 +1,9 @@
 // `skills` 组的上游适配行：把上游 `SessionSkillCatalog`（`TypertRemoteService`，namespace `skills`）接管成
-// 本仓的契约令牌 `SkillCatalogHost`。端点行（`server/skill-endpoint.service.ts`）只按契约注入它。
+// 本仓的契约令牌 `SkillCatalogHost`。端点行（`server/skills.endpoint.ts`）只按契约注入它。
 import { SessionSkillCatalog } from "@morlay/dsh-conversation";
 import { AgentDirectory } from "@morlay/dsh-agent";
 import { SessionQuery } from "@morlay/dsh-session";
-import { Skill } from "@morlay/dsh-skill";
+import { Skill } from "@morlay/dsh-skill/contract";
 import { WorkingDirectory } from "@morlay/dsh-agent";
 import { inject, Injectable, type Context } from "@morlay/zephyr";
 import { fromCordis } from "@morlay/zephyr/compat";

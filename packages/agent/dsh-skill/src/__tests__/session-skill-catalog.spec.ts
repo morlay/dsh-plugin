@@ -7,10 +7,16 @@
 import { provideAgent } from "@morlay/dsh-agent";
 import { FsSandbox, SandboxDefault, SandboxPolicyDefault } from "@morlay/dsh-sandbox";
 import { provideSession, provideSessionProjection } from "@morlay/dsh-session/server";
-import { SubprocessDefault } from "@morlay/dsh-shell";
+import { provideSubprocess } from "@morlay/dsh-subprocess/server";
 import { WorkingDirectoryDefault, provideWorkingDirectory } from "@morlay/dsh-agent";
 import { bootstrapApplication, configure } from "@morlay/zephyr";
-import { AppEnv, RemoteHandlers, provideApiGateway, provideTypert } from "@morlay/zephyr-app";
+import {
+  AppEnv,
+  RemoteHandlers,
+  provideApiGateway,
+  provideRemoteGroups,
+  provideTypert,
+} from "@morlay/zephyr-app";
 import { describe, expect, test, type AppEnvFixture } from "@morlay/zephyr-app/testing";
 import { provideSessionQuerySqlite } from "@morlay/dsh-session/server";
 import { provideSkill } from "@morlay/dsh-skill/server";
@@ -37,16 +43,28 @@ async function boot(appEnv: AppEnvFixture): Promise<RemoteHandlers> {
       ...provideWorkingDirectory(
         configure(WorkingDirectoryDefault, { defaultDirectory: appEnv.values.dataDir }),
       ),
-      SubprocessDefault,
+      ...provideSubprocess(),
       SandboxDefault,
       SandboxPolicyDefault,
       FsSandbox,
+      ...provideRemoteGroups(),
     ],
     timeoutMs: 20_000,
   });
   // 卸载跟着 fixture 的清理链走（它跑在「删临时目录」之前；`onTestFinished` 更晚，见 `fixtures.ts`）。
   appEnv.onCleanup(() => app.dispose().catch(() => {}));
   return app.get(RemoteHandlers);
+}
+
+/**
+ * 从抛出值上读 `code`（上游 `RemoteError` 带它；不是那个形状时 `undefined`）。
+ * @param error - `catch` 拿到的值。
+ * @returns 失败码。
+ */
+function thrownCodeOf(error: unknown): string | undefined {
+  if (typeof error !== "object" || error === null || !Object.hasOwn(error, "code")) return undefined;
+  const code: unknown = Reflect.get(error, "code");
+  return typeof code === "string" ? code : undefined;
 }
 
 describe("skills/list 的宿主端点", () => {
@@ -64,7 +82,7 @@ describe("skills/list 的宿主端点", () => {
           (thrown: unknown) => thrown,
         );
       expect(error).not.toHaveProperty("ok");
-      expect((error as { code?: string }).code).toBe("session/not-found");
+      expect(thrownCodeOf(error)).toBe("session/not-found");
     },
   );
 });

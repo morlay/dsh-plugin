@@ -21,7 +21,7 @@ import { FsSandbox, SandboxDefault, SandboxPolicyDefault } from "@morlay/dsh-san
 import { provideSkill } from "@morlay/dsh-skill/server";
 import { SessionPersistence, SessionPersistenceDefault } from "@morlay/dsh-session-persistence";
 import { provideStorage } from "@morlay/dsh-storage";
-import { SubprocessDefault } from "@morlay/dsh-shell";
+import { provideSubprocess } from "@morlay/dsh-subprocess/server";
 import { provideUpload } from "@morlay/dsh-upload/server";
 import { WorkingDirectoryDefault, provideWorkingDirectory } from "@morlay/dsh-agent";
 import { provideWorkspace } from "@morlay/dsh-workspace/server";
@@ -30,17 +30,24 @@ import { AppEnv, RemoteHandlers } from "@morlay/zephyr-app";
 import {
   provideApiGateway,
   provideConnection,
-  RemoteAccess,
+  provideRemoteAccess,
   provideTypert,
 } from "@morlay/zephyr-app";
-import { WebServerDefault, WebStartup, publishingTo } from "@morlay/zephyr-app/testing";
+import { WebServerDefault, WebStartup } from "@morlay/zephyr-app/testing";
 import { describe, expect, test } from "@morlay/zephyr/testing";
 import { onTestFinished } from "vitest";
 import { SessionId } from "@morlay/dsh-session/endpoint";
 import { SessionQuery } from "@morlay/dsh-session";
 import { SessionStore } from "@morlay/dsh-session";
 import { provideSessionRemote } from "@morlay/dsh-conversation/server";
-import { errorCodeOf, unwrap } from "./support/wire.ts";
+import {
+  arrayFieldOf,
+  arrayOf,
+  booleanFieldOf,
+  errorCodeOf,
+  stringFieldOf,
+  unwrapValue,
+} from "./support/wire.ts";
 
 /** `web-server` 只给 `ApiGateway` 做依赖占位；端口 0 = 随机，不撞 dev server。 */
 @Injectable()
@@ -63,9 +70,9 @@ async function boot(
     providers: [
       // 装配顺序 = 依赖顺序（适配行的契约面在它自己的 mount 之后才绑上）。
       ...provideTypert(),
-      // 上游 gateway 分派前读 `remoteAccess.decide(...)`（真实实现默认 deny），这里用全放行替身。
-      { provide: RemoteAccess, useFactory: () => allowAllAccess() },
-      publishingTo(RemoteAccess, "remoteAccess"),
+      // 准入：装**真**的上游行。本 spec 的 peer 是 `Connection.browserPeer`（owner 身份），
+      // 上游对 owner 不做策略判定——真行在这里就是「全放行」，不需要替身。
+      ...provideRemoteAccess(),
       // `provideApiGateway()` 已含 `RemoteHandlersDefault`：不能再并列一条（同名服务重复注册）。
       ...provideApiGateway(),
       // 凭据行必须先于连接行：`ConnectionDefault` 的 mount 里上游要 `credentials.modifyRecord`。
@@ -83,7 +90,7 @@ async function boot(
       // 不能再并列一份——同名服务注册两次会直接抛。
       ...provideSessionRemote(),
       { provide: AppEnv, useValue: createTestingAppEnv({ root }) },
-      SubprocessDefault,
+      ...provideSubprocess(),
       SandboxDefault,
       { provide: SandboxPolicyDefault, config: { mode: "workspace-write", workspaceRoot: root } },
       FsSandbox,
@@ -109,27 +116,17 @@ async function boot(
   return { app, handlers: gatewayHandlers(app), root };
 }
 
-/** 建一个真会话（`session/create` 起 agent 并落持久化）。 */
-/** 准入替身：全放行（上游 `@Remote` 分派前读 `decide`）。 */
-function allowAllAccess(): RemoteAccess {
-  return {
-    decide: () => ({ allowed: true }),
-    allows: () => true,
-    source: () => undefined,
-    whenAccess: () => () => {},
-    whenResourceAccess: () => () => {},
-    registerPolicy: () => () => {},
-    snapshotFor: () => ({}),
-    follow: () => () => {},
-    invalidate: () => {},
-  } as unknown as RemoteAccess;
-}
-
+/**
+ * 建一个真会话（`session/create` 起 agent 并落持久化）。
+ * @param handlers - wire 表。
+ * @param cwd - 会话目录（省略时不带）。
+ * @returns 会话 id。
+ */
 async function createSession(handlers: RemoteHandlers, cwd?: string): Promise<string> {
-  const created = (await handlers.invoke("session/create", {
-    request: cwd === undefined ? {} : { cwd },
-  })) as { sessionId?: string };
-  const sessionId = created.sessionId ?? "";
+  const created = unwrapValue(
+    await handlers.invoke("session/create", { request: cwd === undefined ? {} : { cwd } }),
+  );
+  const sessionId = stringFieldOf(created, "sessionId") ?? "";
   expect(sessionId, `先要有一个真会话：${JSON.stringify(created)}`).not.toBe("");
   return sessionId;
 }
@@ -147,14 +144,16 @@ describe("@ 引用的候选端点", { timeout: 30_000 }, () => {
       query: "hello",
     });
     // 上游 `@Remote` 方法返回**裸值**（不是自研端点的 `{ ok, value }` 包装）。
-    const candidates = unwrap<readonly { path?: string }[]>(result) ?? [];
-    expect(candidates.map((candidate) => candidate.path)).toContain("docs/hello-reference.md");
+    const candidates = arrayOf(unwrapValue(result));
+    expect(candidates.map((candidate) => stringFieldOf(candidate, "path"))).toContain(
+      "docs/hello-reference.md",
+    );
 
     // 空查询：上游实现（`LocalFileReferenceService` → `WorkspaceFileSearch.list("")`）**不列目录**，
     // 只按查询词搜。这里只断言"能调通、返回数组"，不假设它会给出目录 drill 行——
     // 那是我们自研端点当年的行为，不是上游的语义（UI 侧的 `@` 裸查询展示要另找依据）。
     const bare = await handlers.invoke("fileReferences/list", { agentId: sessionId, query: "" });
-    expect(Array.isArray(unwrap<readonly unknown[]>(bare)), "空查询也必须返回数组").toBe(true);
+    expect(Array.isArray(unwrapValue(bare)), "空查询也必须返回数组").toBe(true);
   });
 
   test("恢复盘上会话：header 与盘上一致、`listSessions` 不冲突、`prompt` 被接受、文件候选非空", async () => {
@@ -165,17 +164,23 @@ describe("@ 引用的候选端点", { timeout: 30_000 }, () => {
     // **刷一次再退出**：上游 `create` 只拿写句柄，真正写文件在 checkpoint / `flush` / `close`。
     await first.app.get(SessionPersistence).flush();
     const storedSnapshot = await first.app.get(SessionPersistence).stat(SessionId(sessionId));
-    const storedHeader = storedSnapshot?.header as { id: string; cwd?: string; version: number };
+    const storedHeader = storedSnapshot?.header;
+    if (storedHeader === undefined) throw new Error("盘上必须留下这份会话的 header");
     await first.app.dispose();
 
     // 第二次启动（同一个 dataDir）：live store 空、盘上有。`session/create {sessionId}` 走恢复分支。
     const second = await boot(first.root);
     // 恢复已有会话**必须带它自己的 cwd**：上游按 header.cwd 校验归属，缺省会用 `process.cwd()`，
     // 与盘上那份不一致就报 `session/conflict`。
-    const restored = (await second.handlers.invoke("session/create", {
-      request: { sessionId, cwd: first.root },
-    })) as { sessionId?: string };
-    expect(restored.sessionId, `恢复分支必须认回盘上的身份：${JSON.stringify(restored)}`).toBe(
+    const restored = unwrapValue(
+      await second.handlers.invoke("session/create", {
+        request: { sessionId, cwd: first.root },
+      }),
+    );
+    expect(
+      stringFieldOf(restored, "sessionId"),
+      `恢复分支必须认回盘上的身份：${JSON.stringify(restored)}`,
+    ).toBe(
       sessionId,
     );
 
@@ -204,14 +209,14 @@ describe("@ 引用的候选端点", { timeout: 30_000 }, () => {
       },
     });
     expect(errorCodeOf(prompt), "恢复后的会话必须能 prompt").toBeUndefined();
-    expect(unwrap<{ accepted?: boolean }>(prompt)).toEqual({ accepted: true });
+    expect(booleanFieldOf(unwrapValue(prompt), "accepted"), "恢复后的 prompt 必须被接受").toBe(true);
 
     // 4) `@` 的文件候选同样依赖 `agents.get`：恢复会话也要回非空。
     const files = await second.handlers.invoke("fileReferences/list", {
       agentId: sessionId,
       query: "",
     });
-    expect((unwrap<readonly unknown[]>(files) ?? []).length).toBeGreaterThan(0);
+    expect(arrayOf(unwrapValue(files)).length).toBeGreaterThan(0);
   });
 
   test("`session/page`（历史窗口）由上游提供：真实会话读得回一页", async () => {
@@ -220,15 +225,13 @@ describe("@ 引用的候选端点", { timeout: 30_000 }, () => {
     // 上游 `SessionController.page(request)`：descriptor 的 wire 是 `{ request }`。
     // 上游 `SessionPageRequest` 用 **durable address**（`{ kind: 'session', sessionId }`），
     // 不是裸 `sessionId`——传错形状会在 history controller 里读 `address.kind` 时崩。
-    const page =
-      unwrap<{ records?: readonly unknown[]; hasMore?: boolean }>(
-        await handlers.invoke("session/page", {
-          request: { address: { kind: "session", sessionId } },
-        }),
-      ) ?? {};
+    const page = unwrapValue(
+      await handlers.invoke("session/page", {
+        request: { address: { kind: "session", sessionId } },
+      }),
+    );
     // 新会话没有事件，但**端点必须是活的**——返回确定的空页，而不是"没有实现"。
-    expect(Array.isArray(page.records), "`session/page` 必须回 records 数组").toBe(true);
-    expect(page.records).toEqual([]);
+    expect(arrayFieldOf(page, "records"), "`session/page` 必须回 records 数组").toEqual([]);
   });
 
   test("`sessionReferenceResolver/candidates`：另一会话成为带 mention 的候选", async () => {
@@ -245,10 +248,13 @@ describe("@ 引用的候选端点", { timeout: 30_000 }, () => {
       query: "",
     });
     // 上游 `@Remote` 方法返回**裸值**（不是自研端点的 `{ ok, value }` 包装）。
-    const candidates = unwrap<readonly { sessionId?: string; mention?: string }[]>(result) ?? [];
-    expect(candidates.map((candidate) => candidate.sessionId)).toContain(second);
-    expect(candidates.find((candidate) => candidate.sessionId === second)?.mention).toContain(
-      "dsh-session:",
-    );
+    const candidates = arrayOf(unwrapValue(result));
+    expect(candidates.map((candidate) => stringFieldOf(candidate, "sessionId"))).toContain(second);
+    expect(
+      stringFieldOf(
+        candidates.find((candidate) => stringFieldOf(candidate, "sessionId") === second),
+        "mention",
+      ),
+    ).toContain("dsh-session:");
   });
 });

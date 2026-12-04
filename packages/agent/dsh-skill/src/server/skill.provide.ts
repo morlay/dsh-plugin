@@ -1,9 +1,9 @@
 import { provide } from "@morlay/zephyr";
-import { SkillCatalogRow } from "../skill-catalog.service.ts";
-import { SkillEndpointDefault } from "./skill-endpoint.service.ts";
-import { SkillFilesystem } from "../filesystem.service.ts";
+import { SkillCatalogRow } from "@morlay/dsh-skill";
+import { SkillEndpointDefault } from "./skills.endpoint.ts";
+import { SkillFilesystem } from "@morlay/dsh-skill";
 import { ToolSkill } from "./tool-skill.service.ts";
-import { SkillDefault } from "../skill.service.ts";
+import { SkillDefault } from "@morlay/dsh-skill";
 
 // 技能域一个 Module 装齐：注册表、工具行、`skills` 组的适配行与端点行。
 //
@@ -12,7 +12,7 @@ import { SkillDefault } from "../skill.service.ts";
 //
 // 真机装配里 `provideApiSession()` 那行的 `SessionController` 会自己 `new SessionSkillCatalog(ctx)`，
 // 与这里的适配行同名冲突——那种拓扑用 `provideSkill(without(SkillCatalogRow))`，端点行会从行 ctx
-// 取上游实例（见 `skill-endpoint.service.ts`）。
+// 取上游实例（见 `skills.endpoint.ts`）。
 export const provideSkill = provide([
   SkillDefault,
   ToolSkill,

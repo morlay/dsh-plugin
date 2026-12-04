@@ -22,7 +22,7 @@ import { FsSandbox, SandboxDefault, SandboxPolicyDefault } from "@morlay/dsh-san
 import { provideSessionRemote } from "@morlay/dsh-conversation/server";
 import { SessionPersistence, SessionPersistenceDefault } from "@morlay/dsh-session-persistence";
 import { provideStorage } from "@morlay/dsh-storage";
-import { SubprocessDefault } from "@morlay/dsh-shell";
+import { provideSubprocess } from "@morlay/dsh-subprocess/server";
 import { provideUpload } from "@morlay/dsh-upload/server";
 import { WorkingDirectoryDefault, provideWorkingDirectory } from "@morlay/dsh-agent";
 import { provideSkill } from "@morlay/dsh-skill/server";
@@ -34,14 +34,22 @@ import { provideApiSession } from "@morlay/dsh-conversation/server";
 import {
   provideApiGateway,
   provideConnection,
-  RemoteAccess,
+  provideRemoteAccess,
   provideTypert,
-  TypertGateway,
 } from "@morlay/zephyr-app";
-import { WebServerDefault, WebStartup, publishingTo } from "@morlay/zephyr-app/testing";
+import { WebServerDefault, WebStartup } from "@morlay/zephyr-app/testing";
 import { describe, expect, test } from "@morlay/zephyr/testing";
 import { onTestFinished } from "vitest";
-import { errorCodeOf, unwrap } from "./support/wire.ts";
+import { gatewayHandlers } from "./support/gateway-handlers.ts";
+import {
+  arrayFieldOf,
+  booleanFieldOf,
+  errorCodeOf,
+  errorMessageOf,
+  recordFieldOf,
+  stringFieldOf,
+  unwrapValue,
+} from "./support/wire.ts";
 import { SessionQuery, SessionStore } from "@morlay/dsh-session";
 import { SessionId } from "@morlay/dsh-session/endpoint";
 
@@ -57,20 +65,6 @@ class Startup0 extends WebStartup {
  * @param reuseRoot - 复用已有的数据根（模拟「宿主重启、live store 空、盘上还有会话」）。
  * @returns 应用与 wire 表。
  */
-/** 准入替身：全放行（上游 `@Remote` 分派前读 `decide`）。 */
-function allowAllAccess(): RemoteAccess {
-  return {
-    decide: () => ({ allowed: true }),
-    allows: () => true,
-    source: () => undefined,
-    whenAccess: () => () => {},
-    whenResourceAccess: () => () => {},
-    registerPolicy: () => () => {},
-    snapshotFor: () => ({}),
-    follow: () => () => {},
-    invalidate: () => {},
-  } as unknown as RemoteAccess;
-}
 
 async function boot(
   reuseRoot?: string,
@@ -82,10 +76,9 @@ async function boot(
       // 装配顺序 = 依赖顺序（适配行的契约面在它自己的 `onInit`/`mount` 之后才绑上，
       // 排在消费方后面就只能拿到壳）。分段注释写的是「为什么必须在前面」。
       ...provideTypert(),
-      // 不装真实的 `RemoteAccess`：上游 gateway 分派前会按它判定（默认 deny）。用全放行替身——
-      // 上游读 `decide(...)`，所以替身必须实现它。
-      { provide: RemoteAccess, useFactory: () => allowAllAccess() },
-      publishingTo(RemoteAccess, "remoteAccess"),
+      // 准入：装**真**的上游行（`provideRemoteAccess()`）。本 spec 的 peer 是 `Connection.browserPeer`
+      // （owner 身份），上游对 owner 不做策略判定——真行在这里就是「全放行」，不需要替身。
+      ...provideRemoteAccess(),
       // `provideApiGateway()` 已含 `RemoteHandlersDefault`：不能再并列一条（同名服务重复注册）。
       ...provideApiGateway(),
       // 凭据行必须先于连接行：`ConnectionDefault` 的 mount 里上游要 `credentials.modifyRecord`。
@@ -103,7 +96,7 @@ async function boot(
       // 三份 root（store / 投影 / 查询）：agent 域要它们的面。
       ...provideSessionRemote(),
       { provide: AppEnv, useValue: createTestingAppEnv({ root }) },
-      SubprocessDefault,
+      ...provideSubprocess(),
       SandboxDefault,
       { provide: SandboxPolicyDefault, config: { mode: "workspace-write", workspaceRoot: root } },
       FsSandbox,
@@ -127,49 +120,16 @@ async function boot(
   });
   onTestFinished(() => app.dispose().catch(() => {}));
   // 端点由**上游** `SessionController` 提供，分派走 `typertGateway`（不是我们的 handler 表）：
-  // 这里给一个同形状的壳，让「按 `namespace/method` 调」的用例不必逐个改写。
-  const gateway = app.get(TypertGateway);
-  const peer = {
-    id: "spec",
-    signal: new AbortController().signal,
-    interactions: "answer",
-    // 上游分派前读 `peer.principal.kind`（资源准入用）。
-    principal: { kind: "browser", id: "spec" },
-  };
-  const handlers = {
-    invoke: async (endpoint: string, args: Readonly<Record<string, unknown>>): Promise<unknown> => {
-      const at = endpoint.indexOf("/");
-      try {
-        return await gateway.invoke({
-          namespace: endpoint.slice(0, at),
-          method: endpoint.slice(at + 1),
-          args,
-          peer,
-        } as never);
-      } catch (error) {
-        // 上游 `@Remote` 方法用**抛 `RemoteError`** 表达业务失败；wire 层会把它转成错误码。
-        // 这里做同一层转换，既有的 `errorCodeOf(...)` 断言才能继续表达"期望哪种失败"。
-        const candidate = error as { code?: unknown; message?: unknown };
-        return {
-          ok: false,
-          error: {
-            code: typeof candidate?.code === "string" ? candidate.code : "gateway/internal",
-            message: typeof candidate?.message === "string" ? candidate.message : String(error),
-          },
-        };
-      }
-    },
-  } as unknown as RemoteHandlers;
+  // 用 support 里那份共用包装（peer 取应用自己的 `Connection.browserPeer`），本 spec 不另写一遍。
+  const handlers = gatewayHandlers(app);
   return { app, handlers, root };
 }
 
 describe("session 组的宿主端点", { timeout: 30_000 }, () => {
   test("`sessionQuery` 观测带 projections 快照：agent 激活与 skill 目录的前提", async () => {
     const { app, handlers } = await boot();
-    const created = (await handlers.invoke("session/create", { request: {} })) as {
-      sessionId?: string;
-    };
-    const sessionId = SessionId(created.sessionId ?? "");
+    const created = unwrapValue(await handlers.invoke("session/create", { request: {} }));
+    const sessionId = SessionId(stringFieldOf(created, "sessionId") ?? "");
     expect(sessionId, `先要有一个真会话：${JSON.stringify(created)}`).toBeTruthy();
     const query = app.get(SessionQuery);
     const observation = await query.observeSession(sessionId);
@@ -187,10 +147,8 @@ describe("session 组的宿主端点", { timeout: 30_000 }, () => {
 
   test("真会话：`create` 起 agent，之后 `prompt` 被接受（不是 `session/not-found`，也不是 `gateway/internal`）", async () => {
     const { handlers } = await boot();
-    const created = (await handlers.invoke("session/create", { request: {} })) as {
-      sessionId?: string;
-    };
-    const sessionId = created?.sessionId;
+    const created = unwrapValue(await handlers.invoke("session/create", { request: {} }));
+    const sessionId = stringFieldOf(created, "sessionId");
     expect(sessionId, "先要有一个真会话").toBeTruthy();
     const result = await handlers.invoke("session/prompt", {
       request: {
@@ -203,7 +161,7 @@ describe("session 组的宿主端点", { timeout: 30_000 }, () => {
     // `session/create` 与上游同义：**会话与 agent 一起建**。只入 store 不起 agent 时，这条 prompt
     // 会在 resume 上撞 `session "<id>" already exists`（装配缺陷被端到端复现）。
     expect(errorCodeOf(result)).toBeUndefined();
-    expect(unwrap<{ accepted?: boolean }>(result)).toEqual({ accepted: true });
+    expect(booleanFieldOf(unwrapValue(result), "accepted"), "prompt 必须被接受").toBe(true);
   });
 
   test("`create` 带 `workspaceId`：会话落进那个工作区，不被 cwd 推导覆盖", async () => {
@@ -218,10 +176,10 @@ describe("session 组的宿主端点", { timeout: 30_000 }, () => {
     const workspaceId = built?.id;
     expect(workspaceId, `先要有工作区，实际：${JSON.stringify(built)}`).toBeTruthy();
 
-    const created = unwrap<{ sessionId?: string }>(
+    const created = unwrapValue(
       await handlers.invoke("session/create", { request: { workspaceId } }),
     );
-    const sessionId = created?.sessionId;
+    const sessionId = stringFieldOf(created, "sessionId");
     expect(sessionId, "带 workspaceId 也要能建出会话").toBeTruthy();
 
     // 判据是**归属**：适配层若按 cwd 再推导一次，会把用户选的工作区换掉。
@@ -233,10 +191,9 @@ describe("session 组的宿主端点", { timeout: 30_000 }, () => {
 
   test("宿主重启后（盘上有、live store 空）对一个已有会话 `prompt` 仍被接受", async () => {
     const first = await boot();
-    const created = (await first.handlers.invoke("session/create", { request: {} })) as {
-      sessionId?: string;
-    };
-    const sessionId = created.sessionId as string;
+    const created = unwrapValue(await first.handlers.invoke("session/create", { request: {} }));
+    const sessionId = stringFieldOf(created, "sessionId");
+    if (sessionId === undefined) throw new Error(`先要有一个真会话：${JSON.stringify(created)}`);
     expect(sessionId, "先要有一个真会话").toBeTruthy();
     // **落盘要显式刷一次**：上游 `create` 只拿到写句柄，真正写文件在 checkpoint 与 `flush` / `close`。
     // 这条用例模拟的是「上一个进程**正常退出**、盘上留着会话」——所以这里等价于退出前的刷盘。
@@ -255,10 +212,10 @@ describe("session 组的宿主端点", { timeout: 30_000 }, () => {
         },
       });
       // 失败时把上游原文打出来：这条判据就是为了把「重启后 resume 失败」的完整原因钉在测试里。
-      if ((result as { ok?: boolean }).ok !== true)
+      if (booleanFieldOf(result, "ok") !== true)
         console.log("[spec] restart prompt →", JSON.stringify(result));
       expect(errorCodeOf(result), "重启后对已有会话发消息不能失败").toBeUndefined();
-      expect(unwrap<{ accepted?: boolean }>(result)).toEqual({ accepted: true });
+      expect(booleanFieldOf(unwrapValue(result), "accepted"), "prompt 必须被接受").toBe(true);
     } finally {
       await second.app.dispose();
     }
@@ -266,18 +223,14 @@ describe("session 组的宿主端点", { timeout: 30_000 }, () => {
 
   test("`session/list` 按上游协议给出 `{ items }`（目录来源是查询索引）", async () => {
     const { handlers } = await boot();
-    const created = (await handlers.invoke("session/create", { request: {} })) as {
-      sessionId?: string;
-    };
-    expect(created.sessionId, "先要有一个真会话").toBeTruthy();
+    const created = unwrapValue(await handlers.invoke("session/create", { request: {} }));
+    expect(stringFieldOf(created, "sessionId"), "先要有一个真会话").toBeTruthy();
 
     // 上游 `list` **不读 live store**，它读 `sessionQuery.listSessions()`（落盘索引）。
     // 所以这里断言两件事：形状是上游的 `{ items }`；以及"索引里有没有"这个事实——
     // 新建会话要等持久化侧写索引，这条时序是本装配尚未对齐的部分（见债）。
-    const listed = (await handlers.invoke("session/list", {})) as
-      | { items?: readonly { id?: string }[] }
-      | undefined;
-    expect(Array.isArray(listed?.items), "上游协议是 `{ items: [...] }`").toBe(true);
+    const listed = unwrapValue(await handlers.invoke("session/list", {}));
+    expect(Array.isArray(arrayFieldOf(listed, "items")), "上游协议是 `{ items: [...] }`").toBe(true);
   });
 
   test("`session/list` 的 wire 参数名是 `_request`（整组里唯一带下划线的那条）：发 `request` 会被 gateway 拒", async () => {
@@ -287,18 +240,16 @@ describe("session 组的宿主端点", { timeout: 30_000 }, () => {
     // 这条用例把宿主那一侧的真相钉住：谁再"顺手"按 `{ request }` 调一次，这里先红。
     const rejected = await handlers.invoke("session/list", { request: {} });
     expect(errorCodeOf(rejected), JSON.stringify(rejected)).toBe("gateway/arguments-invalid");
-    expect((rejected as { error?: { message?: string } }).error?.message).toContain(
-      'unexpected "request"',
-    );
+    expect(errorMessageOf(rejected)).toContain('unexpected "request"');
 
     const accepted = await handlers.invoke("session/list", { _request: {} });
     expect(errorCodeOf(accepted), JSON.stringify(accepted)).toBeUndefined();
-    expect(Array.isArray((accepted as { items?: unknown }).items)).toBe(true);
+    expect(Array.isArray(arrayFieldOf(unwrapValue(accepted), "items"))).toBe(true);
   });
 
   test("`canOpenWorkspacePath` 回真能力（boolean）", async () => {
     const { handlers } = await boot();
-    const value = unwrap<boolean>(await handlers.invoke("session/canOpenWorkspacePath", {}));
+    const value = unwrapValue(await handlers.invoke("session/canOpenWorkspacePath", {}));
     // 上游实现是 `return this.canOpenPath()`，而 `canOpenPath()` 读 **native 桌面能力**；
     // 本 spec 的装配里没有那份能力，所以只确认"没抛错、形状是 boolean 或缺席"。
     // 要收紧成 `false`，前提是补齐 native 能力（债：20261102-上游会话端点要手动装配子插件.md）。
@@ -307,7 +258,7 @@ describe("session 组的宿主端点", { timeout: 30_000 }, () => {
 
   test("`workspacePathApplications` 对不可用桌面回空数组（真结果）", async () => {
     const { handlers } = await boot();
-    const value = unwrap<readonly unknown[]>(
+    const value = unwrapValue(
       await handlers.invoke("session/workspacePathApplications", { path: "/tmp/whatever" }),
     );
     // 同上：没有 native 桌面能力时上游直接 `return []`；能力缺席时这里读不到值。
@@ -316,25 +267,19 @@ describe("session 组的宿主端点", { timeout: 30_000 }, () => {
 
   test("`modelCatalog` 回真目录结构（provider 分组 + 默认选择 + 失败面）", async () => {
     const { handlers } = await boot();
-    const value = unwrap<{
-      default: { provider: string; model: string };
-      routableProviders: readonly string[];
-      groups: readonly unknown[];
-      failures: readonly unknown[];
-    }>(await handlers.invoke("session/modelCatalog", {}));
-    expect(value).toMatchObject({
-      default: { provider: expect.any(String), model: expect.any(String) },
-      routableProviders: expect.any(Array),
-      groups: expect.any(Array),
-      failures: expect.any(Array),
-    });
+    const value = unwrapValue(await handlers.invoke("session/modelCatalog", {}));
+    // 只钉形状（本装配没有 LLM provider 行，`default` 的内容由上游给什么算什么）。
+    expect(recordFieldOf(value, "default"), "目录要有默认选择").toBeDefined();
+    expect(arrayFieldOf(value, "routableProviders"), "可路由 provider 是数组").toEqual(expect.any(Array));
+    expect(arrayFieldOf(value, "groups"), "分组是数组").toEqual(expect.any(Array));
+    expect(arrayFieldOf(value, "failures"), "失败面是数组").toEqual(expect.any(Array));
   });
 
   test("`initializeDefaultModel` 走真路径：成功或上游自己的结构化错误", async () => {
     const { handlers } = await boot();
     const result = await handlers.invoke("session/initializeDefaultModel", {});
     expect(
-      (result as { ok?: unknown }).ok === true || typeof errorCodeOf(result) === "string",
+      booleanFieldOf(result, "ok") === true || typeof errorCodeOf(result) === "string",
     ).toBe(true);
   });
 
@@ -353,10 +298,8 @@ describe("session 组的宿主端点", { timeout: 30_000 }, () => {
     { timeout: 60_000 },
     async () => {
       const { app, handlers } = await boot();
-      const created = (await handlers.invoke("session/create", { request: {} })) as {
-        sessionId?: string;
-      };
-      const sessionId = created?.sessionId;
+      const created = unwrapValue(await handlers.invoke("session/create", { request: {} }));
+      const sessionId = stringFieldOf(created, "sessionId");
       if (sessionId === undefined) {
         throw new Error(
           `先要有一个真会话（有活 agent 才谈得上选模型）：${JSON.stringify(created)}`,
@@ -364,11 +307,8 @@ describe("session 组的宿主端点", { timeout: 30_000 }, () => {
       }
 
       // 读回面先取一次基线：失败的选择**不许**改动 agent 上的选择（原子性）。
-      const agent = (
-        app.get(AgentDirectory) as unknown as {
-          get(id: unknown): { model: { current(): unknown } } | undefined;
-        }
-      ).get(SessionId(sessionId));
+      // `AgentDirectory.get` 本来就收品牌 id、回 `Agent | undefined`：直接读，不必再收窄。
+      const agent = app.get(AgentDirectory).get(SessionId(sessionId));
       expect(agent, "会话要有活 agent 才谈得上读回").toBeDefined();
       const before = agent?.model.current();
 
@@ -376,28 +316,24 @@ describe("session 组的宿主端点", { timeout: 30_000 }, () => {
       // 这一格判的是「活 agent 解析到了 + 模型闸门真的挡了」（比旧的"只证明转发"强），
       // 成功路径（选完读回新值）要装一个可路由的 provider 行，属另一件事。
       const catalogResult = await handlers.invoke("session/modelCatalog", {});
-      const catalog = unwrap<{
-        default: { provider: string; model: string };
-        routableProviders: readonly string[];
-      }>(catalogResult);
-      if (catalog === undefined) {
-        throw new Error(`session/modelCatalog 没回目录：${JSON.stringify(catalogResult)}`);
-      }
-      const target = catalog.default;
+      const catalog = unwrapValue(catalogResult);
+      const target: { provider: string; model: string } = {
+        provider: stringFieldOf(recordFieldOf(catalog, "default"), "provider") ?? "",
+        model: stringFieldOf(recordFieldOf(catalog, "default"), "model") ?? "",
+      };
+      const routable = arrayFieldOf(catalog, "routableProviders") ?? [];
 
       const result = await handlers.invoke("session/selectModel", {
         request: { sessionId, provider: target.provider, model: target.model },
       });
       // 有可路由 provider 时成功并回归一化选择；没有时必须是**模型闸门**的结构化错误，
       // 而不是 `session/not-found`（那说明活 agent 没解析到，链路根本没走到模型这一层）。
-      if (catalog.routableProviders.length === 0) {
+      if (routable.length === 0) {
         expect(errorCodeOf(result)).toBe("session/model-unavailable");
       } else {
-        const selected = unwrap<{ selected: { provider: string; model: string } }>(result);
-        if (selected === undefined) {
-          throw new Error(`selectModel 没回归一化选择：${JSON.stringify(result)}`);
-        }
-        expect(selected.selected, "端点回的是归一化后的选择").toMatchObject({
+        const selected = recordFieldOf(unwrapValue(result), "selected");
+        expect(selected, "端点回的是归一化后的选择").toBeDefined();
+        expect(selected, "端点回的是归一化后的选择").toMatchObject({
           provider: target.provider,
           model: target.model,
         });
@@ -408,7 +344,7 @@ describe("session 组的宿主端点", { timeout: 30_000 }, () => {
       }
 
       // 读回**会话自己的 agent**：失败的选择不改变它（同一条断言在成功路径上已在上面覆过）。
-      if (catalog.routableProviders.length === 0) {
+      if (routable.length === 0) {
         expect(agent?.model.current(), "失败的选择不许改动 agent 上的选择").toEqual(before);
       }
     },
@@ -460,9 +396,10 @@ describe("session 组的宿主端点", { timeout: 30_000 }, () => {
 
   test("`search`（弱断言）：转发到上游，空索引回空结果；真行为还需会话进 sqlite 索引", async () => {
     const { handlers } = await boot();
-    const value = unwrap<{ items: readonly unknown[]; hasMore: boolean }>(
+    const value = unwrapValue(
       await handlers.invoke("session/search", { request: { query: "不存在的内容" } }),
     );
-    expect(value).toEqual({ items: [], hasMore: false });
+    expect(arrayFieldOf(value, "items")).toEqual([]);
+    expect(booleanFieldOf(value, "hasMore")).toBe(false);
   });
 });

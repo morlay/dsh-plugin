@@ -11,6 +11,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./contract": "./src/contract/index.ts",
     "./endpoint": "./src/endpoint/index.ts",
     "./ui": "./src/ui/index.ts",
     "./package.json": "./package.json",
@@ -21,6 +22,10 @@
       ".": {
         "types": "./dist/index.d.mts",
         "default": "./dist/index.mjs"
+      },
+      "./contract": {
+        "types": "./dist/contract.d.mts",
+        "default": "./dist/contract.mjs"
       },
       "./endpoint": {
         "types": "./dist/endpoint.d.mts",
@@ -48,7 +53,9 @@
     "@morlay/zephyr-app": "workspace:^"
   },
   "devDependencies": {
+    "@morlay/dsh-subprocess": "workspace:^",
     "@deepseek-ai/dsh-fs-local": "workspace:^",
+    "@deepseek-ai/dsh-skill": "workspace:^",
     "@morlay/dsh-agent-loop": "workspace:^",
     "@morlay/dsh-attachment": "workspace:^",
     "@morlay/dsh-auth": "workspace:^",
@@ -59,10 +66,10 @@
     "@morlay/dsh-shell": "workspace:^",
     "@morlay/dsh-storage": "workspace:^",
     "@morlay/dsh-upload": "workspace:^",
-    "@morlay/dsh-workspace": "workspace:^"
+    "@morlay/dsh-workspace": "workspace:^",
+    "vitest": "5.x"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh-api-session-controller": "workspace:^",
     "@deepseek-ai/dsh-client-ui-skill": "workspace:^",
     "@deepseek-ai/dsh-skill": "workspace:^",
     "@deepseek-ai/dsh-skill-filesystem": "workspace:^",

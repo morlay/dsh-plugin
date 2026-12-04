@@ -4,20 +4,18 @@
 // （`SessionSkillCatalog`，namespace `skills`）：`list(request, signal): Promise<SkillListValue>`——
 // 位置形参、裸值。类型全部取上游 `.../session-controller/types.ts`（`SkillEntry` / `SkillListRequest` /
 // `SkillListValue`），不手抄。
-import type { AssertTrue, AssertWireFace } from "@morlay/zephyr-app/client";
+import type { AssertCoveredStrict, AssertTrue, AssertWireFace } from "@morlay/zephyr-app/client";
 import type { AsyncReturn, DropParam } from "@morlay/zephyr-app/typert";
-import type { SessionSkillCatalog as SkillCatalogHost } from "@deepseek-ai/dsh-api-session-controller";
-import type {
-  SkillListRequest,
-  SkillListValue,
-} from "@deepseek-ai/dsh-api-session-controller/types";
+// 上游 `dsh-api-session-controller` 那面的本地承载者是会话域：形状与服务类都从它的出口取。
+import type { SessionSkillCatalog as SkillCatalogHost } from "@morlay/dsh-session/contract";
+import type { SkillListRequest, SkillListValue } from "@morlay/dsh-session/contract";
 import { RemoteGroup, RemoteMethod, groupNameOf } from "@morlay/zephyr-app/remote";
 
 export type {
   SkillEntry,
   SkillListRequest,
   SkillListValue,
-} from "@deepseek-ai/dsh-api-session-controller/types";
+} from "@morlay/dsh-session/contract";
 
 /**
  * 组名（`skills`）：唯一 home 是契约类上的 `@RemoteGroup({ name })`。
@@ -47,9 +45,29 @@ export class SkillEndpoint {
  *
  * 投影两步：`DropParam`（末尾 `signal` 走 cancellation）→ `AsyncReturn`（异步化；本组无 lookup 形参）。
  */
+/**
+ * 上游 `skills` 这一组的 `@Remote` 方法名（**唯一一处声明**）。
+ *
+ * 为什么要有这个联合：直接在 `Pick` 里写字面量时，「上游多一个 `@Remote`」不会红——`Pick` 只挑
+ * 已知的那几个（`subagents/selectModelByUser` 就是这么漏成 404 的）。三份清单要对上：
+ * 1. 上游真多一个方法 → `zephyr-app` 的 `__tests__/remote-contract-methods.spec.ts` 的运行期枚举红；
+ * 2. 加进联合却没实现（或签名不对）→ 下面的覆盖守卫编译期红；
+ * 3. 加进契约类却没进联合 → 末尾的反方向守卫编译期红。
+ */
+
+export type SkillsRemoteMethods = "list";
+
+type SkillWire = AsyncReturn<DropParam<SkillCatalogHost, AbortSignal>>;
+
 export type SkillEndpointCovered = AssertTrue<
-  AssertWireFace<
-    Pick<AsyncReturn<DropParam<SkillCatalogHost, AbortSignal>>, "list">,
-    Pick<SkillEndpoint, "list">
-  >
+  AssertWireFace<Pick<SkillWire, SkillsRemoteMethods>, Pick<SkillEndpoint, SkillsRemoteMethods>>
+>;
+
+/**
+ * 反方向：契约类的每个成员都必须在 {@link SkillsRemoteMethods} 里。
+ *
+ * 少了这一条，往契约类上加方法却不把它放进联合，就会**绕开**上面的守卫（`Pick` 看不到它）。
+ */
+export type SkillsMethodsDeclared = AssertTrue<
+  AssertCoveredStrict<SkillEndpoint, Pick<SkillEndpoint, SkillsRemoteMethods>>
 >;
