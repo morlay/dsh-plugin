@@ -9,7 +9,7 @@ import { inject, Injectable, type Context } from "@morlay/zephyr";
 import { fromCordis } from "@morlay/zephyr/compat";
 import { Remote, Resources } from "@morlay/zephyr-app/client";
 import { remoteNamespaceKey } from "@morlay/zephyr-app/client/remote";
-import { WorkspaceFilesEndpointClient } from "./workspace-files-endpoint.client.ts";
+import { WorkspaceFilesEndpointClient } from "./workspace-files.endpoint.client.ts";
 
 @Injectable()
 export class WorkspaceFilesResource extends fromCordis(UiWorkspaceFilesPlugin) {

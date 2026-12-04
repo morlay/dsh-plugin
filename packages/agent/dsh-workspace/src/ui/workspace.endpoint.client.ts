@@ -39,7 +39,7 @@ export class WorkspaceEndpointClient extends WorkspaceEndpoint implements OnInit
       const dispose = await this.remote.$mount(remoteDescriptorsOf(WorkspaceEndpoint));
       ctx.effect(() => dispose);
     } catch (error) {
-      throw new Error(`挂载 remote.${this.groupName()} 失败：${(error as Error).message}`, {
+      throw new Error(`挂载 remote.${this.groupName()} 失败：${messageOf(error)}`, {
         cause: error,
       });
     }
@@ -72,15 +72,26 @@ export class WorkspaceEndpointClient extends WorkspaceEndpoint implements OnInit
    * @returns 这一组的方法面（与上游 `WorkspaceRemote` 同形）。
    */
   private face(): WorkspaceRemote {
-    // 一次断言：`remote.<组名>` 的方法表就是这一面（`Record<string, unknown>` → 上游面）；
-    // 缺了在下面抛，不收窄成双断言。
-    const face = remoteNamespaceOf(this.remote, this.groupName()) as WorkspaceRemote | undefined;
-    if (face === undefined) {
+    // `remote.<组名>` 交回的是 `Record<string, unknown>`（我们这一组的 descriptor 生成的调用面）：
+    // 按「整面都是方法」收窄成上游面，缺了在下面抛。
+    const face = remoteNamespaceOf(this.remote, this.groupName());
+    if (!isWorkspaceRemote(face)) {
       throw new Error(
-        `remote.${this.groupName()} 还没有挂载：等 remote.whenNamespace("${this.groupName()}") 之后再调用`,
+        `remote.${this.groupName()} 还没有挂载（或方法面不完整）：等 remote.whenNamespace("${this.groupName()}") 之后再调用`,
       );
     }
     return face;
+  }
+
+  /**
+   * 这一组挂上之后的调用面（`remote.<组名>`）。
+   *
+   * 上游 `ClientWorkspaceModel` 的构造参数就是它（`WorkspaceRemote`）：`onInit` 的 `$mount` 之后才有，
+   * 所以取用方要先等这一行的 `onInit`（`inject` 就是那条依赖边）。
+   * @returns 与上游同形的调用面。
+   */
+  get remoteFace(): WorkspaceRemote {
+    return this.face();
   }
 
   /**
@@ -90,4 +101,27 @@ export class WorkspaceEndpointClient extends WorkspaceEndpoint implements OnInit
   private groupName(): string {
     return groupNameOf(this.constructor);
   }
+}
+
+/**
+ * 一组的调用面是不是本包契约那一份。
+ *
+ * `WorkspaceRemote` 是这一组的方法表：判据是**整面都是方法**（缺一个方法就会在调用处炸，而缺哪个
+ * 只有运行期知道）；空面也算缺——`$mount` 之前读到的就是它。
+ * @param value - `remoteNamespaceOf` 的读数。
+ * @returns 是这一面为 `true`。
+ */
+function isWorkspaceRemote(value: unknown): value is WorkspaceRemote {
+  if (typeof value !== "object" || value === null) return false;
+  const methods = Object.values(value);
+  return methods.length > 0 && methods.every((method) => typeof method === "function");
+}
+
+/**
+ * 一段错误说明：`Error` 取 `message`，其余值原样转字符串。
+ * @param error - 抛出来的东西。
+ * @returns 可读的一行。
+ */
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }

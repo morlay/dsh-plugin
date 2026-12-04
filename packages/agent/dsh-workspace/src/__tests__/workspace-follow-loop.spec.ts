@@ -10,17 +10,43 @@ import { bootstrapApplication, configure } from "@morlay/zephyr";
 import { TYPERT_REMOTE as WORKSPACE_REMOTE } from "@deepseek-ai/dsh-api-workspace-controller/remote";
 import { describe, expect, test } from "@morlay/zephyr/testing";
 import {
-  Remote,
+  RemoteDefault,
   ClientConnectionDefault,
   mockTransport,
   provideClientConnection,
   provideClientRemote,
 } from "@morlay/zephyr-app/client";
 import { within } from "./support/within.ts";
+import { streamOf } from "./support/wire.ts";
+import { remoteNamespaceOf } from "@morlay/zephyr-app/client/remote";
+
+/** `remote.workspace` 上的那条流（本用例只读它）。 */
+interface FollowFace {
+  follow(signal?: AbortSignal): AsyncIterable<unknown>;
+}
+
+/**
+ * `remote.workspace` 上有没有 `follow`。
+ * @param value - `remoteNamespaceOf` 的读数。
+ * @returns 有它为 `true`。
+ */
+function isFollowFace(value: unknown): value is FollowFace {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof Reflect.get(value, "follow") === "function"
+  );
+}
 
 describe("workspace follow 流（假 transport）", { timeout: 15_000 }, () => {
   test("descriptor 的流式面逐帧产出，abort 透传到传输层", async () => {
     let hostAborted = false;
+    // 宿主侧那条流的 signal 一旦 abort，这个 promise 就 resolve：断言「透传」靠等它，不靠忙等一个标志位
+    // （忙等的循环条件在循环体里永远不变，`no-unmodified-loop-condition` 也会红）。
+    let onHostAbort: (() => void) | undefined;
+    const hostAbort = new Promise<void>((resolve) => {
+      onHostAbort = resolve;
+    });
     const transport = mockTransport(
       {},
       {
@@ -29,6 +55,7 @@ describe("workspace follow 流（假 transport）", { timeout: 15_000 }, () => {
             "abort",
             () => {
               hostAborted = true;
+              onHostAbort?.();
             },
             { once: true },
           );
@@ -52,16 +79,16 @@ describe("workspace follow 流（假 transport）", { timeout: 15_000 }, () => {
       timeoutMs: 15_000,
     });
     try {
-      const remote = app.get(Remote) as unknown as {
-        $mount(c: unknown): Promise<() => Promise<void>>;
-        useTransport(t: unknown): void;
-        workspace?: { follow(signal?: AbortSignal): AsyncIterable<unknown> };
-      };
+      // `$mount` 是契约成员；`useTransport` 只在**实现类**上（测试换传输的专用口，见
+      // `zephyr-app/src/__tests__/remote-client-forwarder.spec.ts` 的同一写法），所以按实现类取。
+      // `remote.<组名>` 是按名字回落的面（挂上之后才有）：用 `remoteNamespaceOf` 读、按「有 `follow`」收窄。
+      const remote = app.get(RemoteDefault);
       remote.useTransport(transport);
       await remote.$mount(WORKSPACE_REMOTE);
 
       const controller = new AbortController();
-      const source = remote.workspace?.follow(controller.signal);
+      const face = remoteNamespaceOf(remote, "workspace");
+      const source = isFollowFace(face) ? face.follow(controller.signal) : undefined;
       expect(source, "descriptor 里 workspace/follow 是流式方法，面必须存在").toBeDefined();
 
       // 等第一帧真的到（信号而不是猜时长）。
@@ -71,7 +98,7 @@ describe("workspace follow 流（假 transport）", { timeout: 15_000 }, () => {
         onFrame = resolve;
       });
       const reader = (async (): Promise<void> => {
-        for await (const frame of source as AsyncIterable<unknown>) {
+        for await (const frame of streamOf(source, "workspace/follow")) {
           received.push(frame);
           onFrame?.();
         }
@@ -81,13 +108,7 @@ describe("workspace follow 流（假 transport）", { timeout: 15_000 }, () => {
 
       controller.abort();
       await reader;
-      await within(
-        (async () => {
-          while (!hostAborted) await new Promise((resolve) => setTimeout(resolve, 0));
-        })(),
-        1_000,
-        "abort 透传到传输层",
-      );
+      await within(hostAbort, 1_000, "abort 透传到传输层");
       expect(hostAborted, "abort 没透传，宿主那条流就会永远挂着").toBe(true);
     } finally {
       await app.dispose().catch(() => {});

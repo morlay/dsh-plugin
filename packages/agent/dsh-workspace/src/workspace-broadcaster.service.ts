@@ -14,7 +14,7 @@ import type {
 } from "@deepseek-ai/dsh-api-workspace-controller/types";
 import { WorkspaceId } from "@deepseek-ai/dsh-workspace";
 import { inject, Injectable } from "@morlay/zephyr";
-import { WorkspaceRegistry } from "./contract/workspace.contract.ts";
+import { WorkspaceRegistry } from "@morlay/dsh-workspace/contract";
 
 @Injectable()
 export class WorkspaceBroadcaster {

@@ -5,7 +5,7 @@
 // 幂等：已经注册过就什么都不做（重启后沿用同一份）。
 import { inject, Injectable, type Context, type OnInit } from "@morlay/zephyr";
 import { AppEnv } from "@morlay/zephyr-app";
-import { WorkspaceRegistry } from "./contract/workspace.contract.ts";
+import { WorkspaceRegistry } from "@morlay/dsh-workspace/contract";
 
 @Injectable()
 export class DefaultWorkspace implements OnInit {

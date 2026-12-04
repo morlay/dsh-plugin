@@ -5,12 +5,12 @@
 import type { DirectoryPickerCapability } from "@deepseek-ai/dsh-host-directory-picker";
 import { bootstrapApplication, Injectable } from "@morlay/zephyr";
 import { RemoteHandlers } from "@morlay/zephyr-app";
-import { RemoteHandlersDefault } from "@morlay/zephyr-app";
+import { RemoteHandlersDefault, provideRemoteGroups } from "@morlay/zephyr-app";
 import { DirectoryPickerBackend } from "@morlay/dsh-workspace";
 import { describe, expect, test } from "@morlay/zephyr/testing";
 import { onTestFinished } from "vitest";
 import { DirectoryPickerControllerRow } from "../server/directory-picker.host.ts";
-import { DirectoryPickerEndpointRow } from "../server/directory-picker-endpoint.service.ts";
+import { DirectoryPickerEndpointRow } from "../server/directory-picker.endpoint.ts";
 
 @Injectable()
 class FakeNativePicker extends DirectoryPickerBackend {
@@ -38,6 +38,7 @@ async function boot(): Promise<{ handlers: RemoteHandlers; picker: FakeNativePic
       FakeNativePicker,
       DirectoryPickerControllerRow,
       DirectoryPickerEndpointRow,
+      ...provideRemoteGroups(),
     ],
     timeoutMs: 10_000,
   });
@@ -45,7 +46,7 @@ async function boot(): Promise<{ handlers: RemoteHandlers; picker: FakeNativePic
   // 按**契约**取（`app.get` 认令牌）：替身的令牌是它继承的 `DirectoryPickerBackend`。
   return {
     handlers: app.get(RemoteHandlers),
-    picker: app.get(DirectoryPickerBackend) as FakeNativePicker,
+    picker: app.get(FakeNativePicker),
   };
 }
 

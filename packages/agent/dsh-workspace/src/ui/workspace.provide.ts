@@ -1,8 +1,8 @@
 import { provide } from "@morlay/zephyr";
 import { SidebarFilesSlots } from "./sidebar-files-slots.ts";
 import { WorkspaceControllerDefault } from "./workspace-controller.service.ts";
-import { WorkspaceEndpointClient } from "./workspace-endpoint.client.ts";
-import { WorkspaceFilesEndpointClient } from "./workspace-files-endpoint.client.ts";
+import { WorkspaceEndpointClient } from "./workspace.endpoint.client.ts";
+import { WorkspaceFilesEndpointClient } from "./workspace-files.endpoint.client.ts";
 
 // workspace 的**浏览器半**：两个端点组的客户端形态 + 数据面 + 两个独立的 UI 行（上下文菜单、右栏「文件夹」标签）。
 //

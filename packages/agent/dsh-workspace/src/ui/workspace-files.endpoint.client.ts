@@ -27,6 +27,103 @@ import { remoteNamespaceOf } from "@morlay/zephyr-app/client/remote";
 import { RemoteClient, groupNameOf, remoteDescriptorsOf } from "@morlay/zephyr-app/remote";
 import { WorkspaceFilesEndpoint } from "@morlay/dsh-workspace/endpoint";
 
+/** `remote.<组名>` 的变更流面：本类只用这一个方法（`invoke` 只回一个值，拿不到逐帧句柄）。 */
+interface ChangesFace {
+  changes(
+    sessionId: SessionId,
+    path: string,
+    signal: AbortSignal,
+  ): AsyncIterable<WorkspaceFileWatchFrame>;
+}
+
+/** 一层普通对象（下面每个守卫的第一道判据）。 */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+/** 这几个字段都是字符串。 */
+function hasStrings(value: Record<string, unknown>, names: readonly string[]): boolean {
+  return names.every((name) => typeof value[name] === "string");
+}
+
+/**
+ * 目录清单：`path` 字符串 + `entries` 数组（类型上必需的两位；条目内部字段由消费方按需读）。
+ * @param value - `invoke("list")` 的读数。
+ * @returns 是目录清单为 `true`。
+ */
+function isDirectoryListing(value: unknown): value is WorkspaceDirectoryListing {
+  return isRecord(value) && typeof value["path"] === "string" && Array.isArray(value["entries"]);
+}
+
+/**
+ * 文件元信息：`absolutePath` 与 `version` 两个字符串（其余字段都可省略）。
+ * @param value - `invoke("stat")` 的读数。
+ * @returns 是元信息为 `true`。
+ */
+function isFileStat(value: unknown): value is WorkspaceFileStat {
+  return isRecord(value) && hasStrings(value, ["absolutePath", "version"]);
+}
+
+/**
+ * 一页文本：元信息 + `text` / `offset` / `lines` / `eof`。
+ * @param value - `invoke("read")` 的读数。
+ * @returns 是一页文本为 `true`。
+ */
+function isFileText(value: unknown): value is WorkspaceFileText {
+  if (!isRecord(value) || !hasStrings(value, ["absolutePath", "version", "text"])) return false;
+  return (
+    typeof value["offset"] === "number" &&
+    typeof value["lines"] === "number" &&
+    typeof value["eof"] === "boolean"
+  );
+}
+
+/**
+ * 一段字节：元信息 + `data`（原生字节）/ `offset` / `eof`。
+ * @param value - `invoke("readBytes")` 的读数。
+ * @returns 是一段字节为 `true`。
+ */
+function isFileBytes(value: unknown): value is WorkspaceFileBytes {
+  if (!isRecord(value) || !hasStrings(value, ["absolutePath", "version"])) return false;
+  return (
+    value["data"] instanceof Uint8Array &&
+    typeof value["offset"] === "number" &&
+    typeof value["eof"] === "boolean"
+  );
+}
+
+/**
+ * 搜索结论：`matches` 数组 + 两个布尔。
+ * @param value - `invoke("search")` 的读数。
+ * @returns 是搜索结论为 `true`。
+ */
+function isSearchResult(value: unknown): value is WorkspaceFileSearchResult {
+  return (
+    isRecord(value) &&
+    Array.isArray(value["matches"]) &&
+    typeof value["truncated"] === "boolean" &&
+    typeof value["incomplete"] === "boolean"
+  );
+}
+
+/**
+ * `remote.<组名>` 上有没有变更流那一个方法。
+ * @param value - `remoteNamespaceOf` 的读数。
+ * @returns 有它为 `true`。
+ */
+function isChangesFace(value: unknown): value is ChangesFace {
+  return isRecord(value) && typeof Reflect.get(value, "changes") === "function";
+}
+
+/**
+ * 一段错误说明：`Error` 取 `message`，其余值原样转字符串。
+ * @param error - 抛出来的东西。
+ * @returns 可读的一行。
+ */
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 /** `workspaceFiles` 组的客户端契约实例。 */
 @RemoteClient()
 export class WorkspaceFilesEndpointClient extends WorkspaceFilesEndpoint implements OnInit {
@@ -54,7 +151,7 @@ export class WorkspaceFilesEndpointClient extends WorkspaceFilesEndpoint impleme
       ctx.effect(() => dispose);
     } catch (error) {
       throw new Error(
-        `挂载 remote.${groupNameOf(WorkspaceFilesEndpoint)} 失败：${(error as Error).message}`,
+        `挂载 remote.${groupNameOf(WorkspaceFilesEndpoint)} 失败：${messageOf(error)}`,
         {
           cause: error,
         },
@@ -68,7 +165,7 @@ export class WorkspaceFilesEndpointClient extends WorkspaceFilesEndpoint impleme
    * @returns 目录清单。
    */
   override async list(sessionId: SessionId, path: string): Promise<WorkspaceDirectoryListing> {
-    return (await this.invoke("list", { sessionId, path })) as WorkspaceDirectoryListing;
+    return this.checked("list", await this.invoke("list", { sessionId, path }), isDirectoryListing);
   }
 
   /**
@@ -83,7 +180,11 @@ export class WorkspaceFilesEndpointClient extends WorkspaceFilesEndpoint impleme
     path: string,
     range: WorkspaceFileRange,
   ): Promise<WorkspaceFileText> {
-    return (await this.invoke("read", { sessionId, path, range })) as WorkspaceFileText;
+    return this.checked(
+      "read",
+      await this.invoke("read", { sessionId, path, range }),
+      isFileText,
+    );
   }
 
   /**
@@ -98,7 +199,11 @@ export class WorkspaceFilesEndpointClient extends WorkspaceFilesEndpoint impleme
     path: string,
     options: WorkspaceByteReadOptions,
   ): Promise<WorkspaceFileBytes> {
-    return (await this.invoke("readBytes", { sessionId, path, options })) as WorkspaceFileBytes;
+    return this.checked(
+      "readBytes",
+      await this.invoke("readBytes", { sessionId, path, options }),
+      isFileBytes,
+    );
   }
 
   /**
@@ -108,7 +213,7 @@ export class WorkspaceFilesEndpointClient extends WorkspaceFilesEndpoint impleme
    * @returns 文件元信息。
    */
   override async stat(sessionId: SessionId, path: string): Promise<WorkspaceFileStat> {
-    return (await this.invoke("stat", { sessionId, path })) as WorkspaceFileStat;
+    return this.checked("stat", await this.invoke("stat", { sessionId, path }), isFileStat);
   }
 
   /**
@@ -121,7 +226,11 @@ export class WorkspaceFilesEndpointClient extends WorkspaceFilesEndpoint impleme
     sessionId: SessionId,
     request: WorkspaceFileSearchRequest,
   ): Promise<WorkspaceFileSearchResult> {
-    return (await this.invoke("search", { sessionId, request })) as WorkspaceFileSearchResult;
+    return this.checked(
+      "search",
+      await this.invoke("search", { sessionId, request }),
+      isSearchResult,
+    );
   }
 
   /**
@@ -136,20 +245,11 @@ export class WorkspaceFilesEndpointClient extends WorkspaceFilesEndpoint impleme
     path: string,
     signal: AbortSignal,
   ): AsyncIterable<WorkspaceFileWatchFrame> {
-    const face = remoteNamespaceOf(this.remote, this.name) as
-      | {
-          changes?: (
-            sessionId: SessionId,
-            path: string,
-            signal: AbortSignal,
-          ) => AsyncIterable<WorkspaceFileWatchFrame>;
-        }
-      | undefined;
-    const stream = face?.changes;
-    if (stream === undefined) {
+    const face = remoteNamespaceOf(this.remote, this.name);
+    if (!isChangesFace(face)) {
       throw new Error(`remote.${this.name} 还没有挂载：流式方法要等 $mount 之后才能调`);
     }
-    return stream.call(face, sessionId, path, signal);
+    return face.changes(sessionId, path, signal);
   }
 
   /**
@@ -160,5 +260,20 @@ export class WorkspaceFilesEndpointClient extends WorkspaceFilesEndpoint impleme
    */
   private async invoke(method: string, args: Readonly<Record<string, unknown>>): Promise<unknown> {
     return await this.transport.invoke(`${this.name}/${method}`, { args });
+  }
+
+  /**
+   * 一次 unary 调用的返回值：按契约里的形状校验一次，不是就抛（带组名、方法名与读数）。
+   * @param method - 方法名（报错用）。
+   * @param value - `invoke` 交回的值。
+   * @param is - 该方法的返回类型守卫。
+   * @returns 收窄后的返回值。
+   * @throws Error 返回值不是契约里的形状。
+   */
+  private checked<T>(method: string, value: unknown, is: (candidate: unknown) => candidate is T): T {
+    if (is(value)) return value;
+    throw new Error(
+      `remote.${this.name}/${method} 的返回不是契约里的形状：${JSON.stringify(value)?.slice(0, 200) ?? String(value)}`,
+    );
   }
 }

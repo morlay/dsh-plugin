@@ -2,7 +2,7 @@
 import WorkspaceRegistryService from "@deepseek-ai/dsh-workspace";
 import { inject, Injectable, Logger, type Context } from "@morlay/zephyr";
 import { fromCordis } from "@morlay/zephyr/compat";
-import { WorkspaceRegistry } from "./contract/workspace.contract.ts";
+import { WorkspaceRegistry } from "@morlay/dsh-workspace/contract";
 import { SessionPersistence } from "@morlay/dsh-session-persistence";
 import { StorageDomain } from "@morlay/dsh-storage";
 

@@ -19,7 +19,7 @@ import {
   Slots,
 } from "@morlay/zephyr-app/client";
 import { remoteNamespaceKey } from "@morlay/zephyr-app/client/remote";
-import { WorkspaceFilesEndpointClient } from "./workspace-files-endpoint.client.ts";
+import { WorkspaceFilesEndpointClient } from "./workspace-files.endpoint.client.ts";
 
 @Injectable()
 export class SidebarFilesSlots extends fromCordis(UiSidebarFilesPlugin) {

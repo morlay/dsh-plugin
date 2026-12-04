@@ -12,7 +12,7 @@
 // follow 流只会有 baseline（页面表现就是「建了工作区，列表不出现」）。所以增量由**命令的返回值**驱动：
 // 命令本来就知道自己改了什么，这里只把它折成帧广播出去，不依赖事件总线。
 //
-// 组名与方法名都来自契约（`@RemoteGroup` / `@RemoteMethod`，见 `endpoint/workspace.group.ts`）：
+// 组名与方法名都来自契约（`@RemoteGroup` / `@RemoteMethod`，见 `endpoint/workspace.endpoint.ts`）：
 // 这里只写业务转发与帧广播，wire 上叫什么不在本文件里出现。
 import { WorkspaceCommands } from "@deepseek-ai/dsh-api-workspace-controller/src/commands.ts";
 import { defaultWorkspaceDirectory } from "@deepseek-ai/dsh-api-workspace-controller/src/default-directory.ts";
@@ -35,12 +35,11 @@ import type {
   WorkspaceUnpinSessionRequest,
   WorkspaceValue,
 } from "@deepseek-ai/dsh-api-workspace-controller/types";
-import { inject, Injectable, type Context, type OnDispose, type OnInit } from "@morlay/zephyr";
-import { RemoteHandlers } from "@morlay/zephyr-app";
-import { RemoteGroup, registerRemoteGroup } from "@morlay/zephyr-app/remote";
-import { WorkspaceRegistry } from "../contract/workspace.contract.ts";
-import { WorkspaceEndpoint } from "../endpoint/index.ts";
-import { WorkspaceBroadcaster } from "../workspace-broadcaster.service.ts";
+import { inject, Injectable, type Context, type OnInit } from "@morlay/zephyr";
+import { RemoteGroup } from "@morlay/zephyr-app/remote";
+import { WorkspaceRegistry } from "@morlay/dsh-workspace/contract";
+import { WorkspaceEndpoint } from "@morlay/dsh-workspace/endpoint";
+import { WorkspaceBroadcaster } from "@morlay/dsh-workspace";
 
 /**
  * 上游 `WorkspaceCommands` **真有的**成员（wire 要转发的 unary 命令）。
@@ -64,12 +63,8 @@ type WorkspaceCommandsFace = Pick<
 /** `workspace` 组的宿主实现：`@RemoteGroup()` 不写名字——组名从契约类继承。 */
 @RemoteGroup()
 @Injectable()
-export class WorkspaceControllerRow extends WorkspaceEndpoint implements OnInit, OnDispose {
-  private readonly handlers = inject(RemoteHandlers);
-
+export class WorkspaceControllerRow extends WorkspaceEndpoint implements OnInit {
   private readonly workspaceRegistry = inject(WorkspaceRegistry);
-
-  private readonly disposers: (() => void)[] = [];
 
   private readonly broadcaster = inject(WorkspaceBroadcaster);
 
@@ -89,8 +84,7 @@ export class WorkspaceControllerRow extends WorkspaceEndpoint implements OnInit,
       ctx.extend({ workspaceRegistry: this.workspaceRegistry }),
     );
     // unary 的结果都是**裸值**（客户端 `remote.workspace` 面自己按 `result.ok` 解）；`follow` 是流，
-    // 帧本身即业务值。
-    this.disposers.push(registerRemoteGroup(this.handlers, this));
+    // 帧本身即业务值。注册到 wire 归装载入口，本行只准备命令面。
   }
 
   override async create(request: WorkspaceCreateRequest): Promise<WorkspaceCreateValue> {
@@ -168,7 +162,7 @@ export class WorkspaceControllerRow extends WorkspaceEndpoint implements OnInit,
    * 目录策略是系统 Documents 目录（`defaultWorkspaceDirectory(undefined, signal)`），**建不建**由注册表判定
    * （已有工作区 / 已有会话 / 已有落盘会话头时返回 `undefined`，不造默认工作区）。
    * @param _signal - 契约的形参对齐上游 descriptor（`cancellation.parameter`）；unary 的 wire 不带信号，
-   * `registerRemoteGroup` 传进来的是**空的 args**，所以这里另给一个不会 abort 的 controller。
+   * 载具传进来的是**空的 args**，所以这里另给一个不会 abort 的 controller。
    * @returns 新工作区的投影，或「首次初始化不适用」时的 `undefined`。
    */
   override async initializeDefault(_signal?: AbortSignal): Promise<WorkspaceValue | undefined> {
@@ -180,13 +174,9 @@ export class WorkspaceControllerRow extends WorkspaceEndpoint implements OnInit,
   }
 
   override follow(signal?: AbortSignal): AsyncIterable<WorkspaceFollowFrame> {
-    // 形参只留取消信号（流式方法的第二种签名）：`registerRemoteGroup` 按实参个数分派，
+    // 形参只留取消信号（流式方法的第二种签名）：载具按实参个数分派，
     // 一个形参意味着「wire 上没有请求，只有生命周期」。
     return this.broadcaster.follow(signal ?? new AbortController().signal);
-  }
-
-  onDispose(): void {
-    for (const dispose of this.disposers.splice(0)) dispose();
   }
 
   /** 上游命令面；没 `onInit` 就被调到是装配错误，直接说清楚。 */

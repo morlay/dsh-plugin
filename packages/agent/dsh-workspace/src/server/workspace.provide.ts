@@ -1,12 +1,11 @@
 import { provide } from "@morlay/zephyr";
-import { remoteDescriptor } from "@morlay/zephyr-app";
-import { DefaultWorkspace } from "../default-workspace.service.ts";
-import { DirectoryPickerNative } from "../directory-picker.service.ts";
+import { DefaultWorkspace } from "@morlay/dsh-workspace";
+import { DirectoryPickerNative } from "@morlay/dsh-workspace";
 import { SessionWorkspaceHost } from "./session-workspace.host.ts";
-import { WorkspaceBroadcaster } from "../workspace-broadcaster.service.ts";
-import { WorkspaceControllerRow } from "./workspace-controller.host.ts";
+import { WorkspaceBroadcaster } from "@morlay/dsh-workspace";
+import { WorkspaceControllerRow } from "./workspace.endpoint.ts";
 import { WorkspaceRemoteHost } from "./workspace-remote.host.ts";
-import { Workspace } from "../workspace.service.ts";
+import { Workspace } from "@morlay/dsh-workspace";
 
 // 工作区域的装配面：注册表 + 目录选择 backend + `workspace`/`directoryPicker` 两个 remote 组的上游行。
 export const provideWorkspace = provide([
@@ -26,5 +25,4 @@ export const provideWorkspace = provide([
   SessionWorkspaceHost,
   // 默认工作区 = 启动目录（幂等）。会话创建只认已注册的工作区，这一步是"至少有一个可选"的来源。
   DefaultWorkspace,
-  remoteDescriptor(() => import("@deepseek-ai/dsh-api-workspace-controller/remote")),
 ]);

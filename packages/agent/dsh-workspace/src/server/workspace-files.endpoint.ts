@@ -24,10 +24,9 @@ import { SessionStore } from "@morlay/dsh-session";
 import { SessionId } from "@morlay/dsh-session/endpoint";
 import { SandboxPolicy } from "@morlay/dsh-sandbox";
 import { SessionPersistence } from "@morlay/dsh-session-persistence";
-import { inject, Injectable, type OnDispose } from "@morlay/zephyr";
-import { RemoteHandlers } from "@morlay/zephyr-app";
-import { RemoteGroup, registerRemoteGroup } from "@morlay/zephyr-app/remote";
-import { WorkspaceFilesEndpoint } from "../endpoint/index.ts";
+import { inject, Injectable, type OnInit } from "@morlay/zephyr";
+import { RemoteGroup } from "@morlay/zephyr-app/remote";
+import { WorkspaceFilesEndpoint } from "@morlay/dsh-workspace/endpoint";
 import { WorkspaceFilesDefault, isWorkspaceFilesFace } from "./workspace-files.service.ts";
 
 /** unary 的 wire 不带信号：上游签名要一个 `AbortSignal`（流式那条会拿真正的取消信号）。 */
@@ -36,9 +35,7 @@ const signalOf = (): AbortSignal => new AbortController().signal;
 /** `workspaceFiles` 组的宿主实现。 */
 @RemoteGroup()
 @Injectable()
-export class WorkspaceFilesEndpointRow extends WorkspaceFilesEndpoint implements OnDispose {
-  private readonly handlers = inject(RemoteHandlers);
-
+export class WorkspaceFilesEndpointRow extends WorkspaceFilesEndpoint implements OnInit {
   /** 上游 `WorkspaceFiles` 的适配行发布的就是 `WorkspaceFiles`（那六个方法）。 */
   private readonly files = inject(WorkspaceFilesDefault);
 
@@ -48,8 +45,6 @@ export class WorkspaceFilesEndpointRow extends WorkspaceFilesEndpoint implements
 
   private readonly sandboxPolicy = inject(SandboxPolicy);
 
-  private readonly disposers: (() => void)[] = [];
-
   onInit(): void {
     // 装配期就报「上游实例与 wire 面不同步」，而不是等第一次请求炸成
     // `this.files.list is not a function`。
@@ -58,7 +53,6 @@ export class WorkspaceFilesEndpointRow extends WorkspaceFilesEndpoint implements
         "workspaceFiles: 上游实例缺少 read / readBytes / stat / list / search / changes",
       );
     }
-    this.disposers.push(registerRemoteGroup(this.handlers, this));
   }
 
   override async list(sessionId: SessionId, path: string): Promise<WorkspaceDirectoryListing> {
@@ -99,10 +93,6 @@ export class WorkspaceFilesEndpointRow extends WorkspaceFilesEndpoint implements
     signal: AbortSignal,
   ): AsyncIterable<WorkspaceFileWatchFrame> {
     yield* this.files.changes(await this.scopeOf(sessionId), path, signal);
-  }
-
-  onDispose(): void {
-    for (const dispose of this.disposers.splice(0)) dispose();
   }
 
   /**

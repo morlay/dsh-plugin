@@ -13,17 +13,18 @@ import {
   RemoteHandlers,
   provideApiGateway,
   provideRemoteAccess,
+  provideRemoteGroups,
   provideTypert,
 } from "@morlay/zephyr-app";
 import { bootTwoSided, clientWithTransport } from "@morlay/zephyr-app/testing";
 import { describe, expect, test } from "@morlay/zephyr/testing";
-import { DirectoryPickerBackend, WorkspaceRegistry } from "@morlay/dsh-workspace";
+import { DirectoryPickerBackend } from "@morlay/dsh-workspace";
 import { FakeWorkspaceRegistry, workspaceOf } from "@morlay/dsh-workspace/testing";
 import { WorkspaceController } from "../../endpoint/index.ts";
 import { WorkspaceBroadcaster } from "../../workspace-broadcaster.service.ts";
-import { WorkspaceControllerRow } from "../../server/workspace-controller.host.ts";
+import { WorkspaceControllerRow } from "../../server/workspace.endpoint.ts";
 import { WorkspaceControllerDefault } from "../workspace-controller.service.ts";
-import { WorkspaceEndpointClient } from "../workspace-endpoint.client.ts";
+import { WorkspaceEndpointClient } from "../workspace.endpoint.client.ts";
 
 /** 假 native backend：workspace 行只要求 `ctx.directoryPicker` 有实现可读。 */
 @Injectable()
@@ -52,10 +53,11 @@ async function boot(seed: readonly string[] = []): Promise<{
       WorkspaceBroadcaster,
       FakeNativePicker,
       WorkspaceControllerRow,
+      ...provideRemoteGroups(),
     ],
     createClient: (host) => {
       // 播种在 client 起来之前：`workspace/follow` 的首帧 baseline 就是注册表的当前全量。
-      const registry = host.get(WorkspaceRegistry) as FakeWorkspaceRegistry;
+      const registry = host.get(FakeWorkspaceRegistry);
       for (const path of seed) registry.rows.push(workspaceOf(path));
       return clientWithTransport(host, [WorkspaceEndpointClient, WorkspaceControllerDefault]);
     },

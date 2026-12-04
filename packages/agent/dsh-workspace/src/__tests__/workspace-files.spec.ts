@@ -11,27 +11,32 @@ import { SessionId } from "@morlay/dsh-session/endpoint";
 import { provideSessionProjection } from "@morlay/dsh-session/server";
 import { SessionPersistenceDefault } from "@morlay/dsh-session-persistence";
 import { bootstrapApplication } from "@morlay/zephyr";
-import { RemoteHandlers, provideApiGateway } from "@morlay/zephyr-app";
+import { RemoteHandlers, provideApiGateway, provideRemoteGroups } from "@morlay/zephyr-app";
 import { provideTypert } from "@morlay/zephyr-app";
 import { AppEnv } from "@morlay/zephyr-app";
 import { createTestingAppEnv } from "@morlay/zephyr-app/testing";
 import { describe, expect, test } from "@morlay/zephyr/testing";
 import { onTestFinished } from "vitest";
 import { WorkspaceFilesDefault } from "../server/workspace-files.service.ts";
-import { WorkspaceFilesEndpointRow } from "../server/workspace-files-endpoint.service.ts";
+import { WorkspaceFilesEndpointRow } from "../server/workspace-files.endpoint.ts";
+import { at } from "./support/wire.ts";
 
 const SESSION = "s1";
 
 /** `AppEnv` 替身：路径全部指向本用例的临时目录（持久化落在这里）。 */
 /** wire 回的 `RemoteResult`：按判别式收窄，不靠断言。 */
+/** 一层普通对象（`in` 与下标读取的前提）。 */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
 /**
  * wire 结果是**裸值**（与上游 `@Remote` 同协议）；这里只做"是不是对象"的收窄。
  * @param value - 端点返回值。
  * @returns 对象形态的结果，或 `undefined`。
  */
 function okValueOf(value: unknown): Record<string, unknown> | undefined {
-  if (typeof value !== "object" || value === null) return undefined;
-  return value as Record<string, unknown>;
+  return isRecord(value) ? value : undefined;
 }
 
 /** 起真文件系统栈 + `workspaceFiles` 行；返回 handler 表与临时根。 */
@@ -56,6 +61,7 @@ async function boot(): Promise<{ handlers: RemoteHandlers; root: string }> {
       // 两行：适配行装上游 `WorkspaceFiles`，端点行继承契约把它注册到 wire 上。
       WorkspaceFilesDefault,
       WorkspaceFilesEndpointRow,
+      ...provideRemoteGroups(),
     ],
     timeoutMs: 20_000,
   });
@@ -79,9 +85,12 @@ describe("workspaceFiles 的宿主面", { timeout: 30_000 }, () => {
       await handlers.invoke("workspaceFiles/list", { sessionId: SESSION, path: root }),
     );
     expect(value, `list 失败：${JSON.stringify(value)}`).toBeDefined();
-    const entries = value?.entries as readonly { name?: string; type?: string }[] | undefined;
-    expect(entries?.map((entry) => entry.name)?.sort()).toEqual(["a.txt", "b.md"]);
-    expect(entries?.every((entry) => entry.type === "file")).toBe(true);
+    const entries = value?.entries;
+    const names = Array.isArray(entries) ? entries.map((entry) => String(at(entry, "name"))) : undefined;
+    expect(names?.toSorted((left, right) => left.localeCompare(right))).toEqual(["a.txt", "b.md"]);
+    expect(Array.isArray(entries) && entries.every((entry) => at(entry, "type") === "file")).toBe(
+      true,
+    );
     expect(value?.path).toEqual("");
     expect(root).not.toEqual("");
   });

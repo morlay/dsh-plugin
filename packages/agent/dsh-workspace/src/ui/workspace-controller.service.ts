@@ -11,7 +11,7 @@ import {
 import { inject, Injectable, type OnDispose, type OnInit } from "@morlay/zephyr";
 import { Remote } from "@morlay/zephyr-app/client";
 import { WorkspaceController } from "@morlay/dsh-workspace/endpoint";
-import { WorkspaceEndpointClient } from "./workspace-endpoint.client.ts";
+import { WorkspaceEndpointClient } from "./workspace.endpoint.client.ts";
 
 /** 一条 follow 帧（上游 `WorkspaceFollowFrame` 的判别式联合）。 */
 type FollowFrame =
@@ -75,10 +75,9 @@ export class WorkspaceControllerDefault extends WorkspaceController implements O
   onInit(): void {
     // 契约的返回面写的是**两半共用的上界**（`Reply<T> = T | RemoteResultWire<T>`：宿主回裸值、客户端回
     // `Remote` 封装），而上游 `ClientWorkspaceModel` 只认客户端那一半——这里按它收窄一次。
-    // 这一处是本仓唯一需要这个收窄的地方（契约类的方法面本身就是 `WorkspaceRemote` 的参数表）。
-    this.model = new ClientWorkspaceModel(
-      this.endpoint as unknown as ConstructorParameters<typeof ClientWorkspaceModel>[0],
-    );
+    // 取的是端点客户端**自己挂上的那一面**（`remote.workspace`，`$mount` 之后才有；`inject` 就是依赖边），
+    // 它已经按「整面都是方法」校验过，与上游模型要的类型是同一个。
+    this.model = new ClientWorkspaceModel(this.endpoint.remoteFace);
     void this.consume();
   }
 

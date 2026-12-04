@@ -5,15 +5,14 @@
 // 也不需要知道帧是怎么被推出来的。
 import { bootstrapApplication } from "@morlay/zephyr";
 import { RemoteHandlers } from "@morlay/zephyr-app";
-import { RemoteHandlersDefault } from "@morlay/zephyr-app";
+import { RemoteHandlersDefault, provideRemoteGroups } from "@morlay/zephyr-app";
 import { SessionWorkspace } from "@morlay/dsh-session";
-import { WorkspaceRegistry } from "@morlay/dsh-workspace";
 import { SessionId } from "@morlay/dsh-session/endpoint";
 import { describe, expect, test } from "@morlay/zephyr/testing";
 import { onTestFinished } from "vitest";
 import { SessionWorkspaceHost } from "../server/session-workspace.host.ts";
 import { WorkspaceBroadcaster } from "../workspace-broadcaster.service.ts";
-import { WorkspaceControllerRow } from "../server/workspace-controller.host.ts";
+import { WorkspaceControllerRow } from "../server/workspace.endpoint.ts";
 import { FakeWorkspaceRegistry, workspaceOf } from "@morlay/dsh-workspace/testing";
 
 /** 一条 follow 帧：本文件只读 `type` 与 `workspace` 的两个字段。 */
@@ -69,12 +68,13 @@ async function boot(paths: string[]): Promise<{
       SessionWorkspaceHost,
       RemoteHandlersDefault,
       WorkspaceControllerRow,
+      ...provideRemoteGroups(),
     ],
     timeoutMs: 8_000,
   });
   onTestFinished(() => app.dispose().catch(() => {}));
-  // 按**契约**取（`app.get` 认令牌）：替身的令牌是它继承的那个契约。
-  const registry = app.get(WorkspaceRegistry) as FakeWorkspaceRegistry;
+  // 替身的令牌是它继承的那个契约：按替身类取，拿到的就是同一个实例。
+  const registry = app.get(FakeWorkspaceRegistry);
   for (const path of paths) {
     registry.rows.push(
       workspaceOf(path, (sessionId) => {

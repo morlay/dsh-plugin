@@ -5,7 +5,7 @@
 import NativeDirectoryPicker from "@deepseek-ai/dsh-host-directory-picker-native";
 import { Injectable, type Context } from "@morlay/zephyr";
 import { fromCordis } from "@morlay/zephyr/compat";
-import { DirectoryPickerBackend } from "./contract/directory-picker.contract.ts";
+import { DirectoryPickerBackend } from "@morlay/dsh-workspace/contract";
 
 @Injectable()
 export class DirectoryPickerNative extends fromCordis(

@@ -4,8 +4,8 @@
 // 契约在 `./endpoint`（`WorkspaceController` 的服务面与 `@RemoteGroup` 组契约），不放 UI 层。
 // 上游 `ui-workspace` / `ui-directory-picker-native` 那两行要**跨域 UI 上下文**（`uiSession` / `uiWorkspace`），
 // 属于「对话界面大组装」的一块：契约与装配都在 `@morlay/dsh-conversation`。
-export { WorkspaceEndpointClient } from "./workspace-endpoint.client.ts";
-export { WorkspaceFilesEndpointClient } from "./workspace-files-endpoint.client.ts";
+export { WorkspaceEndpointClient } from "./workspace.endpoint.client.ts";
+export { WorkspaceFilesEndpointClient } from "./workspace-files.endpoint.client.ts";
 export { WorkspaceControllerDefault } from "./workspace-controller.service.ts";
 export { provideWorkspaceUi } from "./workspace.provide.ts";
 // `file` 资源协议的 provider（上游 `api/workspace-files` 的 client 半，不是 UI 行）。

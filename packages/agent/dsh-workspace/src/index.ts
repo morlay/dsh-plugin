@@ -5,6 +5,6 @@ export * from "./directory-picker.service.ts";
 export { default as WorkspacePlugin } from "@deepseek-ai/dsh-workspace";
 
 export * from "./workspace.service.ts";
-export { DirectoryPickerControllerRow } from "./server/directory-picker.host.ts";
-export { SessionWorkspaceHost } from "./server/session-workspace.host.ts";
-export { WorkspaceControllerRow } from "./server/workspace-controller.host.ts";
+// workspace 域的两件公共行：默认工作区（启动目录）与 follow 的帧来源。
+export * from "./default-workspace.service.ts";
+export * from "./workspace-broadcaster.service.ts";

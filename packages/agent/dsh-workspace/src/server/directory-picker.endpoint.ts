@@ -5,10 +5,9 @@
 // capability 拒绝 `directory-picker/unavailable`——不近似、不隐藏），应答是**裸值**
 // （客户端的 `remote.<组>` 面按 `result.ok` 解；「取消选择」是 `null`，也是成功）。
 import type { DirectoryListing } from "@deepseek-ai/dsh-api-workspace-controller/types";
-import { inject, Injectable, type OnDispose } from "@morlay/zephyr";
-import { RemoteHandlers } from "@morlay/zephyr-app";
-import { RemoteGroup, registerRemoteGroup } from "@morlay/zephyr-app/remote";
-import { DirectoryPickerEndpoint } from "../endpoint/index.ts";
+import { inject, Injectable, type OnInit } from "@morlay/zephyr";
+import { RemoteGroup } from "@morlay/zephyr-app/remote";
+import { DirectoryPickerEndpoint } from "@morlay/dsh-workspace/endpoint";
 import {
   DirectoryPickerControllerRow,
   isDirectoryPickerHostFace,
@@ -17,13 +16,9 @@ import {
 /** `directoryPicker` 组的宿主实现。 */
 @RemoteGroup()
 @Injectable()
-export class DirectoryPickerEndpointRow extends DirectoryPickerEndpoint implements OnDispose {
-  private readonly handlers = inject(RemoteHandlers);
-
+export class DirectoryPickerEndpointRow extends DirectoryPickerEndpoint implements OnInit {
   /** 上游 controller 的适配行发布的就是 `DirectoryPickerController`（那三个动词）。 */
   private readonly controller = inject(DirectoryPickerControllerRow);
-
-  private readonly disposers: (() => void)[] = [];
 
   onInit(): void {
     // 装配期就报「上游 controller 与 wire 面不同步」，而不是等第一次请求炸成
@@ -34,7 +29,6 @@ export class DirectoryPickerEndpointRow extends DirectoryPickerEndpoint implemen
           "（wire 面与上游 controller 不同步）",
       );
     }
-    this.disposers.push(registerRemoteGroup(this.handlers, this));
   }
 
   override async list(path: string | undefined): Promise<DirectoryListing> {
@@ -50,9 +44,5 @@ export class DirectoryPickerEndpointRow extends DirectoryPickerEndpoint implemen
   override async pick(): Promise<string | null> {
     // unary 的 wire 不带信号；上游 `pick` 签名要一个 `AbortSignal`。
     return await this.controller.pick(new AbortController().signal);
-  }
-
-  onDispose(): void {
-    for (const dispose of this.disposers.splice(0)) dispose();
   }
 }

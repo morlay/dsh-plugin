@@ -11,18 +11,19 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DirectoryPickerCapability } from "@deepseek-ai/dsh-host-directory-picker";
 import { bootstrapApplication, Injectable, configure } from "@morlay/zephyr";
-import { RemoteHandlers, provideApiGateway } from "@morlay/zephyr-app";
+import { RemoteHandlers, provideApiGateway, provideRemoteGroups } from "@morlay/zephyr-app";
 import { provideRemoteAccess, provideTypert } from "@morlay/zephyr-app";
 import { DirectoryPickerBackend, Workspace } from "@morlay/dsh-workspace";
 import { SessionStoreDefault } from "@morlay/dsh-session";
 import { SessionPersistenceDefault } from "@morlay/dsh-session-persistence";
 import { provideStorage } from "@morlay/dsh-storage";
 import { provideStorageJson, StorageJsonDefault } from "@morlay/dsh-storage";
+import { at, streamOf } from "./support/wire.ts";
 import { describe, expect, test } from "@morlay/zephyr/testing";
 import { onTestFinished } from "vitest";
 import { WorkspaceBroadcaster } from "../workspace-broadcaster.service.ts";
 import { SessionWorkspaceHost } from "../server/session-workspace.host.ts";
-import { WorkspaceControllerRow } from "../server/workspace-controller.host.ts";
+import { WorkspaceControllerRow } from "../server/workspace.endpoint.ts";
 
 /** 目录选择不参与这条用例，但要满足 controller 的依赖。 */
 @Injectable()
@@ -53,6 +54,7 @@ async function boot(): Promise<{ handlers: RemoteHandlers; dataDir: string }> {
       WorkspaceControllerRow,
       SessionWorkspaceHost,
       SessionStoreDefault,
+      ...provideRemoteGroups(),
     ],
     timeoutMs: 20_000,
   });
@@ -69,30 +71,25 @@ describe("workspace/create 的真装配", { timeout: 30_000 }, () => {
     const canonical = await realpath(workspacePath);
 
     const controller = new AbortController();
-    const source = handlers.stream(
+    const source = streamOf(
+      handlers.stream("workspace/follow", {}, controller.signal),
       "workspace/follow",
-      {},
-      controller.signal,
-    ) as AsyncIterable<unknown>;
+    );
     const iterator = source[Symbol.asyncIterator]();
-    const baseline = (await iterator.next()) as {
-      value?: { type?: string; value?: { items?: unknown[] } };
-    };
-    expect(baseline.value?.type).toBe("baseline");
-    expect(baseline.value?.value?.items).toEqual([]);
+    const baseline = await iterator.next();
+    expect(at(baseline, "value", "type")).toBe("baseline");
+    expect(at(baseline, "value", "value", "items")).toEqual([]);
 
-    const result = (await handlers.invoke("workspace/create", {
+    const result: unknown = await handlers.invoke("workspace/create", {
       request: { path: workspacePath },
-    })) as { created?: boolean; workspace?: { path?: string } };
-    expect(result.created, `create 失败：${JSON.stringify(result)}`).toBe(true);
-    expect(result.workspace?.path).toBe(canonical);
+    });
+    expect(at(result, "created"), `create 失败：${JSON.stringify(result)}`).toBe(true);
+    expect(at(result, "workspace", "path")).toBe(canonical);
 
     // 列表要能看见：upsert 帧必须到达活跃的 follow 流。
-    const upsert = (await iterator.next()) as {
-      value?: { type?: string; workspace?: { path?: string } };
-    };
-    expect(upsert.value?.type).toBe("upsert");
-    expect(upsert.value?.workspace?.path).toBe(canonical);
+    const upsert = await iterator.next();
+    expect(at(upsert, "value", "type")).toBe("upsert");
+    expect(at(upsert, "value", "workspace", "path")).toBe(canonical);
     controller.abort();
 
     // 持久化：storage domain 里应当有这条记录。
@@ -105,14 +102,14 @@ describe("workspace/create 的真装配", { timeout: 30_000 }, () => {
     const workspacePath = join(dataDir, "项目");
     await mkdir(workspacePath);
 
-    const first = (await handlers.invoke("workspace/create", {
+    const first: unknown = await handlers.invoke("workspace/create", {
       request: { path: workspacePath },
-    })) as { created?: boolean };
-    expect(first.created).toBe(true);
+    });
+    expect(at(first, "created")).toBe(true);
 
-    const second = (await handlers.invoke("workspace/create", {
+    const second: unknown = await handlers.invoke("workspace/create", {
       request: { path: workspacePath },
-    })) as { created?: boolean };
-    expect(second.created, "第二次是幂等命中，`created=false`").toBe(false);
+    });
+    expect(at(second, "created"), "第二次是幂等命中，`created=false`").toBe(false);
   });
 });

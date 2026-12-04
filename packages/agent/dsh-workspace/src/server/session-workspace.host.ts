@@ -3,14 +3,14 @@
 import { WorkspaceId } from "@deepseek-ai/dsh-workspace";
 import { inject, Injectable } from "@morlay/zephyr";
 import { AppEnv } from "@morlay/zephyr-app";
-import { WorkspaceRegistry } from "../contract/workspace.contract.ts";
+import { WorkspaceRegistry } from "@morlay/dsh-workspace/contract";
 import {
   SessionWorkspace,
   SessionWorkspaceNotFoundError,
   type SessionId,
   type SessionWorkspaceTarget,
 } from "@morlay/dsh-session";
-import { WorkspaceBroadcaster } from "../workspace-broadcaster.service.ts";
+import { WorkspaceBroadcaster } from "@morlay/dsh-workspace";
 
 @Injectable()
 export class SessionWorkspaceHost extends SessionWorkspace {
