@@ -10,12 +10,46 @@ import {
 } from "@deepseek-ai/dsh-client-ui-primitives/client";
 import { Editor } from "./Editor.tsx";
 import { parseFor } from "./fields.tsx";
-import type { SchemaFieldOwnerProps, SchemaFormComponentProps } from "./slot-contract.ts";
+import type {
+  SchemaFieldOwnerProps,
+  SchemaFormComponentProps,
+  SchemaFormProps,
+} from "./slot-contract.ts";
+
+/** 字段槽的 key（上游 keyed 泛型的约束：本包只声明了这一个）。 */
+type FieldSlotKey = Parameters<SchemaFormComponentProps["renderSlotChain"]>[0];
+
+/**
+ * `SchemaForm` **真正读的** props：本行的 `SchemaFormProps` + 槽渲染面。
+ *
+ * 上游派生的 `SchemaFormComponentProps` 还带一整份标准 props（文档 / 资源 / 主题 hook）——
+ * 表单壳不读它们（渲染体只拼字段行）。按「读了什么就声明什么」写，测试因此不必伪造那十几个 hook，
+ * 而注册处传完整 props 仍然合法（形参更宽的那一侧永远能收下更多）。
+ */
+export type SchemaFormNeededProps = SchemaFormProps & {
+  /** 本包字典的翻译函数（`SchemaFormComponentProps["t"]` 的同一份）。 */
+  readonly t: SchemaFormComponentProps["t"];
+  /**
+   * 渲染一个字段槽：本壳只按**字段路径**调它一次，keyed 泛型签名在这里没有收益（那是注册面的推断需要），
+   * 所以按实际用法声明形参——注册处传完整 props 仍然合法（更宽的那一侧永远收得下）。
+   * @param key - 槽 key（字段路径）。
+   * @param owner - 该字段的 owner props。
+   * @param opts - 渲染选项（`fallback` 是空态节点）。
+   * @returns 渲染结果。
+   */
+  readonly renderSlotChain: (
+    // key 取上游那个 keyed 泛型的**约束**（本包只声明了一个字段槽），调用点因此仍按字面量收窄；
+    // 用例里的箭头由上下文给出同一个类型。
+    key: FieldSlotKey,
+    owner: SchemaFieldOwnerProps,
+    opts?: { readonly fallback?: ReactNode },
+  ) => ReactNode;
+};
 import css from "./schema-form.module.css";
 import { SchemaFieldDefault } from "./value.tsx";
 
 // 渲染一行的配置页。
-export function SchemaForm(props: SchemaFormComponentProps): ReactNode {
+export function SchemaForm(props: SchemaFormNeededProps): ReactNode {
   const { ns, face, t, resolveText, renderSlotChain } = props;
   const store = face.hooks.schemaForm;
   const state = useSyncExternalStore(

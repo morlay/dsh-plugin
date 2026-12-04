@@ -50,7 +50,9 @@
     "prepublishOnly": "pnpm exec devkit build --filter @morlay/zephyr-ui"
   },
   "dependencies": {
+    "@deepseek-ai/schemastery": "workspace:^",
     "@morlay/zephyr": "workspace:^",
+    "@morlay/zephyr-app": "workspace:^",
     "mdast-util-from-markdown": "^2.0.3",
     "mdast-util-gfm": "catalog:",
     "micromark-extension-gfm": "catalog:",
@@ -64,12 +66,16 @@
     "@deepseek-ai/dsh-client-store": "workspace:^",
     "@deepseek-ai/dsh-client-ui-settings": "workspace:^",
     "@deepseek-ai/dsh-client-ui-slots": "workspace:^",
-    "@deepseek-ai/schemastery": "workspace:^",
     "@testing-library/react": "^16.3.3",
-    "@types/mdast": "catalog:"
+    "@types/mdast": "catalog:",
+    "vitest": "5.x"
   },
   "peerDependencies": {
+    "@deepseek-ai/dsh-api-remotes": "workspace:^",
+    "@deepseek-ai/dsh-client-store": "workspace:^",
     "@deepseek-ai/dsh-client-ui-primitives": "workspace:^",
+    "@deepseek-ai/dsh-client-ui-settings": "workspace:^",
+    "@deepseek-ai/dsh-client-ui-slots": "workspace:^",
     "@deepseek-ai/dsh-client-ui-theme": "workspace:^",
     "@deepseek-ai/dsh-util-text-search": "workspace:^"
   },

@@ -16,6 +16,23 @@ function referencesOf(text: string): readonly (Reference & { readonly slice: str
   }));
 }
 
+/**
+ * 解析一个 token 并当参照用（用例里的 token 都是合法的：解析不出来就是用例写错了）。
+ * @param token - 参照 token。
+ * @returns 参照。
+ * @throws token 不是合法参照。
+ */
+function referenceOf(token: string): Reference {
+  const parsed = parseReference(token);
+  if (parsed === undefined) throw new Error(`[spec] ${token} 不是合法参照`);
+  return parsed;
+}
+
+/**
+ * 一段文本里的第一个参照（没解析出来就给 `undefined`）。
+ * @param text - 待扫的文本。
+ * @returns 参照，或 `undefined`。
+ */
 function onlyReference(text: string): Reference | undefined {
   return findReferences(text)[0]?.reference;
 }
@@ -73,7 +90,9 @@ describe("findReferences 的书写形态", () => {
       title: "label",
     });
 
-    expect(formatReference(spans[0]?.reference as Reference)).toBe("dsh-session:abc");
+    const first = spans[0];
+    if (first === undefined) throw new Error("[spec] 没扫到参照");
+    expect(formatReference(first.reference)).toBe("dsh-session:abc");
   });
 });
 
@@ -309,7 +328,7 @@ describe("parseReference / formatReference", () => {
       "dsh-session:abc",
     ];
     for (const token of tokens) {
-      expect(formatReference(parseReference(token) as Reference)).toBe(token);
+      expect(formatReference(referenceOf(token))).toBe(token);
     }
   });
 

@@ -8,6 +8,47 @@ import type { ConfigForm, ConfigFormSnapshot } from "@deepseek-ai/dsh-client-ui-
 // 命名空间段的值。
 export type Section = Record<string, unknown>;
 
+/** wire 的 `set` 写入值类型（从 `SettingsPathOpView` 派生）。 */
+type JsonValue = Extract<SettingsPathOpView, { op: "set" }>["value"];
+
+/**
+ * 判据：值是不是 JSON 值（`as const` 的 JSON 面按同一条规则走一遍）。
+ * @param value - 任意值。
+ * @returns 是不是 JSON 值。
+ */
+function isJsonValue(value: unknown): value is JsonValue {
+  if (value === null) return true;
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean")
+    return true;
+  if (Array.isArray(value)) return value.every((item: unknown) => isJsonValue(item));
+  if (!isRecord(value)) return false;
+  return Object.values(value).every((item) => item === undefined || isJsonValue(item));
+}
+
+/**
+ * 判据：值是不是可按 key 读的对象（本夹具读的都是用例给的外部形状）。
+ * @param value - 任意值。
+ * @returns 是不是对象。
+ */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+/**
+ * 写盘的值：wire 的 `set` 要 JSON 面。
+ *
+ * 夹具按「调用方给什么就写什么」的口径走，但要**当场**拒绝非 JSON（否则那份非法值会漂到宿主侧
+ * 的 schema 校验里，报错离用例很远）。
+ * @param value - 调用方给的值。
+ * @returns 同一个值（按 JSON 看）。
+ * @throws 它不是 JSON 值。
+ */
+function jsonValueOf(value: unknown): JsonValue {
+  if (!isJsonValue(value)) throw new TypeError("[zephyr-ui] 写入值不是 JSON");
+  return value;
+}
+
+
 export class ConfigFormInMemory implements ConfigForm<Section> {
   // 每次保存发出的 path op（按保存顺序）。
   readonly writes: (readonly SettingsPathOpView[])[] = [];
@@ -43,7 +84,7 @@ export class ConfigFormInMemory implements ConfigForm<Section> {
   }
 
   set(field: string, value: unknown): Promise<boolean> {
-    return this.mutate([{ op: "set", path: [field], value: value as never }]);
+    return this.mutate([{ op: "set", path: [field], value: jsonValueOf(value) }]);
   }
 
   unset(field: string): Promise<boolean> {
@@ -59,17 +100,20 @@ export class ConfigFormInMemory implements ConfigForm<Section> {
       const parent = op.path
         .slice(0, -1)
         .reduce<unknown>(
-          (node, key) => (node as Record<string, unknown> | undefined)?.[key],
+          (node, key) => (isRecord(node) ? node[key] : undefined),
           value,
         );
       const leaf = op.path[op.path.length - 1] ?? "";
       if (Array.isArray(parent)) {
         if (op.op === "set") parent[Number(leaf)] = op.value;
         else parent.splice(Number(leaf), 1);
+      } else if (!isRecord(parent)) {
+        // 路径中间不是表（旧值被改坏了）：这一笔跳过，不在这里造形状。
+        continue;
       } else if (op.op === "set") {
-        (parent as Section)[leaf] = op.value;
+        parent[leaf] = op.value;
       } else {
-        Reflect.deleteProperty(parent as Section, leaf);
+        Reflect.deleteProperty(parent, leaf);
       }
     }
     this.#snapshot = {

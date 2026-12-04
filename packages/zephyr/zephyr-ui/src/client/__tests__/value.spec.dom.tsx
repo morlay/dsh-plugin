@@ -11,7 +11,7 @@ import type { SchemaFormActions } from "../schema-form/controller.ts";
 import { parseFor } from "../schema-form/fields.tsx";
 import { isMultiline } from "../schema-form/value.tsx";
 import { zh } from "../schema-form/locales.ts";
-import { projectNode, type FieldNode } from "../schema-form/schema-node.ts";
+import { projectNode } from "../schema-form/schema-node.ts";
 import { stubResizeObserver } from "../schema-form/testing/resize-observer-stub.ts";
 import { translateOf } from "../schema-form/testing/translate-stub.ts";
 import type { SchemaFieldOwnerProps } from "../schema-form/slot-contract.ts";
@@ -170,7 +170,7 @@ describe("文本解析规则", () => {
   });
 });
 
-void ({} as FieldNode);
+// `FieldNode` 只是类型引用（下面的用例都用 `projectNode` 造真节点）：这里不再需要占位断言。
 
 describe("声明了界限的字段", () => {
   test("min / max / pattern / 字面量集合都当场说话", () => {

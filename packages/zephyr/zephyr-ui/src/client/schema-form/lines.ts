@@ -98,9 +98,24 @@ export function containerShape(node: FieldNode, value?: unknown): ContainerShape
     case "array":
     case "tuple":
       return "array";
-    default:
+    // 剩下这些没有自己的形状（标量、`any`、函数；`lazy` / `recursive` 已由 `variantOf` 展开；`union` 跟着
+    // 当前选中那一支，也在 `variantOf` 里定过了）。显式列全：`SchemaType` 新增一支时这里编译期就红，
+    // 不会静默当成「没有形状」。
+    case "any":
+    case "bitset":
+    case "boolean":
+    case "const":
+    case "function":
+    case "lazy":
+    case "never":
+    case "number":
+    case "recursive":
+    case "string":
+    case "union":
       return undefined;
   }
+  // 未知类型当成「没有形状」（与上面那一组同一口径；`SchemaType` 是开放类型）。
+  return undefined;
 }
 
 // 折叠状态与可见性：记「用户切换过的路径」，开合 = 切换过就反转 schema 的默认值。
@@ -110,7 +125,7 @@ export interface FoldState {
 }
 
 // 渲染顺序里可见的字段：折叠的容器把整棵子树滤掉，只留它自己的开启行。
-export function visibleFields(state: SchemaFormState, fold: FoldState): readonly WalkedField[] {
+export function visibleFields(state: EditorLinesState, fold: FoldState): readonly WalkedField[] {
   const containers = new Set(
     state.walked
       .filter((item) => containerShape(item.node, valueAt(state, item.path)) !== undefined)
@@ -126,7 +141,7 @@ export function visibleFields(state: SchemaFormState, fold: FoldState): readonly
 }
 
 // 这一层的当前值：与字段行显示的是同一份读数（草稿优先）。
-function valueAt(state: SchemaFormState, path: readonly string[]): unknown {
+function valueAt(state: EditorLinesState, path: readonly string[]): unknown {
   return state.fields.get(fieldKey(path))?.value;
 }
 
@@ -153,8 +168,19 @@ function variantsOf(node: FieldNode, value: unknown): VariantControl | undefined
 }
 
 // 排成行序列（行号即下标）。
+/**
+ * `editorLines` 读的那部分状态：渲染行只用到字段列表与几张按路径索引的表
+ * （`configured` / `root` / `violation` 由页面自己的外壳看，行渲染不读）。
+ *
+ * 声明实际读的那几格，测试可以直接给一份「只有这些表」的状态，不需要伪造成整份 `SchemaFormState`。
+ */
+export type EditorLinesState = Pick<
+  SchemaFormState,
+  "walked" | "fields" | "texts" | "addable" | "invalidAt"
+>;
+
 export function editorLines(
-  state: SchemaFormState,
+  state: EditorLinesState,
   fold: FoldState,
   resolveText: ResolveText,
   t: SchemaFormTranslate,
@@ -280,7 +306,7 @@ function moveVariantControlToTag(lines: EditorLine[]): EditorLine[] {
 // 一行的注释：业务经提示面给的文案优先，schema 的 `description` / `comment` 兜底；这一行有问题时
 // **注释位让给那条消息**（错误因此不必挤在值后面）。
 function commentFor(
-  state: SchemaFormState,
+  state: EditorLinesState,
   item: WalkedField,
   resolveText: ResolveText,
   t: SchemaFormTranslate,

@@ -7,7 +7,8 @@ import z from "@deepseek-ai/schemastery";
 import { describe, expect, test } from "@morlay/zephyr-ui/testing";
 import { discriminatedConfig } from "../schema-form/testing/discriminated-config.ts";
 import { addableAt, fieldKey } from "../schema-form/controller.ts";
-import type { SchemaFormState } from "../schema-form/controller.ts";
+import type { EditorLinesState } from "../schema-form/lines.ts";
+import type { DraftFieldState } from "../schema-form/draft.ts";
 import { editorLines, type EditorLine } from "../schema-form/lines.ts";
 import { zh } from "../schema-form/locales.ts";
 import { translateOf } from "../schema-form/testing/translate-stub.ts";
@@ -17,9 +18,47 @@ const t = translateOf(zh);
 const resolveText = (text: string | Readonly<Record<string, string>>): string =>
   typeof text === "string" ? text : (text["zh"] ?? "");
 
+/**
+ * 判据：值是不是可按 key 读的对象（用例读的都是外部形状）。
+ * @param value - 任意值。
+ * @returns 是不是对象。
+ */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+/**
+ * 一行字段的草稿状态（本 spec 只喂值：没有文本草稿、没有非法消息、没有未保存编辑）。
+ * @param value - 该路径的值。
+ * @returns 草稿状态。
+ */
+function draftFieldOf(value: unknown): DraftFieldState {
+  return { value, text: undefined, invalid: undefined, overridden: false, staged: false };
+}
+
+/**
+ * 判据：值能不能交给 `new z(...)`（JSON 对象，或现成的 `Schema` 实例——它可调用）。
+ * @param value - 样例配置。
+ * @returns 能不能当 schema 面。
+ */
+function isSchemaLike(value: unknown): value is z {
+  return isRecord(value) || typeof value === "function";
+}
+
+/**
+ * 一份可以直接 `new z(...)` 的样例配置。
+ * @param schema - 样例配置（JSON 或现成 `Schema`）。
+ * @returns 同一个值。
+ * @throws 它不是对象也不是 `Schema`。
+ */
+function schemaJsonOf(schema: unknown): z {
+  if (!isSchemaLike(schema)) throw new TypeError("[spec] 样例配置不是对象");
+  return schema;
+}
+
 // 一段配置排出的行：值按路径喂给字段行，与页面读数同一形状。
 function linesOf(schema: unknown, value: unknown): EditorLine[] {
-  const root: FieldNode = projectNode(new z(schema as never));
+  const root: FieldNode = projectNode(new z(schemaJsonOf(schema)));
   const walked = walkFields(root, value);
   // 可添加项用控制器同一算法：值里没有的声明字段成为这一层的候选。
   const addable = new Map(
@@ -33,20 +72,13 @@ function linesOf(schema: unknown, value: unknown): EditorLine[] {
     fields: new Map(
       walked.map((item) => [
         fieldKey(item.path),
-        {
-          value: readPath(value, item.path),
-          text: undefined,
-          invalid: undefined,
-          overridden: false,
-        },
+        draftFieldOf(readPath(value, item.path)),
       ]),
     ),
     texts: new Map(),
-    secrets: new Map(),
-    options: new Map(),
     addable,
     invalidAt: new Map(),
-  } as unknown as SchemaFormState;
+  } satisfies EditorLinesState;
   return editorLines(state, { collapsed: () => false, toggle: () => {} }, resolveText, t);
 }
 

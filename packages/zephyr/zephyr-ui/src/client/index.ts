@@ -7,6 +7,9 @@ import * as schemaForm from "./schema-form/index.ts";
 export * from "@deepseek-ai/dsh-client-ui-primitives/client";
 // 槽位 props 的派生类型（`InjectFace` / `PropsRenderFactories` / `Translate`）。
 export * from "./contract/slots-props.contract.ts";
+// 上游 `dsh-client-ui-settings` 的**浏览器插件**（设置面板的服务层）：本包是那一面的本地承载者，
+// 各域要那行插件时从这里取（不直连上游）。
+export * as UiSettingsPlugin from "@deepseek-ai/dsh-client-ui-settings/client";
 
 export * from "./markdown-labels.ts";
 export * from "./layout/index.ts";

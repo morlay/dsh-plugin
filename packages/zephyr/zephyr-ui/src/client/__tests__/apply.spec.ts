@@ -3,7 +3,51 @@
 // slots / locale 是外部框架面，这里用最小替身记录**注册事实**——Factory 的 children 声明、字典注册与
 // 提示面的幂等（inline 后每个消费行的产物里各带一份这份代码，都会调 apply）。
 
-import { rootContextKey } from "@morlay/zephyr";
+import { rootContextKey, type Context } from "@morlay/zephyr";
+
+/**
+ * 值是不是可按 key 读的对象（本 spec 只用到这一条判据）。
+ * @param value - 任意值。
+ * @returns 是不是对象。
+ */
+function isObjectLike(value: unknown): value is object {
+  return (typeof value === "object" && value !== null) || typeof value === "function";
+}
+
+/**
+ * 读一个属性 / symbol 键。
+ * @param holder - 任意值。
+ * @param key - 键。
+ * @returns 读到的值。
+ */
+function propertyOf(holder: unknown, key: PropertyKey): unknown {
+  return isObjectLike(holder) ? Reflect.get(holder, key) : undefined;
+}
+
+/**
+ * 本 bench 的 ctx 面：`apply` 只读 `reflect` 与根符号（判据就查这两样）。
+ *
+ * 真实装配里这个 ctx 是 cordis 的 ctx；单测里它是「记录注册事实」的最小替身——运行期面一样，
+ * 静态上按形状判一次，调用点不再 `as never`。
+ * @param value - 候选 ctx。
+ * @returns 能不能当 `Context` 用。
+ */
+function isBenchContext(value: unknown): value is Context {
+  if (!isObjectLike(value)) return false;
+  if (!isObjectLike(propertyOf(value, "reflect"))) return false;
+  return propertyOf(value, rootContextKey) !== undefined;
+}
+
+/**
+ * 把 bench 的 ctx 交给包入口。
+ * @param value - bench 造出来的 ctx。
+ * @returns 本包的 `Context` 面。
+ * @throws 它不是本 bench 的 ctx。
+ */
+function contextOf(value: unknown): Context {
+  if (!isBenchContext(value)) throw new TypeError("[spec] bench 的 ctx 缺 reflect / 根符号");
+  return value;
+}
 import { describe, expect, test } from "@morlay/zephyr-ui/testing";
 import { NS, apply, inject } from "../schema-form/index.ts";
 import { SchemaFormHintsDefault, SERVICE_NAME, schemaFormHintsOf } from "../schema-form/hints.ts";
@@ -71,7 +115,7 @@ function bench(options: { services?: readonly string[] } = {}) {
     },
   };
   // 服务挂在根 ctx 上：替身把根符号（`ctx[rootContextKey]`）指回自己。
-  (ctx as Record<PropertyKey, unknown>)[rootContextKey] = ctx;
+  Reflect.set(ctx, rootContextKey, ctx);
   return { ctx, registrations, factories, dictionaries, provided };
 }
 
@@ -83,7 +127,7 @@ describe("装上本包的注册面", () => {
   test("注册提示面、自己的字典与表单 Factory，Factory 声明字段槽", () => {
     const b = bench();
 
-    apply(b.ctx as never);
+    apply(contextOf(b.ctx));
 
     expect(b.provided.has(SERVICE_NAME)).toBe(true);
     expect(b.dictionaries).toEqual([NS]);
@@ -99,8 +143,8 @@ describe("装上本包的注册面", () => {
   test("多份副本各自装上时只装配一次", () => {
     const b = bench();
 
-    apply(b.ctx as never);
-    apply(b.ctx as never);
+    apply(contextOf(b.ctx));
+    apply(contextOf(b.ctx));
 
     expect(b.dictionaries).toEqual([NS]);
     expect(b.factories).toHaveLength(1);
@@ -109,7 +153,7 @@ describe("装上本包的注册面", () => {
   test("服务已在场（另一份副本装过）就不再装配", () => {
     const b = bench({ services: [SERVICE_NAME] });
 
-    apply(b.ctx as never);
+    apply(contextOf(b.ctx));
 
     expect(b.dictionaries).toEqual([]);
     expect(b.factories).toEqual([]);
@@ -119,9 +163,9 @@ describe("装上本包的注册面", () => {
   test("挂上的是提示面的实现，并且按名读得到", () => {
     const b = bench();
 
-    apply(b.ctx as never);
+    apply(contextOf(b.ctx));
 
-    const hints = schemaFormHintsOf(b.ctx as never);
+    const hints = schemaFormHintsOf(contextOf(b.ctx));
     expect(hints).toBeInstanceOf(SchemaFormHintsDefault);
     expect(hints?.keysFor("row", [])).toEqual([]);
   });
@@ -129,7 +173,7 @@ describe("装上本包的注册面", () => {
   test("一行入口都不注册（行配置入口不属于本包）", () => {
     const b = bench();
 
-    apply(b.ctx as never);
+    apply(contextOf(b.ctx));
 
     expect(b.registrations).toEqual([]);
   });

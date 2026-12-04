@@ -8,6 +8,56 @@ import type { ConfigForm, ConfigFormSnapshot } from "@deepseek-ai/dsh-client-ui-
 import type { SettingsFormShell } from "@deepseek-ai/dsh-client-ui-primitives/client";
 import { emptyValueOf, fieldsOf, readPath, seekNode, type FieldNode } from "./schema-node.ts";
 
+/**
+ * 值是不是可按 key 读的对象（`draft.ts` 读的都是上游给的外部形状）。
+ * @param value - 任意值。
+ * @returns 是不是对象。
+ */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+/**
+ * 把解析出来的值收成 wire 的 JSON 面（`SettingsPathOpView.value` 要的是 JSON）。
+ *
+ * `parseFor` 给的是 `unknown`（各类型的解析结果）：写盘前在这里判一遍 JSON 形状，
+ * 不合法的值当场抛（比把非 JSON 值发给宿主、在那边被 schema 拒掉更早、更清楚）。
+ * @param value - 解析结果。
+ * @returns 同一个值（按 JSON 看）。
+ * @throws 它不是 JSON 值。
+ */
+/** wire 的 `set` 写入值类型（从 `SettingsPathOpView` 派生，不新引依赖）。 */
+type JsonValue = Extract<SettingsPathOpView, { op: "set" }>["value"];
+
+function jsonValueOf(value: unknown): JsonValue {
+  if (!isJsonValue(value)) throw new TypeError("[zephyr-ui] 字段值不是 JSON：写不进配置");
+  return value;
+}
+
+/**
+ * 判据：值是不是 JSON 值。
+ * @param value - 任意值。
+ * @returns 是不是 JSON 值。
+ */
+function isJsonValue(value: unknown): value is JsonValue {
+  if (value === null) return true;
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean")
+    return true;
+  if (Array.isArray(value)) return value.every((item: unknown) => isJsonValue(item));
+  if (!isRecord(value)) return false;
+  return Object.values(value).every((item) => item === undefined || isJsonValue(item));
+}
+
+/**
+ * 读一个属性 / symbol 键（外部形状的读口）。
+ * @param holder - 任意值。
+ * @param key - 键。
+ * @returns 读到的值。
+ */
+function propertyOf(holder: unknown, key: PropertyKey): unknown {
+  return isRecord(holder) || typeof holder === "function" ? Reflect.get(holder, key) : undefined;
+}
+
 // 命名空间段（一段配置）的值。
 export type Section = Record<string, unknown>;
 
@@ -34,10 +84,12 @@ export interface ValidationFailure {
 // 把校验器抛出的错误收成一条失败：路径取 `options.path`，并去掉 schemastery 拼的 `$…` 位置前缀。
 export function failureOf(error: unknown): ValidationFailure {
   const raw = error instanceof Error ? error.message : String(error);
-  const options = (error as { options?: { path?: readonly (string | number | symbol)[] } }).options;
-  const path = (options?.path ?? [])
+  // 校验器抛的错上带着 `options.path`（schemastery 的约定）：按名字读，形状不对就当没有路径。
+  const options = propertyOf(error, "options");
+  const segments = propertyOf(options, "path");
+  const path = (Array.isArray(segments) ? segments : [])
     .filter(
-      (segment): segment is string | number =>
+      (segment: unknown): segment is string | number =>
         typeof segment === "string" || typeof segment === "number",
     )
     .map(String);
@@ -199,6 +251,9 @@ export class SchemaDraftModel {
           staged: true,
         };
     }
+    // 草稿编辑的四种 `kind` 已穷尽（`never` 让新增 kind 在编译期红）：到这里 fail loud，不静默返回空态。
+    const exhausted: never = staged.edit;
+    throw new Error(`schema-form draft: 未知的草稿编辑 kind ${String(exhausted)}`);
   }
 
   // 暂存一个合法值。
@@ -335,7 +390,7 @@ export class SchemaDraftModel {
       if (parsed.kind === "skip") continue;
       const current = readPath(snapshot.value, path);
       if (sameValue(current, parsed.value)) continue;
-      writes.push({ op: { op: "set", path: [...path], value: parsed.value as never } });
+      writes.push({ op: { op: "set", path: [...path], value: jsonValueOf(parsed.value) } });
     }
     return { writes, blocked };
   }
@@ -393,9 +448,9 @@ function applyOps(section: Section, ops: readonly SettingsPathOpView[]): Section
       else parent.splice(Number(leaf), 1);
       continue;
     }
-    if (typeof parent !== "object" || parent === null) continue;
-    if (op.op === "set") (parent as Section)[leaf] = op.value;
-    else Reflect.deleteProperty(parent as Section, leaf);
+    if (!isRecord(parent)) continue;
+    if (op.op === "set") parent[leaf] = op.value;
+    else Reflect.deleteProperty(parent, leaf);
   }
   return next;
 }

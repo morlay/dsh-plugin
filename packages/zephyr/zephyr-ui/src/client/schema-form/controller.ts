@@ -143,7 +143,8 @@ export function addableAt(
   }
   if (current.type !== "object" && current.type !== "intersect") return [];
   return fieldsOf(current).flatMap((field) =>
-    field.meta.required !== true && readPath(value, [field.key]) === undefined
+    !
+    field.meta.required && readPath(value, [field.key]) === undefined
       ? [{ key: field.key, description: field.meta.description ?? field.meta.comment }]
       : [],
   );

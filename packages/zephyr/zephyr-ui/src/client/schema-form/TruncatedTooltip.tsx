@@ -42,7 +42,8 @@ export function TruncatedTooltip({
   // 两个观察器都盯着这个元素，通知到了才测（不在 effect 里同步写状态）。
   // `ResizeObserver` 在 observe 后会先给一次初始读数，所以挂上就有第一次判据。
   useLayoutEffect(() => {
-    if (element === null) return;
+    // 显式回 `undefined`：这条 effect 的另一支回的是清理函数，返回值口径要一致。
+    if (element === null) return undefined;
     const resize = new ResizeObserver(measure);
     const mutation = new MutationObserver(measure);
     resize.observe(element);

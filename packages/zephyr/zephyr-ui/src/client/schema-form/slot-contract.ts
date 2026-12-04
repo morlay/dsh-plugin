@@ -6,11 +6,12 @@
 //
 // 字段槽声明在 Factory 上（`children`）：slots 的 children 声明 per key 只能一次，本包各处经
 // `renderFactorySlot` 渲染同一个 Factory，于是字段槽只需声明一次，所有调用方共用。
+// 承载者是 `@morlay/zephyr-app`（渲染器与 slot 机制在它那儿），这里从它的契约出口取。
 import type {
   FactoryComponentPropsOf,
   PropsRuntime,
   TranslateNS,
-} from "@deepseek-ai/dsh-client-ui-slots/client";
+} from "@morlay/zephyr-app/contract";
 import type { SchemaFormActions, SchemaFormFace, SchemaFormState } from "./controller.ts";
 import type { TextParse } from "./draft.ts";
 import type { SelectOption } from "./hints.ts";

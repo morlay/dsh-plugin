@@ -98,8 +98,9 @@ export function parseReference(value: string, title?: string): Reference | undef
   const raw = value.trim();
   if (raw === "") return undefined;
   const matched = SCHEME.exec(raw);
-  const protocol = matched === null ? DEFAULT_PROTOCOL : (matched[1] as string).toLowerCase();
-  let rest = matched === null ? raw : raw.slice((matched[0] as string).length);
+  // 捕获组在 `noUncheckedIndexedAccess` 下是 `string | undefined`：缺了就用默认协议（正则保证有，防御而已）。
+  const protocol = matched === null ? DEFAULT_PROTOCOL : (matched[1] ?? DEFAULT_PROTOCOL).toLowerCase();
+  let rest = matched === null ? raw : raw.slice(matched[0].length);
 
   if (matched !== null && /\s/u.test(rest)) return undefined;
   const fragment = splitLineFragment(rest);
@@ -406,7 +407,7 @@ function insideLabel(events: readonly Event[]): boolean {
     if (token === undefined) continue;
     if (
       (token.type === types.labelLink || token.type === types.labelImage) &&
-      token._balanced !== true
+      Reflect.get(token, "_balanced") !== true
     ) {
       return true;
     }
@@ -538,7 +539,7 @@ function parseBareReference(raw: string): Reference | undefined {
   if (body === "") return undefined;
   if (body.startsWith(QUOTED_PATH)) return parseQuotedReference(body);
   const scheme = SCHEME.exec(body);
-  if (scheme !== null && isKnownScheme(scheme[1] as string)) return parseReference(body);
+  if (scheme !== null && isKnownScheme(scheme[1] ?? "")) return parseReference(body);
   const matched = BARE_PATH.exec(body);
   const path = matched?.[1];
   const line = matched?.[2];

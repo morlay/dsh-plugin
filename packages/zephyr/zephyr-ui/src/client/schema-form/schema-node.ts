@@ -305,9 +305,26 @@ export function fieldsOf(node: FieldNode | undefined): readonly FieldNode[] {
       return current.variants.flatMap((variant) => fieldsOf(variant));
     case "intersect":
       return current.members.flatMap((member) => fieldsOf(member));
-    default:
+    // 其余类型没有「层内字段」可言；`undefined` 是节点为空。显式列全：`FieldNode` 新增一支时这里编译期就红，
+    // 不会静默返回空列表。
+    case undefined:
+    case "array":
+    case "dict":
+    case "tuple":
+    case "bitset":
+    case "const":
+    case "lazy":
+    case "recursive":
+    case "string":
+    case "number":
+    case "boolean":
+    case "any":
+    case "never":
+    case "function":
       return [];
   }
+  // 类型系统里已穷尽；这行只为「运行期冒出未知档」时与上面同一口径（也让 `consistent-return` 一致）。
+  return [];
 }
 
 // 按具体路径找回投影节点（动态段匹配真实键或索引）。
@@ -331,7 +348,17 @@ export function seekNode(root: FieldNode, path: readonly string[]): FieldNode | 
       case "tuple":
         current = node.items[Number(segment)];
         break;
-      default:
+      // 叶子 / 没有下层的类型：路径走不下去。显式列全（新增一支时编译期红）。
+      case "bitset":
+      case "const":
+      case "lazy":
+      case "recursive":
+      case "string":
+      case "number":
+      case "boolean":
+      case "any":
+      case "never":
+      case "function":
         return undefined;
     }
   }
@@ -373,7 +400,7 @@ function visit(
   value: unknown,
   out: WalkedField[],
   emit: boolean,
-  label: string | undefined,
+  labelOfField: string | undefined,
   emitted: Set<string>,
   member: WalkedField["member"],
 ): void {
@@ -384,13 +411,13 @@ function visit(
     ...current,
     path,
     ...(member === undefined ? {} : { key: member.key }),
-    ...(label === undefined ? {} : { label }),
-  } as FieldNode;
-  const key = JSON.stringify(path);
+    ...(labelOfField === undefined ? {} : { label: labelOfField }),
+  };
+  const pathKey = JSON.stringify(path);
   // 相交成员常描述同一个字段（共享层的选择器与分支里的 const 标记）：同一路径只发一次，
   // 先出现的那个留下（声明顺序上它就是共享层那份），子节点照常展开。
-  if (emit && !emitted.has(key)) {
-    emitted.add(key);
+  if (emit && !emitted.has(pathKey)) {
+    emitted.add(pathKey);
     out.push({ path, node: positioned, ...(member === undefined ? {} : { member }) });
   }
   switch (positioned.type) {
@@ -399,7 +426,7 @@ function visit(
         const child = memberOf(value, field.key);
         // 必填字段始终占行（值还没有也要看得见"必须填"）；非必填的没值就不占行，它进「添加属性」候选
         // （见 `controller.ts` 的 `addableAt`）。
-        if (child === undefined && field.meta.required !== true) continue;
+        if (child === undefined && ! field.meta.required) continue;
         visit(field, [...path, field.key], child, out, true, undefined, emitted, undefined);
       }
       return;
@@ -454,7 +481,17 @@ function visit(
       }
       return;
     }
-    default:
+    // 叶子类型没有再下层。显式列全（新增一支时编译期红，别静默当成「没有子字段」）。
+    case "bitset":
+    case "const":
+    case "lazy":
+    case "recursive":
+    case "string":
+    case "number":
+    case "boolean":
+    case "any":
+    case "never":
+    case "function":
       return;
   }
 }
@@ -469,13 +506,26 @@ function mergeKeyOf(schema: SchemaNode, item: FieldNode): string | undefined {
     : undefined;
 }
 
+/**
+ * 判据：这个字段节点是 object 形态（`fields` 在）。
+ * @param node - 字段节点（可能是 lazy/未解析的 `undefined`）。
+ * @returns 是不是 object 节点。
+ */
+function isObjectNode(
+  node: FieldNode | undefined,
+): node is FieldNode & { type: "object" } {
+  return node?.type === "object";
+}
+
 // union 的判别标签：显式声明优先，否则所有对象成员共有的唯一常量字段。
 function tagKeyOf(schema: SchemaNode, variants: readonly FieldNode[]): string | undefined {
   const declared = declaredExtra(schema, "tag");
   if (declared !== undefined) return declared;
   const members = variants.map((variant) => unwrapLazy(variant));
-  if (members.length === 0 || members.some((member) => member?.type !== "object")) return undefined;
-  const objects = members as (FieldNode & { type: "object" })[];
+  // 判别标签要求每个成员都是 object：先逐个判过，`filter` 之后类型自己就收窄了。
+  if (members.length === 0) return undefined;
+  const objects = members.filter(isObjectNode);
+  if (objects.length !== members.length) return undefined;
   const candidates = (objects[0]?.fields ?? [])
     .map((field) => unwrapLazy(field))
     .filter((field): field is FieldNode & { type: "const" } => field?.type === "const")
@@ -583,9 +633,21 @@ function scanConflict(
       }
       return undefined;
     }
-    default:
+    // 叶子类型没有容器成员，也就没有 merge key 冲突。显式列全（新增一支时编译期红）。
+    case "bitset":
+    case "const":
+    case "lazy":
+    case "recursive":
+    case "string":
+    case "number":
+    case "boolean":
+    case "any":
+    case "never":
+    case "function":
       return undefined;
   }
+  // 类型系统里已穷尽；这行只为「运行期冒出未知档」时与上面同一口径（也让 `consistent-return` 一致）。
+  return undefined;
 }
 
 // 一个容器值里的成员（对象键或数组索引）。
@@ -595,11 +657,20 @@ function entriesOf(value: unknown): [string, unknown][] {
   return [];
 }
 
+/**
+ * 判据：值是不是可按 key 读的对象（本文件读的都是 schema 投影出来的外部形状）。
+ * @param value - 任意值。
+ * @returns 是不是对象。
+ */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
 // 读一个成员的值。
 function memberOf(value: unknown, key: string | number): unknown {
   if (Array.isArray(value)) return value[Number(key)];
   if (typeof value === "object" && value !== null)
-    return (value as Record<string, unknown>)[String(key)];
+    return isRecord(value) ? value[String(key)] : undefined;
   return undefined;
 }
 
@@ -655,9 +726,20 @@ function variantLabel(variant: FieldNode, tag: { found: boolean; value: unknown 
     case "dict":
     case "intersect":
       return "{ }";
-    default:
+    // 没有专门的占位文案：退回类型名（与原来 `default` 同一口径）。显式列全（新增一支时编译期红）。
+    case undefined:
+    case "bitset":
+    case "const":
+    case "lazy":
+    case "recursive":
+    case "union":
+    case "any":
+    case "never":
+    case "function":
       return unwrapLazy(variant)?.type ?? "any";
   }
+  // 类型系统里已穷尽；这行只为「运行期冒出未知档」时与上面同一口径（也让 `consistent-return` 一致）。
+  return unwrapLazy(variant)?.type ?? "any";
 }
 
 // 变体切换的选项：带判别标签的 union 写**标签值**（`session-rdb` 的 `type: sqlite` ↔ `type: postgres`），
@@ -680,7 +762,7 @@ export function readPath(root: unknown, path: readonly string[]): unknown {
   return path.reduce<unknown>((node, segment) => {
     if (Array.isArray(node)) return node[Number(segment)];
     if (typeof node !== "object" || node === null) return undefined;
-    return (node as Record<string, unknown>)[segment];
+    return isRecord(node) ? node[segment] : undefined;
   }, root);
 }
 
@@ -719,9 +801,19 @@ export function emptyValueOf(node: FieldNode): unknown {
       return 0;
     case "lazy":
       return emptyValueOf(node.inner);
-    default:
+    // 其余类型给 `null`（=「还没有值」的判断位）。显式列全（新增一支时编译期红，别静默给错初值）。
+    case "union":
+    case "recursive":
+    case "string":
+    case "number":
+    case "boolean":
+    case "any":
+    case "never":
+    case "function":
       return null;
   }
+  // 类型系统里已穷尽；这行只为「运行期冒出未知档」时与上面同一口径（也让 `consistent-return` 一致）。
+  return null;
 }
 
 // 选中与当前值匹配的 union 变体：对象按判别标签的值判，叶子按值类型判。

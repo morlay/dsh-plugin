@@ -7,6 +7,7 @@ import { describe, expect, test } from "@morlay/zephyr-ui/testing";
 import { vi } from "vitest";
 import rowCss from "../settings-form/SettingsFieldRow.module.css";
 import { SettingsFieldRow } from "../settings-form/SettingsFieldRow.tsx";
+import { closestOf, htmlOfValue } from "./support/dom.ts";
 
 describe("字段行", () => {
   test("同列排法：标签 / 控件 / 说明依次出现，非法提示排在最后", () => {
@@ -16,7 +17,7 @@ describe("字段行", () => {
       </SettingsFieldRow>,
     );
 
-    const row = screen.getByText("允许的工具").closest("[data-divider]") as HTMLElement;
+    const row = closestOf(screen.getByText("允许的工具"), "[data-divider]");
     expect(row.getAttribute("data-role")).toBe("field-row");
     const text = row.textContent ?? "";
     expect(text.indexOf("允许的工具")).toBeLessThan(text.indexOf("留空 = 不限制"));
@@ -30,8 +31,8 @@ describe("字段行", () => {
       </SettingsFieldRow>,
     );
 
-    const row = screen.getByText("工作区指令").closest("[data-divider]") as HTMLElement;
-    const inline = row.children[0] as HTMLElement;
+    const row = closestOf(screen.getByText("工作区指令"), "[data-divider]");
+    const inline = htmlOfValue(row.children[0]);
     expect(inline.children).toHaveLength(2);
     expect(inline.children[0]?.textContent).toContain("工作区指令");
     expect(inline.children[0]?.textContent).toContain("每步都发");
@@ -45,9 +46,7 @@ describe("字段行", () => {
       </SettingsFieldRow>,
     );
     expect(
-      (screen.getByText("名称").closest("[data-divider]") as HTMLElement).getAttribute(
-        "data-divider",
-      ),
+      closestOf(screen.getByText("名称"), "[data-divider]").getAttribute("data-divider"),
     ).toBe("false");
 
     rerender(
@@ -55,7 +54,7 @@ describe("字段行", () => {
         <input aria-label="控件" />
       </SettingsFieldRow>,
     );
-    const row = screen.getByText("名称").closest("[data-divider]") as HTMLElement;
+    const row = closestOf(screen.getByText("名称"), "[data-divider]");
     expect(row.getAttribute("data-divider")).toBe("true");
     // 分隔线本身（0.5px 细线）归 `SettingsFieldRow.module.css`：这里只认行带上了那个类。
     expect(row.className).toContain(rowCss.row);

@@ -9,6 +9,7 @@ import { describe, expect, test } from "@morlay/zephyr-ui/testing";
 import { createRef } from "react";
 import { vi } from "vitest";
 import { Button } from "../controls/Button.tsx";
+import { htmlOfValue } from "./support/dom.ts";
 import iconCss from "../controls/IconButton.module.css";
 import buttonCss from "../controls/Button.module.css";
 import { IconButton } from "../controls/IconButton.tsx";
@@ -164,7 +165,7 @@ describe("标签输入", () => {
 
     fireEvent.focus(screen.getByLabelText("允许的工具"));
     const item = screen.getByRole("menuitem", { name: "bash" });
-    fireEvent.mouseDown(item.parentElement as HTMLElement);
+    fireEvent.mouseDown(htmlOfValue(item.parentElement));
     fireEvent.click(item);
 
     expect(onChange).toHaveBeenCalledWith(["read", "bash"]);

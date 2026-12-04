@@ -4,7 +4,6 @@
 // 换字段树（草稿不丢）、行不在时 `configured=false`。
 
 import type { SettingsNamespaceView } from "@deepseek-ai/dsh-api-remotes/client";
-import type { SchemaNode } from "@deepseek-ai/dsh-client-ui-settings/client";
 import z from "@deepseek-ai/schemastery";
 import { describe, expect, test } from "@morlay/zephyr-ui/testing";
 import { SchemaFormController, fieldKey } from "../schema-form/controller.ts";
@@ -19,6 +18,60 @@ import { ConfigFormInMemory } from "../schema-form/testing/config-form-in-memory
 import { translateOf } from "../schema-form/testing/translate-stub.ts";
 
 // host 发来的命名空间视图：schema 走一遍 `toJSON()`（与真实流一致）。
+/**
+ * 判据：值是不是可按 key 读的对象（用例里读的都是上游给的外部形状）。
+ * @param value - 任意值。
+ * @returns 是不是对象。
+ */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+/**
+ * 判据：值是不是 JSON 值（`schema.toJSON()` / 命名空间视图的 `schema` 都是这一面）。
+ * @param value - 任意值。
+ * @returns 是不是 JSON 值。
+ */
+function isJsonValue(value: unknown): boolean {
+  if (value === null) return true;
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean")
+    return true;
+  if (Array.isArray(value)) return value.every((item: unknown) => isJsonValue(item));
+  if (!isRecord(value)) return false;
+  return Object.values(value).every((item) => item === undefined || isJsonValue(item));
+}
+
+/**
+ * 一份命名空间视图的 `schema` 面（JSON）。
+ * @param value - `schema.toJSON()` 的结果。
+ * @returns 同一个值（按视图的 `schema` 看）。
+ * @throws 它不是 JSON 值。
+ */
+function jsonOf(value: unknown): SettingsNamespaceView["schema"] {
+  if (!isJsonValue(value)) throw new TypeError("[spec] schema 不是 JSON 值");
+  return isSchemaJson(value) ? value : "";
+}
+
+/**
+ * 判据：JSON 值可以填进视图的 `schema` 位（运行期是同一个值；类型面窄于 JSON）。
+ * @param value - JSON 值。
+ * @returns 能不能填。
+ */
+function isSchemaJson(value: unknown): value is SettingsNamespaceView["schema"] {
+  return isJsonValue(value);
+}
+
+/**
+ * rehydrate 用的 schema JSON（`new z(...)` 收的是对象）。
+ * @param serialized - 草稿 / 视图里存的序列化结果。
+ * @returns 同一个值（按对象看）。
+ * @throws 它不是对象。
+ */
+function schemaJsonOf(serialized: unknown): Record<string, unknown> {
+  if (!isRecord(serialized)) throw new TypeError("[spec] 序列化的 schema 不是对象");
+  return serialized;
+}
+
 function view(
   ns: string,
   schema: z,
@@ -26,14 +79,14 @@ function view(
 ): SettingsNamespaceView {
   return {
     ns,
-    schema: schema.toJSON() as never,
+    schema: jsonOf(schema.toJSON()),
     value: {},
     autoGenerate: true,
     applies: "live",
     secrets: [],
     revision: 1,
     ...overrides,
-  } as SettingsNamespaceView;
+  };
 }
 
 const t = translateOf(zh);
@@ -61,11 +114,11 @@ function mounted(
             ...(hints.sourceFor === undefined ? {} : { sourceFor: hints.sourceFor }),
           },
         }),
-    rehydrate: (serialized) => new z(serialized as never) as unknown as SchemaNode,
+    rehydrate: (serialized) => new z(schemaJsonOf(serialized)),
     t,
     validate: (schema, value) => {
       try {
-        Reflect.apply(schema as Function, undefined, [value]);
+        Reflect.apply(schema, undefined, [value]);
         return undefined;
       } catch (error) {
         return failureOf(error);
@@ -234,7 +287,8 @@ describe("行配置控制器", () => {
   });
 
   test("schema rehydrate 不了或段根不是对象时不给页面", () => {
-    const broken = fakeDescribe([{ ...view("row", z.object({})), schema: "nonsense" as never }]);
+    // 「rehydrate 不了」的样本：`schema` 不是对象（JSON 里的字符串）——视图类型允许，投影时才炸。
+    const broken = fakeDescribe([{ ...view("row", z.object({})), schema: "nonsense" }]);
     expect(mounted("row", new ConfigFormInMemory(), broken).state()).toMatchObject({
       configured: false,
     });

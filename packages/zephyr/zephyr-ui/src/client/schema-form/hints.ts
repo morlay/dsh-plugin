@@ -89,10 +89,23 @@ export abstract class SchemaFormHints implements SchemaFormHintsFace {
 // **不能改成注入**：实现由 `apply` 在运行期挂到根 ctx 上，而 `inject()` 在装配期就要有提供者——没有清单条目
 // 时 `bootstrapApplication` 的类型参数直接报 `__missingProviders`，运行期也拒绝装配。
 // 判据见 `__tests__/hints-injection.spec.ts`。
+/**
+ * 判据：值是不是提示面（`keysFor` 是它对外唯一必读的口；其余成员由实现类保证）。
+ *
+ * 按名字读到的永远是 `unknown`：`typeof === "object"` 只说明「挂了个东西」，
+ * 再加一条「有个函数成员」才说得上「是那一面」。
+ * @param value - 按名字读到的值。
+ * @returns 能不能当 `SchemaFormHints` 用。
+ */
+function isSchemaFormHints(value: unknown): value is SchemaFormHints {
+  if (typeof value !== "object" || value === null) return false;
+  return typeof Reflect.get(value, "keysFor") === "function";
+}
+
 export function schemaFormHintsOf(ctx: Context): SchemaFormHints | undefined {
   // 按名字读（例外见 `.agents/standards/how-to-write.md`「禁止按名字读服务」第 6 条：运行期自注册服务的探测）。
   const found = ctx[rootContextKey].reflect.get(SERVICE_NAME, false);
-  return typeof found === "object" && found !== null ? (found as SchemaFormHints) : undefined;
+  return isSchemaFormHints(found) ? found : undefined;
 }
 
 // 提示面的实现：注册与读都在一张表上，状态是普通字段（不用 JS `#` 私有字段）。

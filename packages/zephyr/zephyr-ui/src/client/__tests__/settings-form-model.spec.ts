@@ -50,12 +50,48 @@ function stubScope<T>(): StubScope<T> {
   };
 }
 
+/**
+ * 判据：值是不是可按 key 读的对象（快照里的 value / user / base 都是外部形状）。
+ * @param value - 任意值。
+ * @returns 是不是对象。
+ */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+/**
+ * 快照里的一层（不是对象就当空表：stub 的快照里这三格可以缺）。
+ * @param value - 快照的 value / user / base。
+ * @returns 一层表。
+ */
+function snapshotRecordOf(value: unknown): Record<string, unknown> {
+  return isRecord(value) ? value : {};
+}
+
+/**
+ * 写回去的段值：类型由 `acceptWrites` 的类型参数给（stub 的段就是这样一段表）。
+ * @param value - 拼好的表。
+ * @returns 同一个值（按 `T` 看）。
+ * @throws 它不是对象。
+ */
+function sectionValueOf<T>(value: Record<string, unknown>): T {
+  if (!isSectionValueOf<T>(value)) throw new TypeError("[spec] 段值不是对象");
+  return value;
+}
+
+/**
+ * 判据：表可以当段值 `T` 用（`T` 由 stub 的段类型决定）。
+ * @param value - 拼好的表。
+ * @returns 恒 `true`（是对象）。
+ */
+function isSectionValueOf<T>(value: Record<string, unknown>): value is T & Record<string, unknown> {
+  return isRecord(value);
+}
+
 // Make the stub behave like a Host that accepts every write.
 function acceptWrites<T>(host: StubScope<T>): void {
-  const section = (): Record<string, unknown> => ({
-    ...(host.scope.getSnapshot().value as object),
-  });
-  const layer = (): Record<string, unknown> => ({ ...(host.scope.getSnapshot().user as object) });
+  const section = (): Record<string, unknown> => ({ ...snapshotRecordOf(host.scope.getSnapshot().value) });
+  const layer = (): Record<string, unknown> => ({ ...snapshotRecordOf(host.scope.getSnapshot().user) });
   host.mutate.mockImplementation((ops: readonly SettingsFormPathOp[]) => {
     const value = { ...section() };
     const user = { ...layer() };
@@ -66,12 +102,10 @@ function acceptWrites<T>(host: StubScope<T>): void {
         user[field] = op.value;
       } else {
         Reflect.deleteProperty(user, field);
-        value[field] = (host.scope.getSnapshot().base as Record<string, unknown> | undefined)?.[
-          field
-        ];
+        value[field] = snapshotRecordOf(host.scope.getSnapshot().base)[field];
       }
     }
-    host.publish({ value: value as T, user });
+    host.publish({ value: sectionValueOf<T>(value), user });
     return Promise.resolve(true);
   });
 }

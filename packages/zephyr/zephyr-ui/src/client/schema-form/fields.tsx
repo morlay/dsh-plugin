@@ -76,9 +76,9 @@ export function parseFor(node: FieldNode, t: SchemaFormTranslate): TextParse {
           return { kind: "invalid", message: t("invalidJson") };
         }
       };
-    default:
+    case "union":
       // 字面量集合的 union（枚举那种）：只收集合里的成员。
-      if (node.type === "union" && node.choices !== undefined) {
+      if (node.choices !== undefined) {
         const choices = node.choices;
         const options = choices.map((choice) => String(choice)).join(" / ");
         return (text) =>
@@ -87,5 +87,18 @@ export function parseFor(node: FieldNode, t: SchemaFormTranslate): TextParse {
             : { kind: "invalid", message: t("invalidChoice", { choices: options }) };
       }
       return (text) => ({ kind: "value", value: text });
+    // 其余类型不做文本解析（行式视图里它们走值编辑）：显式列全，`SchemaType` 新增一支时这里编译期就红。
+    case "array":
+    case "dict":
+    case "function":
+    case "intersect":
+    case "lazy":
+    case "never":
+    case "object":
+    case "recursive":
+    case "tuple":
+      return (text) => ({ kind: "value", value: text });
   }
+  // 未知类型按文本收下（与上面那一组同一口径；`SchemaType` 是开放类型）。
+  return (text) => ({ kind: "value", value: text });
 }

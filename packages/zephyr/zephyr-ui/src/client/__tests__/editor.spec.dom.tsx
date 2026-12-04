@@ -18,16 +18,46 @@ import {
 } from "../schema-form/controller.ts";
 import { zh } from "../schema-form/locales.ts";
 import { localizedDescription } from "../schema-form/testing/schemastery-limits.ts";
+import type { SchemaFormNeededProps } from "../schema-form/SchemaForm.tsx";
+import { htmlOf, htmlOfMaybe, htmlOfValue, inputOf, textAreaOf } from "./support/dom.ts";
 import { translateOf } from "../schema-form/testing/translate-stub.ts";
 import css from "../schema-form/schema-form.module.css";
 import { SchemaForm } from "../schema-form/SchemaForm.tsx";
 import { projectNode, walkFields, type FieldNode } from "../schema-form/schema-node.ts";
 import { fakeDescribe } from "../schema-form/testing/fake-describe.ts";
-import { ConfigFormInMemory } from "../schema-form/testing/config-form-in-memory.ts";
+import {
+  ConfigFormInMemory,
+  type Section,
+} from "../schema-form/testing/config-form-in-memory.ts";
+import type { SettingsNamespaceView } from "@deepseek-ai/dsh-api-remotes/client";
+
+/**
+ * 值是不是可按 key 读的对象（外部形状的读口：本 spec 只用到这一条）。
+ * @param value - 任意值。
+ * @returns 是不是对象。
+ */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+/**
+ * 判据：值是不是 JSON 值（`schema.toJSON()` 的返回面）。
+ *
+ * `as const` 的 JSON 面只认原语、数组与表：运行期按同一条规则走一遍（不猜、不收窄不了的东西）。
+ * @param value - 任意值。
+ * @returns 是不是 JSON 值。
+ */
+function isJsonValue(value: unknown): value is SettingsNamespaceView["schema"] {
+  if (value === null) return true;
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean")
+    return true;
+  if (Array.isArray(value)) return value.every((item: unknown) => isJsonValue(item));
+  if (!isRecord(value)) return false;
+  return Object.values(value).every((item) => item === undefined || isJsonValue(item));
+}
 import { notifyResize, stubResizeObserver } from "../schema-form/testing/resize-observer-stub.ts";
 import type {
   SchemaFieldOwnerProps,
-  SchemaFormComponentProps,
 } from "../schema-form/slot-contract.ts";
 
 // 官方 Tooltip 的气泡要 ResizeObserver 才可见；happy-dom 没有它（替身只让气泡进入可见态）。
@@ -118,28 +148,65 @@ function bench(schema: z, value: unknown, overrides: Partial<SchemaFormState> = 
   const store = createSnapshotStore(state);
   const calls = actions();
   const face: SchemaFormFace = { hooks: { schemaForm: store }, ...calls };
-  const claimed: SchemaFieldOwnerProps[] = [];
+  const claimed: unknown[] = [];
   const props = {
     ns: "row",
     face,
     t,
     resolveText,
-    renderSlotChain: (
-      _key: string,
-      owner: SchemaFieldOwnerProps,
-      opts?: { fallback?: unknown },
-    ) => {
+    // 形参由 `satisfies` 的上下文给出（`claimed` 记下每次槽链问到的 owner）。
+    renderSlotChain: (_key, owner, opts) => {
       claimed.push(owner);
       return opts?.fallback ?? null;
     },
-  } as unknown as SchemaFormComponentProps;
+  } satisfies SchemaFormNeededProps;
   return { props, face, state, claimed, calls };
+}
+
+/**
+ * 一份命名空间视图（`fakeDescribe` 要的形状）：`schema` 是序列化结果，其余是 host 侧的元信息。
+ * @param schema - `schema.toJSON()` 的结果。
+ * @returns 命名空间视图。
+ */
+function describeViewOf(schema: unknown): SettingsNamespaceView {
+  if (!isJsonValue(schema)) throw new TypeError("[spec] schema.toJSON() 不是 JSON 值");
+  return {
+    ns: "row",
+    schema,
+    value: {},
+    autoGenerate: true,
+    applies: "live",
+    secrets: [],
+    revision: 1,
+  };
+}
+
+/**
+ * 配置段的值（控制器按段读写：`unknown` 收成 `Section`）。
+ * @param value - 用例给的值。
+ * @returns 段。
+ * @throws 不是对象。
+ */
+function sectionOf(value: unknown): Section {
+  if (!isRecord(value)) throw new TypeError("[spec] 段必须是对象");
+  return value;
+}
+
+/**
+ * 反序列化的 schema（`new z(...)` 收的就是那份 JSON）。
+ * @param serialized - 草稿里存的序列化结果。
+ * @returns 可以直接 `new z(...)` 的对象。
+ * @throws 不是对象。
+ */
+function schemaJsonOf(serialized: unknown): Record<string, unknown> {
+  if (!isRecord(serialized)) throw new TypeError("[spec] 序列化的 schema 不是对象");
+  return serialized;
 }
 
 function pick(value: unknown, path: readonly string[]): unknown {
   return path.reduce<unknown>((node, key) => {
     if (Array.isArray(node)) return node[Number(key)];
-    if (typeof node === "object" && node !== null) return (node as Record<string, unknown>)[key];
+    if (typeof node === "object" && node !== null) return Reflect.get(node, key);
     return undefined;
   }, value);
 }
@@ -148,7 +215,7 @@ function pick(value: unknown, path: readonly string[]): unknown {
 function rowText(container: HTMLElement): string[] {
   return [...container.querySelectorAll("[data-line]")].map((row) => {
     const body = row.querySelector('[data-role="body"]') ?? row;
-    const clone = body.cloneNode(true) as HTMLElement;
+    const clone = htmlOfValue(body.cloneNode(true));
     for (const el of clone.querySelectorAll(
       '[data-role="fold"],[data-role="actions"],[data-role="number"],[data-role="variant"],[data-role="option"]',
     )) {
@@ -164,7 +231,7 @@ function valueOf(container: HTMLElement, path: string): HTMLElement {
   if (row === null) throw new Error(`no field row ${path}`);
   const value = row.querySelector("[data-tone]");
   if (value === null) throw new Error(`no value in ${path}`);
-  return value as HTMLElement;
+  return htmlOfValue(value);
 }
 
 describe("行式编辑器", () => {
@@ -216,7 +283,7 @@ describe("行式编辑器", () => {
     const { container } = render(<SchemaForm {...props} />);
 
     fireEvent.click(valueOf(container, "retry"));
-    const input = container.querySelector('[data-line="field"] input') as HTMLInputElement;
+    const input = inputOf(container, '[data-line="field"] input');
     expect(input.value).toBe("3");
 
     fireEvent.change(input, { target: { value: "12" } });
@@ -346,15 +413,14 @@ describe("行式编辑器", () => {
     const face: SchemaFormFace = {
       hooks: { schemaForm: store },
       ...actions(),
-    } as unknown as SchemaFormFace;
+    };
     const props = {
       ns: "row",
       face,
       t,
       resolveText,
-      renderSlotChain: (_k: string, _o: unknown, opts?: { fallback?: unknown }) =>
-        opts?.fallback ?? null,
-    } as unknown as SchemaFormComponentProps;
+      renderSlotChain: (_k, _o, opts) => opts?.fallback ?? null,
+    } satisfies SchemaFormNeededProps;
     const { container } = render(<SchemaForm {...props} />);
 
     // 消息占的是注释位（红字），不再挤在值后面。
@@ -372,7 +438,7 @@ describe("行式编辑器", () => {
       ...props,
       renderSlotChain: (_key: string, owner: SchemaFieldOwnerProps) =>
         owner.path[0] === "retry" ? <span data-testid="claimed">自定义</span> : null,
-    } as unknown as SchemaFormComponentProps;
+    } satisfies SchemaFormNeededProps;
     const { container } = render(<SchemaForm {...claimedProps} />);
 
     expect(screen.getByTestId("claimed")).toBeTruthy();
@@ -382,7 +448,7 @@ describe("行式编辑器", () => {
   test("保存按钮只在脏的时候可点，点它走控制器的保存", () => {
     const clean = bench(z.object({ retry: z.number() }), { retry: 3 });
     const first = render(<SchemaForm {...clean.props} />);
-    expect((screen.getByRole("button", { name: zh.save }) as HTMLButtonElement).disabled).toBe(
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: zh.save }).disabled).toBe(
       true,
     );
     first.unmount();
@@ -431,7 +497,7 @@ describe("选择器与只读字段", () => {
     const { container } = render(<SchemaForm {...props} />);
 
     expect(rowText(container)).toEqual(["{", "// 基准目录 · 只读", 'cwd: "/tmp"', "}"]);
-    fireEvent.click(container.querySelector('[data-tone="string"]') as HTMLElement);
+    fireEvent.click(htmlOf(container, '[data-tone="string"]'));
     expect(container.querySelector('[data-line="field"] input')).toBeNull();
   });
 });
@@ -497,7 +563,7 @@ describe("union 与布局", () => {
     }
     // 一行的内容区缩进（行号列不在里面）。
     const indentOf = (row: Element | undefined): string =>
-      (row?.querySelector('[data-role="body"]') as HTMLElement | null)?.style.paddingLeft ?? "";
+      htmlOfMaybe(row, '[data-role="body"]')?.style.paddingLeft ?? "";
     // 第一层就缩进一格，第二层再一格；根的 `{` 不缩进。
     expect(indentOf(rows.find((row) => row.getAttribute("data-field-path") === "limits"))).toBe(
       "14px",
@@ -508,7 +574,7 @@ describe("union 与布局", () => {
     expect(indentOf(rows[0])).toBe("0px");
     // 闭合行自带添加入口（不是另起一行）；对象的声明字段都配齐时不给输入框。
     const rootClose = (scope: HTMLElement): HTMLElement =>
-      scope.querySelector('[data-line="close"][data-field-path=""]') as HTMLElement;
+      htmlOf(scope, '[data-line="close"][data-field-path=""]');
     expect(rootClose(container).querySelector("input")).toBeNull();
 
     const withGap = bench(z.object({ limits: z.object({ depth: z.number() }), note: z.string() }), {
@@ -523,7 +589,7 @@ describe("union 与布局", () => {
     const { container } = render(<SchemaForm {...props} />);
 
     fireEvent.click(valueOf(container, "note"));
-    const area = container.querySelector('[data-line="field"] textarea') as HTMLTextAreaElement;
+    const area = textAreaOf(container, '[data-line="field"] textarea');
     expect(area.value).toBe("a\nb");
 
     fireEvent.change(area, { target: { value: "a\nb\nc" } });
@@ -581,7 +647,7 @@ describe("union 与布局", () => {
   test("点行号选中这一行", () => {
     const { props } = bench(z.object({ retry: z.number() }), { retry: 3 });
     const { container } = render(<SchemaForm {...props} />);
-    const row = container.querySelector('[data-field-path="retry"]') as HTMLElement;
+    const row = htmlOf(container, '[data-field-path="retry"]');
 
     expect(row.getAttribute("data-selected")).toBeNull();
     fireEvent.click(container.querySelector('[data-field-path="retry"] [data-role="number"]')!);
@@ -599,7 +665,7 @@ describe("union 与布局", () => {
 
     expect(container.querySelector('[data-line="close"] input')).toBeNull();
     expect(
-      (screen.getByRole("button", { name: zh.removeItem }) as HTMLButtonElement).disabled,
+      screen.getByRole<HTMLButtonElement>("button", { name: zh.removeItem }).disabled,
     ).toBe(true);
   });
 
@@ -645,9 +711,7 @@ describe("union 与布局", () => {
     );
     const { container } = render(<SchemaForm {...props} />);
 
-    const row = container.querySelector(
-      '[data-line="field"][data-field-path="retry"]',
-    ) as HTMLElement;
+    const row = htmlOf(container, '[data-line="field"][data-field-path="retry"]');
     expect(row.getAttribute("data-dirty")).toBe("true");
     expect(row.getAttribute("data-overridden")).toBeNull();
     // 改过的字段名带标记：样式据此上强调色。
@@ -672,7 +736,7 @@ describe("union 与布局", () => {
     );
     const { container } = render(<SchemaForm {...props} />);
 
-    const row = container.querySelector('[data-field-path="retry"]') as HTMLElement;
+    const row = htmlOf(container, '[data-field-path="retry"]');
     expect(row.getAttribute("data-overridden")).toBe("true");
     expect(row.getAttribute("data-dirty")).toBeNull();
     expect(screen.getByRole("button", { name: zh.reset })).toBeTruthy();
@@ -683,7 +747,7 @@ describe("union 与布局", () => {
     const { container } = render(<SchemaForm {...props} />);
 
     expect(rowText(container)).toEqual(["{", "host:", "}"]);
-    const input = container.querySelector('[data-line="field"] input') as HTMLInputElement;
+    const input = inputOf(container, '[data-line="field"] input');
     expect(input.value).toBe("");
 
     fireEvent.change(input, { target: { value: "example.com" } });
@@ -701,23 +765,15 @@ describe("与真控制器一起跑", () => {
     ) => { message: string; path: readonly string[] } | undefined = () => undefined,
   ) {
     const describeFace = fakeDescribe([
-      {
-        ns: "row",
-        schema: schema.toJSON(),
-        value: {},
-        autoGenerate: true,
-        applies: "live",
-        secrets: [],
-        revision: 1,
-      } as never,
+      describeViewOf(schema.toJSON()),
     ]);
-    const scope = new ConfigFormInMemory({ value: value as never });
+    const scope = new ConfigFormInMemory({ value: sectionOf(value) });
     const controller = new SchemaFormController("row", {
       form: scope,
       describe: describeFace,
-      rehydrate: (serialized) => new z(serialized as never) as never,
+      rehydrate: (serialized) => new z(schemaJsonOf(serialized)),
       t,
-      validate: (_schema, section) => validate(section as Record<string, unknown>),
+      validate: (_schema, section) => (isRecord(section) ? validate(section) : undefined),
     });
     const state = () => controller.face().hooks.schemaForm.getSnapshot();
     const props = {
@@ -725,12 +781,9 @@ describe("与真控制器一起跑", () => {
       face: controller.face(),
       t,
       resolveText,
-      renderSlotChain: (
-        _key: string,
-        _owner: SchemaFieldOwnerProps,
-        opts?: { fallback?: unknown },
-      ) => opts?.fallback ?? null,
-    } as unknown as SchemaFormComponentProps;
+      // 形参由 `satisfies` 的上下文给出（`fallback` 是节点）。
+      renderSlotChain: (_key, _owner, opts) => opts?.fallback ?? null,
+    } satisfies SchemaFormNeededProps;
     return { state, props, scope };
   }
 
@@ -744,7 +797,7 @@ describe("与真控制器一起跑", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: "note" }));
 
     expect(state().walked.map((item) => item.path.join("."))).toContain("note");
-    const input = container.querySelector('[data-field-path="note"] input') as HTMLInputElement;
+    const input = inputOf(container, '[data-field-path="note"] input');
     expect(input).toBeTruthy();
 
     fireEvent.change(input, { target: { value: "hi" } });
@@ -815,7 +868,7 @@ describe("与真控制器一起跑", () => {
     const { container } = render(<SchemaForm {...props} />);
 
     const trigger = (): HTMLElement =>
-      container.querySelector('[data-field-path="type"] [data-role="variant"]') as HTMLElement;
+      htmlOf(container, '[data-field-path="type"] [data-role="variant"]');
     expect(trigger().textContent).toBe('"sqlite"');
 
     fireEvent.click(trigger());
@@ -831,13 +884,13 @@ describe("与真控制器一起跑", () => {
     const { props } = live(z.object({ host: z.string().required() }), {});
     const { container } = render(<SchemaForm {...props} />);
     const row = (): HTMLElement =>
-      container.querySelector('[data-field-path="host"]') as HTMLElement;
+      htmlOf(container, '[data-field-path="host"]');
 
     expect(row().querySelector("input")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: zh.cancelEdit }));
 
     expect(row().querySelector("input")).toBeNull();
-    fireEvent.click(row().querySelector("[data-tone]") as HTMLElement);
+    fireEvent.click(htmlOf(row(), "[data-tone]"));
 
     expect(row().querySelector("input")).toBeTruthy();
   });
@@ -881,8 +934,8 @@ describe("与真控制器一起跑", () => {
     const { props } = bench(schema, { note: "hi" });
     const { container } = render(<SchemaForm {...props} />);
 
-    const comment = container.querySelector('[data-role="comment"]') as HTMLElement;
-    const value = container.querySelector('[data-tone="string"]') as HTMLElement;
+    const comment = htmlOf(container, '[data-role="comment"]');
+    const value = htmlOf(container, '[data-tone="string"]');
     // 内容宽 ≤ 可见宽：这两处没截断。
     sized(comment, { content: 36, visible: 584 });
     sized(value, { content: 48, visible: 487 });
@@ -900,8 +953,8 @@ describe("与真控制器一起跑", () => {
     const { props } = bench(schema, { note: "一个很长的值" });
     const { container } = render(<SchemaForm {...props} />);
 
-    const comment = container.querySelector('[data-role="comment"]') as HTMLElement;
-    const value = container.querySelector('[data-tone="string"]') as HTMLElement;
+    const comment = htmlOf(container, '[data-role="comment"]');
+    const value = htmlOf(container, '[data-tone="string"]');
     // 内容宽超过可见宽 = 行里正被 `ellipsis` 截断（浏览器里量到的读数是注释 894/584、值 893/487）。
     sized(comment, { content: 894, visible: 584 });
     sized(value, { content: 893, visible: 487 });
@@ -929,8 +982,8 @@ describe("与真控制器一起跑", () => {
     const { props } = bench(z.object({ access: z.string() }), { access: long });
     const { container } = render(<SchemaForm {...props} />);
 
-    const slot = container.querySelector('[data-role="value"]') as HTMLElement;
-    const token = slot.querySelector("[data-tone]") as HTMLElement;
+    const slot = htmlOf(container, '[data-role="value"]');
+    const token = htmlOf(slot, "[data-tone]");
     // 收缩与截断的规则住在 `schema-form.module.css`（值槽 `flex: 0 1 auto` + `min-width: 0`，值自己
     // `overflow: hidden` + 省略号）——happy-dom 不做布局，所以这里认那两个类；真实布局由页面端到端看。
     expect(slot.className).toContain(css.valueSlot);
@@ -944,11 +997,9 @@ describe("与真控制器一起跑", () => {
     const { container } = render(<SchemaForm {...props} />);
 
     fireEvent.click(
-      container.querySelector('[data-field-path="busyTimeout"] [data-tone]') as HTMLElement,
+      htmlOf(container, '[data-field-path="busyTimeout"] [data-tone]'),
     );
-    const input = container.querySelector(
-      '[data-field-path="busyTimeout"] input',
-    ) as HTMLInputElement;
+    const input = inputOf(container, '[data-field-path="busyTimeout"] input');
     fireEvent.change(input, { target: { value: "3000" } });
 
     expect(state().fields.get(fieldKey(["busyTimeout"]))?.value).toBe(3000);
@@ -966,11 +1017,9 @@ describe("与真控制器一起跑", () => {
     const { container } = render(<SchemaForm {...props} />);
 
     fireEvent.click(
-      container.querySelector('[data-field-path="busyTimeout"] [data-tone]') as HTMLElement,
+      htmlOf(container, '[data-field-path="busyTimeout"] [data-tone]'),
     );
-    const input = container.querySelector(
-      '[data-field-path="busyTimeout"] input',
-    ) as HTMLInputElement;
+    const input = inputOf(container, '[data-field-path="busyTimeout"] input');
     fireEvent.change(input, { target: { value: "3000" } });
     fireEvent.click(screen.getByRole("button", { name: zh.save }));
     await Promise.resolve();
@@ -997,10 +1046,10 @@ describe("与真控制器一起跑", () => {
     const { container } = render(<SchemaForm {...props} />);
     // 得先有一次草稿改动，保存才会走到整段校验那一关。
     fireEvent.click(
-      container.querySelector('[data-field-path="busyTimeout"] [data-tone]') as HTMLElement,
+      htmlOf(container, '[data-field-path="busyTimeout"] [data-tone]'),
     );
     fireEvent.change(
-      container.querySelector('[data-field-path="busyTimeout"] input') as HTMLInputElement,
+      inputOf(container, '[data-field-path="busyTimeout"] input'),
       { target: { value: "3000" } },
     );
     fireEvent.click(screen.getByRole("button", { name: zh.save }));
@@ -1008,7 +1057,7 @@ describe("与真控制器一起跑", () => {
     await Promise.resolve();
 
     // 行有问题时注释位装的就是这条消息：它与值槽同一套契约——可收缩、自己截断，不把整行撑出去。
-    const invalid = container.querySelector('[data-role="comment"]') as HTMLElement;
+    const invalid = htmlOf(container, '[data-role="comment"]');
     expect(invalid.textContent).toContain(long);
     // 与值槽同一套契约（可收缩、自己截断）住在 `schema-form.module.css` 的 `.lineInvalid` 里。
     expect(invalid.className).toContain(css.lineInvalid);
