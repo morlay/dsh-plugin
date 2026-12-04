@@ -81,6 +81,27 @@ function toolNamesOf(app: App): readonly string[] {
     .map((tool) => tool.name);
 }
 
+/** 设置服务面里本 spec 要的那一处（上游 timeline 只按名字读 `describe`）。 */
+interface SettingsFace {
+  describe(options?: { redactSecrets?: boolean }): readonly { ns: string; value: unknown }[];
+}
+
+/**
+ * 按名字读到的 `settings` 是不是本 spec 要的那一面。
+ *
+ * 服务是**按名字**取的（`ctx.get("settings")`，与上游 timeline 同一条路），类型面在运行期才知道：
+ * 判据落在本 spec 会调的那一个方法上（`describe` 是函数）——缺了它上游的 `uiLanguage` 会在运行期崩。
+ * @param value - `ctx.get("settings", false)` 的读数。
+ * @returns 是这一面为 `true`。
+ */
+function isSettingsFace(value: unknown): value is SettingsFace {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof Reflect.get(value, "describe") === "function"
+  );
+}
+
 describe("timeline 的宿主半", () => {
   test("装得起来：六个注入面都在，上游的五个工具注册上了", { timeout: 120_000 }, async () => {
     const { app } = await boot();
@@ -113,19 +134,13 @@ describe("timeline 的宿主半", () => {
         }),
       });
       // 按**名字**读，不按令牌：上游 timeline 正是 `ctx.get("settings")`。
-      const settings = app.ctx.get("settings", false) as
-        | {
-            describe?: (options?: { redactSecrets?: boolean }) => readonly {
-              ns: string;
-              value: unknown;
-            }[];
-          }
-        | undefined;
+      const settings: unknown = app.ctx.get("settings", false);
       expect(
-        typeof settings?.describe,
+        isSettingsFace(settings),
         "服务面缺 `describe`：上游 timeline 的 uiLanguage 会在运行期崩",
-      ).toBe("function");
-      const described = settings?.describe?.({ redactSecrets: true }) ?? [];
+      ).toBe(true);
+      if (!isSettingsFace(settings)) return;
+      const described = settings.describe({ redactSecrets: true });
       expect(Array.isArray(described)).toBe(true);
       expect(described.find((item) => item.ns === "locale")?.value).toEqual({
         preference: "zh-CN",
