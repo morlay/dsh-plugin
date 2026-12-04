@@ -183,45 +183,6 @@ settings:
 
 catalogs:
   default:
-    '@deepseek-ai/dsh-api-settings-controller':
-      specifier: '*'
-      version: '*'
-    '@deepseek-ai/dsh-client-ui-approval':
-      specifier: '*'
-      version: '*'
-    '@deepseek-ai/dsh-client-ui-deliverables':
-      specifier: '*'
-      version: '*'
-    '@deepseek-ai/dsh-client-ui-model-selection':
-      specifier: '*'
-      version: '*'
-    '@deepseek-ai/dsh-client-ui-permission-presets':
-      specifier: '*'
-      version: '*'
-    '@deepseek-ai/dsh-client-ui-settings':
-      specifier: '*'
-      version: '*'
-    '@deepseek-ai/dsh-client-ui-settings-general':
-      specifier: '*'
-      version: '*'
-    '@deepseek-ai/dsh-client-ui-settings-models':
-      specifier: '*'
-      version: '*'
-    '@deepseek-ai/dsh-client-ui-theme':
-      specifier: '*'
-      version: '*'
-    '@deepseek-ai/dsh-client-ui-user-questions':
-      specifier: '*'
-      version: '*'
-    '@deepseek-ai/dsh-session-title':
-      specifier: '*'
-      version: '*'
-    '@deepseek-ai/dsh-session-title-first-prompt-llm':
-      specifier: '*'
-      version: '*'
-    '@deepseek-ai/dsh-workspace-changes':
-      specifier: '*'
-      version: '*'
     '@oxc-node/core':
       specifier: ^1.0.3
       version: 1.0.3
@@ -244,14 +205,11 @@ catalogs:
       specifier: ~19.3.0
       version: 19.3.0
     electron:
-      specifier: '>=45.5.0'
-      version: 45.5.0
+      specifier: '>=45.6.0'
+      version: 45.6.0
     electron-builder:
       specifier: '>=26.18.0'
       version: 26.18.0
-    fake-indexeddb:
-      specifier: ^6.2.8
-      version: 6.2.8
     happy-dom:
       specifier: ^21.0.4
       version: 21.0.4
@@ -345,9 +303,6 @@ importers:
       '@types/react-dom':
         specifier: 'catalog:'
         version: 19.3.0(@types/react@19.3.3)
-      fake-indexeddb:
-        specifier: 'catalog:'
-        version: 6.2.8
       happy-dom:
         specifier: 'catalog:'
         version: 21.0.4
@@ -453,9 +408,6 @@ importers:
       '@morlay/dsh-storage':
         specifier: workspace:^
         version: link:../../packages/agent/dsh-storage
-      '@morlay/dsh-timeline':
-        specifier: workspace:*
-        version: link:../../packages/agent/dsh-timeline
       '@morlay/dsh-upload':
         specifier: workspace:^
         version: link:../../packages/agent/dsh-upload
@@ -477,6 +429,9 @@ importers:
       '@morlay/zephyr-app':
         specifier: workspace:^
         version: link:../../packages/zephyr/zephyr-app
+      '@morlay/zephyr-cli':
+        specifier: workspace:^
+        version: link:../../packages/zephyr/zephyr-cli
       '@morlay/zephyr-desktop-panel':
         specifier: workspace:^
         version: link:../../packages/zephyr-desktop/zephyr-desktop-panel
@@ -484,9 +439,6 @@ importers:
         specifier: workspace:^
         version: link:../../packages/zephyr/zephyr-ui
     devDependencies:
-      '@morlay/zephyr-cli':
-        specifier: workspace:^
-        version: link:../../packages/zephyr/zephyr-cli
       '@morlay/zephyr-desktop-bundle':
         specifier: workspace:^
         version: link:../../packages/zephyr-desktop/zephyr-desktop-bundle
@@ -577,6 +529,9 @@ importers:
       '@morlay/dsh-session':
         specifier: workspace:^
         version: link:../../agent/dsh-session
+      vitest:
+        specifier: 5.x
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(happy-dom@21.0.4)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
 
   packages/agent-ex/session-mode:
     dependencies:
@@ -607,13 +562,13 @@ importers:
       '@morlay/zephyr-ui':
         specifier: workspace:^
         version: link:../../zephyr/zephyr-ui
-      react:
-        specifier: ^19.3.1
-        version: 19.3.1
       zod:
         specifier: 4.6.6
         version: 4.6.6
     devDependencies:
+      '@deepseek-ai/dsh-llm':
+        specifier: workspace:^
+        version: link:../../../vendor/deepseek-harness/packages/llm/llm
       '@morlay/dsh-agent-loop':
         specifier: workspace:^
         version: link:../../agent/dsh-agent-loop
@@ -629,6 +584,12 @@ importers:
       '@testing-library/react':
         specifier: ^16.3.3
         version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      react:
+        specifier: ^19.3.1
+        version: 19.3.1
+      vitest:
+        specifier: 5.x
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(happy-dom@21.0.4)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
 
   packages/agent-ex/session-rdb:
     dependencies:
@@ -671,13 +632,13 @@ importers:
       fflate:
         specifier: ^0.8.2
         version: 0.8.3
-      react:
-        specifier: ^19.3.1
-        version: 19.3.1
       zod:
         specifier: 4.6.6
         version: 4.6.6
     devDependencies:
+      '@deepseek-ai/dsh-llm':
+        specifier: workspace:^
+        version: link:../../../vendor/deepseek-harness/packages/llm/llm
       '@morlay/dsh-agent-loop':
         specifier: workspace:^
         version: link:../../agent/dsh-agent-loop
@@ -702,12 +663,15 @@ importers:
       '@testing-library/react':
         specifier: ^16.3.3
         version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      react:
+        specifier: ^19.3.1
+        version: 19.3.1
+      vitest:
+        specifier: 5.x
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(happy-dom@21.0.4)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
 
   packages/agent/dsh-agent:
     dependencies:
-      '@deepseek-ai/cordis':
-        specifier: workspace:~
-        version: link:../../../vendor/deepseek-harness/vendor/cordis
       '@deepseek-ai/cordis-plugin-timer':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/vendor/timer
@@ -723,15 +687,9 @@ importers:
       '@deepseek-ai/dsh-deepseek-llm-api-extensions':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/llm/deepseek-llm-api-extensions
-      '@deepseek-ai/dsh-fs-local':
-        specifier: workspace:^
-        version: link:../../../vendor/deepseek-harness/packages/fs/fs-local
       '@deepseek-ai/dsh-launch-environment':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/util/launch-environment
-      '@deepseek-ai/dsh-llm':
-        specifier: workspace:^
-        version: link:../../../vendor/deepseek-harness/packages/llm/llm
       '@deepseek-ai/dsh-llm-deepseek-api-key':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/llm/llm-deepseek-api-key
@@ -750,18 +708,12 @@ importers:
       '@deepseek-ai/dsh-scope':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/core/scope
-      '@deepseek-ai/dsh-subagent':
-        specifier: workspace:^
-        version: link:../../../vendor/deepseek-harness/packages/subagent/subagent
       '@deepseek-ai/dsh-system-prompt':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/core/system-prompt
       '@deepseek-ai/dsh-tools':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/core/tools
-      '@deepseek-ai/dsh-working-directory':
-        specifier: workspace:^
-        version: link:../../../vendor/deepseek-harness/packages/session/working-directory
       '@morlay/dsh-fs':
         specifier: workspace:^
         version: link:../dsh-fs
@@ -778,15 +730,33 @@ importers:
         specifier: workspace:^
         version: link:../../zephyr/zephyr-app
     devDependencies:
+      '@deepseek-ai/dsh-fs-local':
+        specifier: workspace:^
+        version: link:../../../vendor/deepseek-harness/packages/fs/fs-local
+      '@deepseek-ai/dsh-llm':
+        specifier: workspace:^
+        version: link:../../../vendor/deepseek-harness/packages/llm/llm
+      '@deepseek-ai/dsh-subagent':
+        specifier: workspace:^
+        version: link:../../../vendor/deepseek-harness/packages/subagent/subagent
+      '@deepseek-ai/dsh-working-directory':
+        specifier: workspace:^
+        version: link:../../../vendor/deepseek-harness/packages/session/working-directory
       '@morlay/dsh-auth':
         specifier: workspace:^
         version: link:../dsh-auth
+      vitest:
+        specifier: 5.x
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(happy-dom@21.0.4)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
 
   packages/agent/dsh-agent-instruction:
     dependencies:
       '@deepseek-ai/dsh-agent-instructions':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/context/agent-instructions
+      '@morlay/dsh-agent':
+        specifier: workspace:^
+        version: link:../dsh-agent
       '@morlay/zephyr':
         specifier: workspace:^
         version: link:../../zephyr/zephyr
@@ -797,15 +767,15 @@ importers:
       '@deepseek-ai/dsh-fs-local':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/fs/fs-local
-      '@morlay/dsh-agent':
-        specifier: workspace:^
-        version: link:../dsh-agent
       '@morlay/dsh-fs':
         specifier: workspace:^
         version: link:../dsh-fs
       '@morlay/dsh-session':
         specifier: workspace:^
         version: link:../dsh-session
+      vitest:
+        specifier: 5.x
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(happy-dom@21.0.4)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
 
   packages/agent/dsh-agent-loop:
     dependencies:
@@ -867,12 +837,18 @@ importers:
       '@deepseek-ai/cordis-plugin-loader':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/vendor/loader
+      '@deepseek-ai/dsh-llm':
+        specifier: workspace:^
+        version: link:../../../vendor/deepseek-harness/packages/llm/llm
       '@morlay/dsh-sandbox':
         specifier: workspace:^
         version: link:../dsh-sandbox
       '@morlay/dsh-shell':
         specifier: workspace:^
         version: link:../dsh-shell
+      vitest:
+        specifier: 5.x
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(happy-dom@21.0.4)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
 
   packages/agent/dsh-agent-team:
     dependencies:
@@ -901,6 +877,9 @@ importers:
         specifier: workspace:^
         version: link:../../zephyr/zephyr-app
     devDependencies:
+      '@deepseek-ai/dsh-client-ui-slots':
+        specifier: workspace:^
+        version: link:../../../vendor/deepseek-harness/packages/client/ui-slots
       '@morlay/dsh-agent-loop':
         specifier: workspace:^
         version: link:../dsh-agent-loop
@@ -913,6 +892,12 @@ importers:
       '@morlay/session-mode':
         specifier: workspace:^
         version: link:../../agent-ex/session-mode
+      react:
+        specifier: ^19.3.1
+        version: 19.3.1
+      vitest:
+        specifier: 5.x
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(happy-dom@21.0.4)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
 
   packages/agent/dsh-attachment:
     dependencies:
@@ -928,39 +913,44 @@ importers:
       '@morlay/zephyr-app':
         specifier: workspace:^
         version: link:../../zephyr/zephyr-app
+    devDependencies:
+      vitest:
+        specifier: 5.x
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(happy-dom@21.0.4)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
 
   packages/agent/dsh-auth:
     dependencies:
-      '@deepseek-ai/dsh-api-settings-controller':
-        specifier: workspace:^
-        version: link:../../../vendor/deepseek-harness/packages/api/settings-controller
       '@deepseek-ai/dsh-authorization':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/credentials/authorization
-      '@deepseek-ai/dsh-credentials':
-        specifier: workspace:^
-        version: link:../../../vendor/deepseek-harness/packages/credentials/credentials
       '@deepseek-ai/dsh-credentials-local':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/credentials/credentials-local
       '@deepseek-ai/dsh-deepseek-auth':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/account/deepseek-auth
+      '@morlay/dsh-setting':
+        specifier: workspace:^
+        version: link:../dsh-setting
       '@morlay/zephyr':
         specifier: workspace:^
         version: link:../../zephyr/zephyr
       '@morlay/zephyr-app':
         specifier: workspace:^
         version: link:../../zephyr/zephyr-app
+    devDependencies:
+      '@deepseek-ai/dsh-credentials':
+        specifier: workspace:^
+        version: link:../../../vendor/deepseek-harness/packages/credentials/credentials
+      vitest:
+        specifier: 5.x
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(happy-dom@21.0.4)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
 
   packages/agent/dsh-command:
     dependencies:
       '@deepseek-ai/dsh-client-ui-commands':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/client/ui-commands
-      '@deepseek-ai/dsh-commands':
-        specifier: workspace:^
-        version: link:../../../vendor/deepseek-harness/packages/interaction/commands
       '@morlay/dsh-agent':
         specifier: workspace:^
         version: link:../dsh-agent
@@ -974,9 +964,18 @@ importers:
         specifier: workspace:^
         version: link:../../zephyr/zephyr-app
     devDependencies:
+      '@deepseek-ai/dsh-client-ui-slots':
+        specifier: workspace:^
+        version: link:../../../vendor/deepseek-harness/packages/client/ui-slots
+      '@deepseek-ai/dsh-commands':
+        specifier: workspace:^
+        version: link:../../../vendor/deepseek-harness/packages/interaction/commands
       '@morlay/dsh-agent-loop':
         specifier: workspace:^
         version: link:../dsh-agent-loop
+      react:
+        specifier: ^19.3.1
+        version: 19.3.1
 
   packages/agent/dsh-compaction:
     dependencies:
@@ -986,9 +985,6 @@ importers:
       '@deepseek-ai/dsh-compaction':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/compaction/compaction
-      '@deepseek-ai/dsh-compaction-basic':
-        specifier: workspace:^
-        version: link:../../../vendor/deepseek-harness/packages/compaction/compaction-basic
       '@deepseek-ai/dsh-compaction-image-offload':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/compaction/compaction-image-offload
@@ -1007,24 +1003,27 @@ importers:
       '@morlay/zephyr':
         specifier: workspace:^
         version: link:../../zephyr/zephyr
-    devDependencies:
       '@morlay/zephyr-app':
         specifier: workspace:^
         version: link:../../zephyr/zephyr-app
+    devDependencies:
+      '@deepseek-ai/dsh-compaction-basic':
+        specifier: workspace:^
+        version: link:../../../vendor/deepseek-harness/packages/compaction/compaction-basic
+      vitest:
+        specifier: 5.x
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(happy-dom@21.0.4)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
 
   packages/agent/dsh-conversation:
     dependencies:
-      '@deepseek-ai/dsh-api-gateway':
-        specifier: workspace:^
-        version: link:../../../vendor/deepseek-harness/packages/api/gateway
       '@deepseek-ai/dsh-api-session-controller':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/api/session-controller
-      '@deepseek-ai/dsh-api-settings-controller':
-        specifier: 'catalog:'
-        version: link:../../../vendor/deepseek-harness/packages/api/settings-controller
+      '@deepseek-ai/dsh-brand':
+        specifier: workspace:^
+        version: link:../../../vendor/deepseek-harness/packages/util/brand
       '@deepseek-ai/dsh-client-ui-approval':
-        specifier: 'catalog:'
+        specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/client/ui-approval
       '@deepseek-ai/dsh-client-ui-attachment':
         specifier: workspace:^
@@ -1032,11 +1031,8 @@ importers:
       '@deepseek-ai/dsh-client-ui-chat':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/client/ui-chat
-      '@deepseek-ai/dsh-client-ui-conversation':
-        specifier: workspace:^
-        version: link:../../../vendor/deepseek-harness/packages/client/ui-conversation
       '@deepseek-ai/dsh-client-ui-deliverables':
-        specifier: 'catalog:'
+        specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/client/ui-deliverables
       '@deepseek-ai/dsh-client-ui-file-actions':
         specifier: workspace:^
@@ -1045,14 +1041,11 @@ importers:
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/client/ui-input-trigger
       '@deepseek-ai/dsh-client-ui-model-selection':
-        specifier: 'catalog:'
+        specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/client/ui-model-selection
       '@deepseek-ai/dsh-client-ui-open-in-app':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/client/ui-open-in-app
-      '@deepseek-ai/dsh-client-ui-permission-presets':
-        specifier: 'catalog:'
-        version: link:../../../vendor/deepseek-harness/packages/client/ui-permission-presets
       '@deepseek-ai/dsh-client-ui-reference':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/client/ui-reference
@@ -1062,15 +1055,9 @@ importers:
       '@deepseek-ai/dsh-client-ui-session':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/client/ui-session
-      '@deepseek-ai/dsh-client-ui-settings':
-        specifier: 'catalog:'
-        version: link:../../../vendor/deepseek-harness/packages/client/ui-settings
       '@deepseek-ai/dsh-client-ui-settings-general':
-        specifier: 'catalog:'
+        specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/client/ui-settings-general
-      '@deepseek-ai/dsh-client-ui-settings-models':
-        specifier: 'catalog:'
-        version: link:../../../vendor/deepseek-harness/packages/client/ui-settings-models
       '@deepseek-ai/dsh-client-ui-sidebar':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/client/ui-sidebar
@@ -1080,12 +1067,12 @@ importers:
       '@deepseek-ai/dsh-client-ui-sidebar-right':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/client/ui-sidebar-right
+      '@deepseek-ai/dsh-client-ui-sidechat':
+        specifier: workspace:^
+        version: link:../../../vendor/deepseek-harness/packages/experimental/client-ui-sidechat
       '@deepseek-ai/dsh-client-ui-subagent':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/client/ui-subagent
-      '@deepseek-ai/dsh-client-ui-theme':
-        specifier: 'catalog:'
-        version: link:../../../vendor/deepseek-harness/packages/client/ui-theme
       '@deepseek-ai/dsh-client-ui-tool':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/client/ui-tool
@@ -1093,7 +1080,7 @@ importers:
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/client/ui-trajectory
       '@deepseek-ai/dsh-client-ui-user-questions':
-        specifier: 'catalog:'
+        specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/client/ui-user-questions
       '@deepseek-ai/dsh-client-ui-workflow-run':
         specifier: workspace:^
@@ -1111,13 +1098,13 @@ importers:
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/context/session-reference
       '@deepseek-ai/dsh-session-title':
-        specifier: 'catalog:'
+        specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/session/session-title
       '@deepseek-ai/dsh-session-title-first-prompt-llm':
-        specifier: 'catalog:'
+        specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/session/session-title-first-prompt-llm
       '@deepseek-ai/dsh-workspace-changes':
-        specifier: 'catalog:'
+        specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/deliverables/workspace-changes
       '@morlay/dsh-agent':
         specifier: workspace:^
@@ -1125,6 +1112,12 @@ importers:
       '@morlay/dsh-attachment':
         specifier: workspace:^
         version: link:../dsh-attachment
+      '@morlay/dsh-auth':
+        specifier: workspace:^
+        version: link:../dsh-auth
+      '@morlay/dsh-command':
+        specifier: workspace:^
+        version: link:../dsh-command
       '@morlay/dsh-fs':
         specifier: workspace:^
         version: link:../dsh-fs
@@ -1137,9 +1130,15 @@ importers:
       '@morlay/dsh-session':
         specifier: workspace:^
         version: link:../dsh-session
+      '@morlay/dsh-session-persistence':
+        specifier: workspace:^
+        version: link:../dsh-session-persistence
       '@morlay/dsh-setting':
         specifier: workspace:^
         version: link:../dsh-setting
+      '@morlay/dsh-shell':
+        specifier: workspace:^
+        version: link:../dsh-shell
       '@morlay/dsh-upload':
         specifier: workspace:^
         version: link:../dsh-upload
@@ -1152,62 +1151,86 @@ importers:
       '@morlay/zephyr-app':
         specifier: workspace:^
         version: link:../../zephyr/zephyr-app
+      '@morlay/zephyr-ui':
+        specifier: workspace:^
+        version: link:../../zephyr/zephyr-ui
       '@testing-library/react':
         specifier: '*'
         version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
     devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../vendor/deepseek-harness/vendor/cordis
+      '@deepseek-ai/dsh-api-gateway':
+        specifier: workspace:^
+        version: link:../../../vendor/deepseek-harness/packages/api/gateway
+      '@deepseek-ai/dsh-api-settings-controller':
+        specifier: workspace:^
+        version: link:../../../vendor/deepseek-harness/packages/api/settings-controller
+      '@deepseek-ai/dsh-client-ui-conversation':
+        specifier: workspace:^
+        version: link:../../../vendor/deepseek-harness/packages/client/ui-conversation
       '@deepseek-ai/dsh-client-ui-directory-picker-native':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/client/ui-directory-picker-native
+      '@deepseek-ai/dsh-client-ui-permission-presets':
+        specifier: workspace:^
+        version: link:../../../vendor/deepseek-harness/packages/client/ui-permission-presets
       '@deepseek-ai/dsh-client-ui-session-panel':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/client/ui-session-panel
       '@deepseek-ai/dsh-client-ui-session-status':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/client/ui-session-status
+      '@deepseek-ai/dsh-client-ui-settings-models':
+        specifier: workspace:^
+        version: link:../../../vendor/deepseek-harness/packages/client/ui-settings-models
       '@deepseek-ai/dsh-client-ui-slots':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/client/ui-slots
+      '@deepseek-ai/dsh-client-ui-theme':
+        specifier: workspace:^
+        version: link:../../../vendor/deepseek-harness/packages/client/ui-theme
       '@deepseek-ai/dsh-client-ui-workspace':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/client/ui-workspace
+      '@deepseek-ai/dsh-commands':
+        specifier: workspace:^
+        version: link:../../../vendor/deepseek-harness/packages/interaction/commands
       '@deepseek-ai/dsh-tool-testkit':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/test-support/tool-testkit
       '@morlay/dsh-agent-loop':
         specifier: workspace:^
         version: link:../dsh-agent-loop
-      '@morlay/dsh-auth':
-        specifier: workspace:^
-        version: link:../dsh-auth
-      '@morlay/dsh-command':
-        specifier: workspace:^
-        version: link:../dsh-command
-      '@morlay/dsh-session-persistence':
-        specifier: workspace:^
-        version: link:../dsh-session-persistence
-      '@morlay/dsh-shell':
-        specifier: workspace:^
-        version: link:../dsh-shell
       '@morlay/dsh-storage':
         specifier: workspace:^
         version: link:../dsh-storage
+      react:
+        specifier: ^19.3.1
+        version: 19.3.1
+      vitest:
+        specifier: 5.x
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(happy-dom@21.0.4)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
 
   packages/agent/dsh-fs:
     dependencies:
       '@deepseek-ai/dsh-fs':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/fs/fs
-      '@deepseek-ai/dsh-fs-local':
-        specifier: workspace:^
-        version: link:../../../vendor/deepseek-harness/packages/fs/fs-local
       '@morlay/zephyr':
         specifier: workspace:^
         version: link:../../zephyr/zephyr
-    devDependencies:
       '@morlay/zephyr-app':
         specifier: workspace:^
         version: link:../../zephyr/zephyr-app
+    devDependencies:
+      '@deepseek-ai/dsh-fs-local':
+        specifier: workspace:^
+        version: link:../../../vendor/deepseek-harness/packages/fs/fs-local
+      vitest:
+        specifier: 5.x
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(happy-dom@21.0.4)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
 
   packages/agent/dsh-job:
     dependencies:
@@ -1217,9 +1240,6 @@ importers:
       '@deepseek-ai/dsh-client-ui-jobs':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/client/ui-jobs
-      '@deepseek-ai/dsh-jobs':
-        specifier: workspace:^
-        version: link:../../../vendor/deepseek-harness/packages/jobs/jobs
       '@deepseek-ai/dsh-jobs-local':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/jobs/jobs-local
@@ -1229,6 +1249,9 @@ importers:
       '@morlay/dsh-agent':
         specifier: workspace:^
         version: link:../dsh-agent
+      '@morlay/dsh-session':
+        specifier: workspace:^
+        version: link:../dsh-session
       '@morlay/zephyr':
         specifier: workspace:^
         version: link:../../zephyr/zephyr
@@ -1236,9 +1259,15 @@ importers:
         specifier: workspace:^
         version: link:../../zephyr/zephyr-app
     devDependencies:
-      '@morlay/dsh-session':
+      '@deepseek-ai/dsh-jobs':
         specifier: workspace:^
-        version: link:../dsh-session
+        version: link:../../../vendor/deepseek-harness/packages/jobs/jobs
+      react:
+        specifier: ^19.3.1
+        version: 19.3.1
+      vitest:
+        specifier: 5.x
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(happy-dom@21.0.4)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
 
   packages/agent/dsh-permission:
     dependencies:
@@ -1254,9 +1283,6 @@ importers:
       '@deepseek-ai/dsh-user-approval':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/interaction/user-approval
-      '@deepseek-ai/dsh-user-questions':
-        specifier: workspace:^
-        version: link:../../../vendor/deepseek-harness/packages/interaction/user-questions
       '@morlay/dsh-agent':
         specifier: workspace:^
         version: link:../dsh-agent
@@ -1279,6 +1305,9 @@ importers:
       '@deepseek-ai/dsh-tool-testkit':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/test-support/tool-testkit
+      '@deepseek-ai/dsh-user-questions':
+        specifier: workspace:^
+        version: link:../../../vendor/deepseek-harness/packages/interaction/user-questions
       '@morlay/dsh-agent-loop':
         specifier: workspace:^
         version: link:../dsh-agent-loop
@@ -1291,12 +1320,12 @@ importers:
       '@morlay/dsh-session-persistence':
         specifier: workspace:^
         version: link:../dsh-session-persistence
+      vitest:
+        specifier: 5.x
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(happy-dom@21.0.4)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
 
   packages/agent/dsh-ptc:
     dependencies:
-      '@deepseek-ai/dsh-ptc-runtime-node':
-        specifier: workspace:^
-        version: link:../../../vendor/deepseek-harness/packages/ptc-runtime/ptc-runtime-node
       '@deepseek-ai/dsh-tool-registry-ptc':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/core/tool-registry-ptc
@@ -1315,31 +1344,28 @@ importers:
       '@morlay/zephyr':
         specifier: workspace:^
         version: link:../../zephyr/zephyr
-    devDependencies:
-      '@morlay/dsh-session':
-        specifier: workspace:^
-        version: link:../dsh-session
       '@morlay/zephyr-app':
         specifier: workspace:^
         version: link:../../zephyr/zephyr-app
+    devDependencies:
+      '@deepseek-ai/dsh-ptc-runtime-node':
+        specifier: workspace:^
+        version: link:../../../vendor/deepseek-harness/packages/ptc-runtime/ptc-runtime-node
+      '@morlay/dsh-session':
+        specifier: workspace:^
+        version: link:../dsh-session
+      vitest:
+        specifier: 5.x
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(happy-dom@21.0.4)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
 
   packages/agent/dsh-sandbox:
     dependencies:
-      '@deepseek-ai/dsh-bash-sandbox':
-        specifier: workspace:^
-        version: link:../../../vendor/deepseek-harness/packages/shell/bash-sandbox
       '@deepseek-ai/dsh-fs-observation-policy':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/fs/fs-observation-policy
-      '@deepseek-ai/dsh-fs-sandbox':
-        specifier: workspace:^
-        version: link:../../../vendor/deepseek-harness/packages/fs/fs-sandbox
       '@deepseek-ai/dsh-sandbox':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/sandbox/sandbox
-      '@deepseek-ai/dsh-sandbox-local':
-        specifier: workspace:^
-        version: link:../../../vendor/deepseek-harness/packages/sandbox/sandbox-local
       '@deepseek-ai/dsh-sandbox-policy':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/sandbox/sandbox-policy
@@ -1371,27 +1397,33 @@ importers:
         specifier: workspace:^
         version: link:../../zephyr/zephyr-app
     devDependencies:
+      '@deepseek-ai/dsh-bash-sandbox':
+        specifier: workspace:^
+        version: link:../../../vendor/deepseek-harness/packages/shell/bash-sandbox
+      '@deepseek-ai/dsh-fs-sandbox':
+        specifier: workspace:^
+        version: link:../../../vendor/deepseek-harness/packages/fs/fs-sandbox
       '@deepseek-ai/dsh-llm':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/llm/llm
+      '@deepseek-ai/dsh-sandbox-local':
+        specifier: workspace:^
+        version: link:../../../vendor/deepseek-harness/packages/sandbox/sandbox-local
       '@deepseek-ai/dsh-tool-testkit':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/test-support/tool-testkit
       '@deepseek-ai/dsh-tools':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/core/tools
+      vitest:
+        specifier: 5.x
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(happy-dom@21.0.4)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
 
   packages/agent/dsh-session:
     dependencies:
-      '@deepseek-ai/cordis':
-        specifier: workspace:~
-        version: link:../../../vendor/deepseek-harness/vendor/cordis
       '@deepseek-ai/dsh-api-session-controller':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/api/session-controller
-      '@deepseek-ai/dsh-session':
-        specifier: workspace:^
-        version: link:../../../vendor/deepseek-harness/packages/core/session
       '@deepseek-ai/dsh-session-format':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/session/session-format
@@ -1428,12 +1460,16 @@ importers:
       '@morlay/zephyr-app':
         specifier: workspace:^
         version: link:../../zephyr/zephyr-app
+    devDependencies:
+      '@deepseek-ai/dsh-session':
+        specifier: workspace:^
+        version: link:../../../vendor/deepseek-harness/packages/core/session
+      vitest:
+        specifier: 5.x
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(happy-dom@21.0.4)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
 
   packages/agent/dsh-session-persistence:
     dependencies:
-      '@deepseek-ai/dsh-session-persistence':
-        specifier: workspace:^
-        version: link:../../../vendor/deepseek-harness/packages/session/session-persistence
       '@deepseek-ai/dsh-session-persistence-jsonl':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/session/session-persistence-jsonl
@@ -1443,19 +1479,19 @@ importers:
       '@morlay/zephyr':
         specifier: workspace:^
         version: link:../../zephyr/zephyr
-    devDependencies:
       '@morlay/zephyr-app':
         specifier: workspace:^
         version: link:../../zephyr/zephyr-app
+    devDependencies:
+      '@deepseek-ai/dsh-session-persistence':
+        specifier: workspace:^
+        version: link:../../../vendor/deepseek-harness/packages/session/session-persistence
+      vitest:
+        specifier: 5.x
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(happy-dom@21.0.4)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
 
   packages/agent/dsh-setting:
     dependencies:
-      '@deepseek-ai/dsh-api-settings-controller':
-        specifier: workspace:^
-        version: link:../../../vendor/deepseek-harness/packages/api/settings-controller
-      '@deepseek-ai/dsh-client-ui-theme':
-        specifier: workspace:^
-        version: link:../../../vendor/deepseek-harness/packages/client/ui-theme
       '@deepseek-ai/dsh-settings':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/settings/settings
@@ -1465,18 +1501,22 @@ importers:
       '@morlay/zephyr-app':
         specifier: workspace:^
         version: link:../../zephyr/zephyr-app
+    devDependencies:
+      '@deepseek-ai/dsh-api-settings-controller':
+        specifier: workspace:^
+        version: link:../../../vendor/deepseek-harness/packages/api/settings-controller
+      '@deepseek-ai/dsh-client-ui-theme':
+        specifier: workspace:^
+        version: link:../../../vendor/deepseek-harness/packages/client/ui-theme
+      vitest:
+        specifier: 5.x
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(happy-dom@21.0.4)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
 
   packages/agent/dsh-shell:
     dependencies:
-      '@deepseek-ai/dsh-api-terminal-controller':
-        specifier: workspace:^
-        version: link:../../../vendor/deepseek-harness/packages/api/terminal-controller
       '@deepseek-ai/dsh-client-ui-sidebar-terminal':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/client/ui-sidebar-terminal
-      '@deepseek-ai/dsh-shell':
-        specifier: workspace:^
-        version: link:../../../vendor/deepseek-harness/packages/shell/shell
       '@deepseek-ai/dsh-shell-env':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/shell/shell-env
@@ -1492,18 +1532,25 @@ importers:
       '@morlay/zephyr-app':
         specifier: workspace:^
         version: link:../../zephyr/zephyr-app
+    devDependencies:
+      '@deepseek-ai/dsh-api-terminal-controller':
+        specifier: workspace:^
+        version: link:../../../vendor/deepseek-harness/packages/api/terminal-controller
+      '@deepseek-ai/dsh-shell':
+        specifier: workspace:^
+        version: link:../../../vendor/deepseek-harness/packages/shell/shell
+      '@morlay/dsh-session':
+        specifier: workspace:^
+        version: link:../dsh-session
+      vitest:
+        specifier: 5.x
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(happy-dom@21.0.4)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
 
   packages/agent/dsh-skill:
     dependencies:
-      '@deepseek-ai/dsh-api-session-controller':
-        specifier: workspace:^
-        version: link:../../../vendor/deepseek-harness/packages/api/session-controller
       '@deepseek-ai/dsh-client-ui-skill':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/client/ui-skill
-      '@deepseek-ai/dsh-skill':
-        specifier: workspace:^
-        version: link:../../../vendor/deepseek-harness/packages/skill/skill
       '@deepseek-ai/dsh-skill-filesystem':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/skill/skill-filesystem
@@ -1529,6 +1576,9 @@ importers:
       '@deepseek-ai/dsh-fs-local':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/fs/fs-local
+      '@deepseek-ai/dsh-skill':
+        specifier: workspace:^
+        version: link:../../../vendor/deepseek-harness/packages/skill/skill
       '@morlay/dsh-agent-loop':
         specifier: workspace:^
         version: link:../dsh-agent-loop
@@ -1562,25 +1612,31 @@ importers:
       '@morlay/dsh-workspace':
         specifier: workspace:^
         version: link:../dsh-workspace
+      vitest:
+        specifier: 5.x
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(happy-dom@21.0.4)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
 
   packages/agent/dsh-storage:
     dependencies:
       '@deepseek-ai/dsh-storage':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/storage/storage
+      '@morlay/zephyr':
+        specifier: workspace:^
+        version: link:../../zephyr/zephyr
+      '@morlay/zephyr-app':
+        specifier: workspace:^
+        version: link:../../zephyr/zephyr-app
+    devDependencies:
       '@deepseek-ai/dsh-storage-domain':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/storage/storage-domain
       '@deepseek-ai/dsh-storage-json':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/storage/storage-json
-      '@morlay/zephyr':
-        specifier: workspace:^
-        version: link:../../zephyr/zephyr
-    devDependencies:
-      '@morlay/zephyr-app':
-        specifier: workspace:^
-        version: link:../../zephyr/zephyr-app
+      vitest:
+        specifier: 5.x
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(happy-dom@21.0.4)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
       zod:
         specifier: 4.6.6
         version: 4.6.6
@@ -1609,12 +1665,12 @@ importers:
       '@morlay/dsh-setting':
         specifier: workspace:^
         version: link:../dsh-setting
+      vitest:
+        specifier: 5.x
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(happy-dom@21.0.4)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
 
   packages/agent/dsh-upload:
     dependencies:
-      '@deepseek-ai/dsh-client-file-upload':
-        specifier: workspace:^
-        version: link:../../../vendor/deepseek-harness/packages/client/file-upload
       '@morlay/dsh-agent':
         specifier: workspace:^
         version: link:../dsh-agent
@@ -1633,6 +1689,13 @@ importers:
       '@morlay/zephyr-app':
         specifier: workspace:^
         version: link:../../zephyr/zephyr-app
+    devDependencies:
+      '@deepseek-ai/dsh-client-file-upload':
+        specifier: workspace:^
+        version: link:../../../vendor/deepseek-harness/packages/client/file-upload
+      vitest:
+        specifier: 5.x
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(happy-dom@21.0.4)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
 
   packages/agent/dsh-web-access:
     dependencies:
@@ -1657,31 +1720,25 @@ importers:
       '@morlay/zephyr':
         specifier: workspace:^
         version: link:../../zephyr/zephyr
-    devDependencies:
       '@morlay/zephyr-app':
         specifier: workspace:^
         version: link:../../zephyr/zephyr-app
+    devDependencies:
+      vitest:
+        specifier: 5.x
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(happy-dom@21.0.4)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
 
   packages/agent/dsh-workspace:
     dependencies:
-      '@deepseek-ai/dsh-api-workspace-controller':
-        specifier: workspace:^
-        version: link:../../../vendor/deepseek-harness/packages/api/workspace-controller
       '@deepseek-ai/dsh-api-workspace-files':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/api/workspace-files
       '@deepseek-ai/dsh-client-ui-sidebar-files':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/client/ui-sidebar-files
-      '@deepseek-ai/dsh-host-directory-picker':
-        specifier: workspace:^
-        version: link:../../../vendor/deepseek-harness/packages/host/directory-picker
       '@deepseek-ai/dsh-host-directory-picker-native':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/host/directory-picker-native
-      '@deepseek-ai/dsh-workspace':
-        specifier: workspace:^
-        version: link:../../../vendor/deepseek-harness/packages/workspace/workspace
       '@morlay/dsh-fs':
         specifier: workspace:^
         version: link:../dsh-fs
@@ -1703,6 +1760,19 @@ importers:
       '@morlay/zephyr-app':
         specifier: workspace:^
         version: link:../../zephyr/zephyr-app
+    devDependencies:
+      '@deepseek-ai/dsh-api-workspace-controller':
+        specifier: workspace:^
+        version: link:../../../vendor/deepseek-harness/packages/api/workspace-controller
+      '@deepseek-ai/dsh-host-directory-picker':
+        specifier: workspace:^
+        version: link:../../../vendor/deepseek-harness/packages/host/directory-picker
+      '@deepseek-ai/dsh-workspace':
+        specifier: workspace:^
+        version: link:../../../vendor/deepseek-harness/packages/workspace/workspace
+      vitest:
+        specifier: 5.x
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(happy-dom@21.0.4)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
 
   packages/boot/dsh-oxc-node:
     dependencies:
@@ -1727,6 +1797,10 @@ importers:
       '@morlay/zephyr-app':
         specifier: workspace:^
         version: link:../../zephyr/zephyr-app
+    devDependencies:
+      vitest:
+        specifier: 5.x
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(happy-dom@21.0.4)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
 
   packages/dsh-bundle/dsh-agent-use-profile:
     dependencies:
@@ -1786,7 +1860,7 @@ importers:
         version: link:../zephyr-desktop-shell
       electron:
         specifier: 'catalog:'
-        version: 45.5.0(supports-color@9.4.0)
+        version: 45.6.0(supports-color@9.4.0)
       electron-builder:
         specifier: 'catalog:'
         version: 26.18.0(electron-builder-squirrel-windows@26.18.0)(supports-color@9.4.0)
@@ -1797,6 +1871,9 @@ importers:
       '@types/node':
         specifier: ^26.5.0
         version: 26.6.11
+      vitest:
+        specifier: 5.x
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(happy-dom@21.0.4)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
 
   packages/zephyr-desktop/zephyr-desktop-panel:
     dependencies:
@@ -1813,6 +1890,9 @@ importers:
       '@testing-library/react':
         specifier: ^16.3.3
         version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      vitest:
+        specifier: 5.x
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(happy-dom@21.0.4)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
 
   packages/zephyr-desktop/zephyr-desktop-shell:
     dependencies:
@@ -1827,7 +1907,7 @@ importers:
         version: link:../../zephyr/zephyr
       electron:
         specifier: 'catalog:'
-        version: 45.5.0(supports-color@9.4.0)
+        version: 45.6.0(supports-color@9.4.0)
     devDependencies:
       '@morlay/zephyr-cli':
         specifier: workspace:^
@@ -1835,6 +1915,9 @@ importers:
       '@types/node':
         specifier: ^26.5.0
         version: 26.6.11
+      vitest:
+        specifier: 5.x
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(happy-dom@21.0.4)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
 
   packages/zephyr/zephyr:
     devDependencies:
@@ -1895,37 +1978,55 @@ importers:
       '@deepseek-ai/dsh-client-ui-theme':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/client/ui-theme
+      '@deepseek-ai/dsh-credentials':
+        specifier: workspace:^
+        version: link:../../../vendor/deepseek-harness/packages/credentials/credentials
       '@deepseek-ai/dsh-home-paths':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/util/home-paths
       '@deepseek-ai/dsh-scope':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/core/scope
-      '@deepseek-ai/dsh-typert-registry':
-        specifier: workspace:^
-        version: link:../../../vendor/deepseek-harness/packages/typert/registry
-      '@morlay/zephyr':
-        specifier: workspace:^
-        version: link:../zephyr
-      react:
-        specifier: ^19.3.1
-        version: 19.3.1
-      smol-toml:
-        specifier: 'catalog:'
-        version: 1.9.1
-    devDependencies:
-      '@deepseek-ai/dsh-credentials':
-        specifier: workspace:^
-        version: link:../../../vendor/deepseek-harness/packages/credentials/credentials
       '@deepseek-ai/dsh-settings':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/settings/settings
       '@deepseek-ai/dsh-typert-protocol':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/typert/protocol
+      '@deepseek-ai/dsh-typert-registry':
+        specifier: workspace:^
+        version: link:../../../vendor/deepseek-harness/packages/typert/registry
+      '@morlay/zephyr':
+        specifier: workspace:^
+        version: link:../zephyr
+      '@opentelemetry/api':
+        specifier: ^1.10.0
+        version: 1.10.0
+      '@opentelemetry/api-logs':
+        specifier: ^0.222.0
+        version: 0.222.0
+      '@opentelemetry/core':
+        specifier: ^2.11.0
+        version: 2.11.0(@opentelemetry/api@1.10.0)
+      '@opentelemetry/resources':
+        specifier: ^2.11.0
+        version: 2.11.0(@opentelemetry/api@1.10.0)
+      '@opentelemetry/sdk-logs':
+        specifier: ^0.222.0
+        version: 0.222.0(@opentelemetry/api@1.10.0)
+      smol-toml:
+        specifier: 'catalog:'
+        version: 1.9.1
+    devDependencies:
       '@types/node':
         specifier: ^26.5.0
         version: 26.6.11
+      react:
+        specifier: ^19.3.1
+        version: 19.3.1
+      react-dom:
+        specifier: ^19.3.1
+        version: 19.3.1(react@19.3.1)
       vitest:
         specifier: 5.x
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(happy-dom@21.0.4)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
@@ -1951,6 +2052,9 @@ importers:
       vite:
         specifier: ^8.3.1
         version: 8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)
+      vitest:
+        specifier: 5.x
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(happy-dom@21.0.4)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
 
   packages/zephyr/zephyr-dev:
     dependencies:
@@ -1976,6 +2080,9 @@ importers:
       '@types/node':
         specifier: ^26.5.0
         version: 26.6.11
+      vitest:
+        specifier: 5.x
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(happy-dom@21.0.4)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
 
   packages/zephyr/zephyr-rdb:
     dependencies:
@@ -1998,6 +2105,9 @@ importers:
       '@types/pg-cursor':
         specifier: 'catalog:'
         version: 2.7.2
+      vitest:
+        specifier: 5.x
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(happy-dom@21.0.4)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
 
   packages/zephyr/zephyr-ui:
     dependencies:
@@ -2010,9 +2120,15 @@ importers:
       '@deepseek-ai/dsh-util-text-search':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/util/text-search
+      '@deepseek-ai/schemastery':
+        specifier: workspace:^
+        version: link:../../../vendor/deepseek-harness/vendor/schemastery
       '@morlay/zephyr':
         specifier: workspace:^
         version: link:../zephyr
+      '@morlay/zephyr-app':
+        specifier: workspace:^
+        version: link:../zephyr-app
       mdast-util-from-markdown:
         specifier: ^2.0.3
         version: 2.1.0(supports-color@9.4.0)
@@ -2047,15 +2163,15 @@ importers:
       '@deepseek-ai/dsh-client-ui-slots':
         specifier: workspace:^
         version: link:../../../vendor/deepseek-harness/packages/client/ui-slots
-      '@deepseek-ai/schemastery':
-        specifier: workspace:^
-        version: link:../../../vendor/deepseek-harness/vendor/schemastery
       '@testing-library/react':
         specifier: ^16.3.3
         version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@types/mdast':
         specifier: 'catalog:'
         version: 4.0.4
+      vitest:
+        specifier: 5.x
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(happy-dom@21.0.4)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
 
   vendor/deepseek-harness/native/system: {}
 
@@ -19029,8 +19145,8 @@ packages:
     resolution: {integrity: sha512-bO3y10YikuUwUuDUQRM4KfwNkKhnpVO7IPdbsrejwN9/AABJzzTQ4GeHwyzNSrVO+tEH3/Np255a3sVZpZDjvg==}
     engines: {node: '>=8.0.0'}
 
-  electron@45.5.0:
-    resolution: {integrity: sha512-rBQ0Czu1Qrtrs6Fygq7Qtfcgkhpt79SylMkaFb1AhtXItdxh0Wq3ERQoPfBYECYf+FxptAiXKCZ7p+H/39CWIA==}
+  electron@45.6.0:
+    resolution: {integrity: sha512-VdYIieKa8Ym/xH5PSaxguULWw1UA8MI9/EJO3h7H/JkUMNKAPhHoeEj4E/qEleexDBADoyhLcvpJ/KKdZ0LBBg==}
     engines: {node: '>= 22.12.0'}
     hasBin: true
 
@@ -19190,10 +19306,6 @@ packages:
 
   extend@3.0.2:
     resolution: {integrity: sha512-fjquC59cD7CyW6urNXK0FBufkZcoiGG80wTuPujX590cB5Ttln20E2UB4S/WARVqhXffZl2LNgS+gQdPIIim/g==}
-
-  fake-indexeddb@6.2.8:
-    resolution: {integrity: sha512-mpVW/HLUqwKXJ6F/s0hMgdK1eQfM4ncTHDioNGHWL0WKV3VcZCoZq1NKgboBbAge07aRCO7L48yziKssL59XEQ==}
-    engines: {node: '>=18'}
 
   fast-csv@4.3.6:
     resolution: {integrity: sha512-2RNSpuwwsJGP0frGsOmTb9oUF+VkFSM4SyLTDgwf2ciHWTarN0lQTC+F2f/t5J9QjW+c65VFIAAu85GsvMIusw==}
@@ -24987,7 +25099,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  electron@45.5.0(supports-color@9.4.0):
+  electron@45.6.0(supports-color@9.4.0):
     dependencies:
       '@electron-internal/extract-zip': 1.0.10
       '@electron/get': 5.1.0(supports-color@9.4.0)
@@ -25252,8 +25364,6 @@ snapshots:
       - supports-color
 
   extend@3.0.2: {}
-
-  fake-indexeddb@6.2.8: {}
 
   fast-csv@4.3.6:
     dependencies:
