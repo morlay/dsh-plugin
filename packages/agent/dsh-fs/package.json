@@ -31,10 +31,12 @@
     "prepublishOnly": "pnpm exec devkit build --filter @morlay/dsh-fs"
   },
   "dependencies": {
-    "@morlay/zephyr": "workspace:^"
+    "@morlay/zephyr": "workspace:^",
+    "@morlay/zephyr-app": "workspace:^"
   },
   "devDependencies": {
-    "@morlay/zephyr-app": "workspace:^"
+    "@deepseek-ai/dsh-fs-local": "workspace:^",
+    "vitest": "5.x"
   },
   "peerDependencies": {
     "@deepseek-ai/dsh-fs": "workspace:^",

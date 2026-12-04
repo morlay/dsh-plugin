@@ -11,4 +11,5 @@ export type {
   FsWriteIntent,
   FsWriteOutcome,
 } from "@deepseek-ai/dsh-fs";
-export { FsVersion } from "@deepseek-ai/dsh-fs";
+/** 版本品牌（**类型**）：铸造函数 `FsVersion(…)` 在包根，前端只要类型。 */
+export type { FsVersion } from "@deepseek-ai/dsh-fs";
