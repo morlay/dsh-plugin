@@ -22,7 +22,20 @@
     "skipLibCheck": true,
     "emitDeclarationOnly": true,
     "noEmit": false,
-    "outDir": "target/dts"
+    "outDir": "target/dts",
+    "rootDir": "./",
+    // 声明生成要能把推断类型**写成具名引用**。pnpm 布局下有两处会解析到**嵌套**那一份（不该被写进声明），
+    // TS 于是报 TS2883「inferred type cannot be named」：指回仓库里唯一那份源码，名字才可达。
+    "paths": {
+      // 上游 schema 的推断类型里含 cosmokit 的 `Dict`，却解析到
+      // `llm/llm-deepseek-account/node_modules/@deepseek-ai/cosmokit`（嵌套副本）。
+      "@deepseek-ai/cosmokit": ["./vendor/deepseek-harness/vendor/cosmokit/src/index.ts"],
+      // `dsh-permission` 的装配函数推断类型里含 `PresetSpec["sandbox"]`（上游 `SandboxMode`），
+      // 解析到 `packages/agent/dsh-sandbox/node_modules/@deepseek-ai/dsh-sandbox`（嵌套副本）。
+      "@deepseek-ai/dsh-sandbox": [
+        "./vendor/deepseek-harness/packages/sandbox/sandbox/src/index.ts"
+      ]
+    }
   },
   // `**/*` 默认不进点目录：技能自带的执行器（`.agents/skills/**`）要显式加进来，否则它们没有类型面。
   "include": ["**/*", ".agents/skills/**/*.ts"],

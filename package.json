@@ -19,7 +19,6 @@
     "@types/node": "^26.6.11",
     "@types/react": "catalog:",
     "@types/react-dom": "catalog:",
-    "fake-indexeddb": "catalog:",
     "happy-dom": "catalog:",
     "oxc-parser": "^0.161.0",
     "oxfmt": "catalog:",

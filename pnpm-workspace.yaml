@@ -49,7 +49,7 @@ nodeOptions: "--import @oxc-node/core/register"
 # `--config.@morlay:registry=<url>` 逐次覆盖（见 devpackages/devkit/src/release/publish.ts）。
 registries:
   http://127.0.0.1:7677/:
-    scopes: ["@morlay"]
+    scopes: [ "@morlay" ]
 
 allowBuilds:
   "@deepseek-ai/dsh-subprocess-local": true
@@ -84,19 +84,6 @@ patchedDependencies:
 catalogPrune: true
 
 catalog:
-  "@deepseek-ai/dsh-api-settings-controller": "*"
-  "@deepseek-ai/dsh-client-ui-approval": "*"
-  "@deepseek-ai/dsh-client-ui-deliverables": "*"
-  "@deepseek-ai/dsh-client-ui-model-selection": "*"
-  "@deepseek-ai/dsh-client-ui-permission-presets": "*"
-  "@deepseek-ai/dsh-client-ui-settings": "*"
-  "@deepseek-ai/dsh-client-ui-settings-general": "*"
-  "@deepseek-ai/dsh-client-ui-settings-models": "*"
-  "@deepseek-ai/dsh-client-ui-theme": "*"
-  "@deepseek-ai/dsh-client-ui-user-questions": "*"
-  "@deepseek-ai/dsh-session-title": "*"
-  "@deepseek-ai/dsh-session-title-first-prompt-llm": "*"
-  "@deepseek-ai/dsh-workspace-changes": "*"
   "@oxc-node/core": ^1.0.3
   "@oxc-project/runtime": ^0.161.0
   "@types/mdast": ^4.0.4
@@ -104,9 +91,8 @@ catalog:
   "@types/pg-cursor": ^2.7.2
   "@types/react": ~19.3.3
   "@types/react-dom": ~19.3.0
-  electron: ">=45.5.0"
+  electron: ">=45.6.0"
   electron-builder: ">=26.18.0"
-  fake-indexeddb: ^6.2.8
   happy-dom: ^21.0.4
   mdast-util-gfm: ^3.1.0
   micromark-extension-gfm: ^3.0.0

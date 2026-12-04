@@ -14,10 +14,6 @@ Object.defineProperty(Object.getPrototypeOf(document), "compatMode", {
   get: () => "CSS1Compat",
   configurable: true,
 });
-// happy-dom **没实现** `indexedDB`，而 `storage-shim` 的落盘路径（`installStorageShim`）要它——不补的话
-// 那条路径在测试里走「indexedDB 不可用」的兜底分支，等于**零覆盖**（产品跑的正是落盘那条）。
-// 补的是 `fake-indexeddb`：**完整的 IDB 实现**，只是存储落在内存——换存储，不换语义，不是替身。
-import "fake-indexeddb/auto";
 
 // UI 用例**不打真网络**：给一个立刻以 503 结算的 `fetch`。
 //
