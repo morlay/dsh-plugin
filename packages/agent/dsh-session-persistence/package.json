@@ -37,10 +37,12 @@
   },
   "dependencies": {
     "@morlay/dsh-session": "workspace:^",
-    "@morlay/zephyr": "workspace:^"
+    "@morlay/zephyr": "workspace:^",
+    "@morlay/zephyr-app": "workspace:^"
   },
   "devDependencies": {
-    "@morlay/zephyr-app": "workspace:^"
+    "@deepseek-ai/dsh-session-persistence": "workspace:^",
+    "vitest": "5.x"
   },
   "peerDependencies": {
     "@deepseek-ai/dsh-session-persistence": "workspace:^",

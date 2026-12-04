@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { inject, Injectable, rootContextKey, type Context } from "@morlay/zephyr";
 import { fromCordis } from "@morlay/zephyr/compat";
 import { AppEnv, type AppEnvValues } from "@morlay/zephyr-app";
-import { SessionPersistence } from "./contract/session-persistence.contract.ts";
+import { SessionPersistence } from "@morlay/dsh-session-persistence/contract";
 
 @Injectable()
 export class SessionPersistenceDefault extends fromCordis(SessionPersistence, JsonlPlugin) {

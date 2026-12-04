@@ -14,10 +14,112 @@ import {
   SessionPersistenceNotFoundError,
   SessionReadOnlyError,
   type SessionHandle,
-  type SessionPersistence,
 } from "@deepseek-ai/dsh-session-persistence";
+import type { SessionPersistence } from "@morlay/dsh-session-persistence/contract";
 import { meta, oneTurnLog, secondTurn } from "@morlay/dsh-session/testing";
 
+/**
+ * 一条事件的**信封**（`type` 是任意字符串：词表校验归存储层，这几条用例验的正是它被拒）。
+ */
+interface EventEnvelope {
+  readonly type: string;
+  readonly seq: SessionSeq;
+  readonly time: number;
+  readonly data: unknown;
+}
+
+/**
+ * 造一批**故意不合规**的事件：信封四格按真类型构造，不合规的是数据面（不可序列化 / 类型不在词表）。
+ *
+ * 为什么需要它：这几条用例要喂的就是「存储层必须拒绝的东西」——信封判据查四格在不在，
+ * 数据面的不合规由被测代码拒绝（`losslessly JSON-serializable` / `SessionFormatUnsupportedError`）。
+ * @param entries - 信封与数据。
+ * @returns 事件数组。
+ * @throws 信封字段不齐（用例写错了形状）。
+ */
+function invalidLogOf(entries: readonly EventEnvelope[]): SessionEvent[] {
+  return entries.map((entry) => unknownEventOf(entry));
+}
+
+/**
+ * 信封 → 事件（判据：四格齐，且 `type` 与 `data` 都在）。
+ * @param entry - 信封。
+ * @returns 同一条事件（按 `SessionEvent` 看）。
+ * @throws 信封不完整。
+ */
+function unknownEventOf(entry: EventEnvelope): SessionEvent {
+  if (!isEventEnvelope(entry)) throw new TypeError("[spec] 事件信封缺 type / seq / time / data");
+  return eventOf(entry);
+}
+
+/**
+ * 判据：信封四格在（`type` 是非空字符串、`time` 是数字、`seq` 与 `data` 都有）。
+ * @param value - 候选信封。
+ * @returns 是不是完整信封。
+ */
+function isEventEnvelope(value: unknown): value is EventEnvelope {
+  if (typeof value !== "object" || value === null) return false;
+  const type = Reflect.get(value, "type");
+  const time = Reflect.get(value, "time");
+  return (
+    typeof type === "string" &&
+    type !== "" &&
+    typeof time === "number" &&
+    Reflect.get(value, "seq") !== undefined &&
+    "data" in value
+  );
+}
+
+/**
+ * 信封 → `SessionEvent`（同一份数据的窄形状：词表校验归存储层）。
+ * @param entry - 已判过的信封。
+ * @returns 同一条事件。
+ */
+function eventOf(entry: EventEnvelope): SessionEvent {
+  if (!isSessionEventShape(entry)) throw new TypeError("[spec] 信封不能当 SessionEvent 用");
+  return entry;
+}
+
+/**
+ * 判据：信封能按 `SessionEvent` 看（`EventEnvelope` 是它的子集：`seq` / `data` 的品牌与配对只有编译期）。
+ * @param value - 已判过的信封。
+ * @returns 能不能当事件用。
+ */
+function isSessionEventShape(value: EventEnvelope): value is SessionEvent {
+  return isEventEnvelope(value);
+}
+
+/**
+ * 取被拒的那一格（`Promise.allSettled` 的结果：用例期望恰好一条被拒）。
+ * @param value - 结果项。
+ * @returns 被拒结果。
+ * @throws 它不是被拒结果（用例前提不成立）。
+ */
+function rejectedResultOf(value: PromiseSettledResult<unknown> | undefined): PromiseRejectedResult {
+  if (value?.status !== "rejected") throw new Error("[spec] 期望一条被拒的结果");
+  return value;
+}
+
+/**
+ * 取成功的那一格（`Promise.allSettled` 的结果：用例期望恰好一条成功）。
+ * @param value - 结果项。
+ * @returns 成功结果（值是一个句柄）。
+ * @throws 它不是成功结果。
+ */
+function fulfilledHandleOf(
+  value: PromiseSettledResult<SessionHandle> | undefined,
+): PromiseFulfilledResult<SessionHandle> {
+  if (value?.status !== "fulfilled") throw new Error("[spec] 期望一条成功的结果");
+  return value;
+}
+/**
+ * 一份装配好的后端：给套件一个持久化面，加一个收尾。
+ *
+ * `persistence` 的**类型是本层那份投影契约**（`../contract/session-persistence.contract.ts`），不是上游类：
+ * 这份套件的用途就是「下游给一个造 backend 的回调就能跑上游那 20 条语义」，所以它收的必须是**下游能实现的
+ * 类型**。上游那个类是 cordis `Service`（构造即注册），替换实现不会（也不该）继承它；成员面由契约上的
+ * `AssertCoveredStrict<UpstreamPersistence, SessionPersistence>` 逐条守住，套件里读到的方法都在其中。
+ */
 export interface ContractBackendInstance {
   persistence: SessionPersistence;
   dispose: () => Promise<void>;
@@ -99,10 +201,8 @@ export function runPersistenceContract(name: string, make: () => Promise<Contrac
         const losers = results.filter((r) => r.status === "rejected");
         expect(winners).toHaveLength(1);
         expect(losers).toHaveLength(1);
-        expect((losers[0] as PromiseRejectedResult).reason).toBeInstanceOf(
-          SessionAlreadyExistsError,
-        );
-        await (winners[0] as PromiseFulfilledResult<SessionHandle>).value.close();
+        expect(rejectedResultOf(losers[0]).reason).toBeInstanceOf(SessionAlreadyExistsError);
+        await fulfilledHandleOf(winners[0]).value.close();
       } finally {
         await dispose();
       }
@@ -392,14 +492,7 @@ export function runPersistenceContract(name: string, make: () => Promise<Contrac
         const m = meta("non-json");
         const handle = await persistence.create(m);
         const bad = (extra: unknown): SessionEvent[] =>
-          [
-            {
-              type: "turn/start",
-              seq: SessionSeq(0),
-              time: 1,
-              data: { turn: 1, extra },
-            },
-          ] as unknown as SessionEvent[];
+          invalidLogOf([{ type: "turn/start", seq: SessionSeq(0), time: 1, data: { turn: 1, extra } }]);
         await expect(handle.append(bad(1n))).rejects.toThrow(TypeError);
         await expect(handle.append(bad(1n))).rejects.toThrow(/losslessly JSON-serializable/);
         await expect(handle.append(bad(undefined))).rejects.toThrow(/losslessly JSON-serializable/);
@@ -420,9 +513,11 @@ export function runPersistenceContract(name: string, make: () => Promise<Contrac
         await handle.append(oneTurnLog());
 
         await expect(
-          handle.append([
-            { type: "mystery/event", seq: SessionSeq(6), time: 7, data: { payload: true } },
-          ] as unknown as SessionEvent[]),
+          handle.append(
+            invalidLogOf([
+              { type: "mystery/event", seq: SessionSeq(6), time: 7, data: { payload: true } },
+            ]),
+          ),
         ).rejects.toBeInstanceOf(SessionFormatUnsupportedError);
         await handle.close();
 
@@ -435,14 +530,16 @@ export function runPersistenceContract(name: string, make: () => Promise<Contrac
         }
         const writer = await persistence.open(m.id, "write");
         try {
-          await writer.append([
-            {
-              type: "turn/end",
-              seq: SessionSeq(6),
-              time: 7,
-              data: { turn: 2, reason: { kind: "completed" } },
-            },
-          ] as unknown as SessionEvent[]);
+          await writer.append(
+            invalidLogOf([
+              {
+                type: "turn/end",
+                seq: SessionSeq(6),
+                time: 7,
+                data: { turn: 2, reason: { kind: "completed" } },
+              },
+            ]),
+          );
         } finally {
           await writer.close();
         }
