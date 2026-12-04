@@ -13,7 +13,8 @@
 // 前提（本仓的装配事实）：会话存储是根上的一行。若哪天它变成 agent-scoped，这条补发会与上游自己的派发
 // 重复——那时应当删掉本行（判据见上面那份债记录里的两条用例）。
 import { inject, Injectable, Logger, type Context, type OnInit } from "@morlay/zephyr";
-import { scopeOf, scopeTarget, type Agent } from "@morlay/dsh-agent/contract";
+import { type Agent } from "@morlay/dsh-agent/contract";
+import { scopeOf, scopeTarget } from "@morlay/dsh-agent";
 
 /** 上游 `events.dispatch` 解析出来的一条监听器（已绑定它的 `this`）。 */
 type SessionListener = (session: object, event: unknown) => unknown;
@@ -36,7 +37,71 @@ interface Target {
  * 本仓没有对 cordis 的运行期依赖，所以**不 import 它**：从上游自己的 carrier 上取一次
  * （`scopeTarget` 的产物恰好带这个符号）。取不到就整条不装——宁可保留上游行为，也不双触发。
  */
-const FILTER = Object.getOwnPropertySymbols(scopeTarget({} as object, undefined))[0];
+const FILTER = Object.getOwnPropertySymbols(scopeTarget({}, undefined))[0];
+
+/**
+ * 判一个值可调用（`typeof === "function"` 的收窄：`Function` 交不出调用签名）。
+ * @param value - 待判的值。
+ * @returns 是不是可调用。
+ */
+function isCallable(value: unknown): value is (...args: unknown[]) => unknown {
+  return typeof value === "function";
+}
+
+/**
+ * 判一个值可当对象用。
+ * @param value - 待判的值。
+ * @returns 是不是对象。
+ */
+function isObjectLike(value: unknown): value is object {
+  return typeof value === "object" && value !== null;
+}
+
+/**
+ * 判一个值是不是 `scopeOf` 收的那种 ctx（类型从那个函数派生，不另引一份上游声明）。
+ *
+ * `scopeOf` 只读 ctx 上的 scope 标记，所以判据就是「是个对象」——这与它的实现同一条假设。
+ * @param value - 待判的值（过滤符号收到的 hook ctx）。
+ * @returns 是不是 `scopeOf` 收的 ctx。
+ */
+function isScopeCtx(value: unknown): value is Parameters<typeof scopeOf>[0] {
+  return typeof value === "object" && value !== null;
+}
+
+/**
+ * 上游 agent ctx → 本行要的两面（`events` 的 `dispatch` 与 `effect`）。
+ * @param ctx - 上游给的那颗 ctx。
+ * @returns 收窄后的面；成员不齐时 `undefined`。
+ */
+function scopeCtxOf(ctx: object): ScopeCtx | undefined {
+  const events: unknown = Reflect.get(ctx, "events");
+  const effect: unknown = Reflect.get(ctx, "effect");
+  if (!isObjectLike(events) || !isCallable(effect)) return undefined;
+  const dispatch: unknown = Reflect.get(events, "dispatch");
+  if (!isCallable(dispatch)) return undefined;
+  return {
+    events: {
+      dispatch: (type, args): readonly SessionListener[] =>
+        listenersOf(dispatch.call(events, type, args)),
+    },
+    effect: (callback) => effect.call(ctx, callback),
+  };
+}
+
+/**
+ * 上游 `dispatch` 给出的监听器列表：逐项判可调用再包成 {@link SessionListener}。
+ * @param value - `dispatch` 的返回值。
+ * @returns 可调用的监听器（形状不对的项丢掉）。
+ */
+function listenersOf(value: unknown): readonly SessionListener[] {
+  if (!Array.isArray(value)) return [];
+  const listeners: SessionListener[] = [];
+  for (const entry of value) {
+    if (!isCallable(entry)) continue;
+    listeners.push((session, event) => entry.apply(undefined, [session, event]));
+  }
+  return listeners;
+}
 
 @Injectable()
 export class AgentSessionEvents implements OnInit {
@@ -55,7 +120,14 @@ export class AgentSessionEvents implements OnInit {
     ctx.on("agent/created", (payload: { readonly agent: Agent }) => {
       const agent = payload.agent;
       // 边界桥：另一头是 cordis 的 Context（`events` / `effect` 不在本仓的 `Context` 面上）。
-      const scopeCtx = agent.ctx as unknown as ScopeCtx;
+      // 按成员判过再收（判不过就整条不装：宁可保留上游行为，也不拿一张假面去派发）。
+      const scopeCtx = scopeCtxOf(agent.ctx);
+      if (scopeCtx === undefined) {
+        this.logger?.warn(
+          "agent-loop: agent ctx 上没有 `events` / `effect`，会话事件不补发到 agent scope（注入会每步重发）",
+        );
+        return;
+      }
       this.targets.set(agent.session, { events: scopeCtx.events, key: scopeOf(agent.ctx) });
       // agent scope 卸载时摘掉这条映射（会话对象可能比它活得久）。
       scopeCtx.effect(() => () => {
@@ -69,7 +141,7 @@ export class AgentSessionEvents implements OnInit {
       const target = this.targets.get(session);
       if (target === undefined) return;
       const carrier = {
-        [FILTER]: (hookCtx: unknown) => scopeOf(hookCtx as never) === target.key,
+        [FILTER]: (hookCtx: unknown) => isScopeCtx(hookCtx) && scopeOf(hookCtx) === target.key,
       };
       // `dispatch` 只解析监听器，调用归调用方（与上游 `collectSessionCallbacks` 同一手法）。
       for (const listener of target.events.dispatch("emit", [

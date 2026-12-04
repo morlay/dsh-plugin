@@ -7,11 +7,63 @@ import { Llm } from "@morlay/dsh-agent/contract";
 import { SessionStore } from "@morlay/dsh-session";
 import { SessionProjectionStore } from "@morlay/dsh-session";
 import { ToolRegistry } from "@morlay/dsh-agent";
-import { AgentLoop } from "./contract/index.ts";
+import { AgentLoop } from "@morlay/dsh-agent-loop/contract";
 import { AgentDirectory } from "@morlay/dsh-agent/contract";
 import { SystemPrompt } from "@morlay/dsh-agent";
 /** 上游 `AgentSetup`：`(agentCtx, agent) => commit | void`（从工厂签名派生，不另引一份上游类型）。 */
 type AgentSetup = NonNullable<Parameters<AgentLoopService["createAgent"]>[1]["setup"]>;
+/** 包装位置：上游实例上这两个方法（`mount()` 的返回值按它们收窄）。 */
+type AgentFactories = Pick<AgentLoopService, "createAgent" | "resume">;
+
+/**
+ * 判 `mount()` 的返回值上有 `createAgent` / `resume` 两个方法位。
+ * @param host - 按方法表判过的上游实例。
+ * @returns 能不能当 {@link AgentFactories} 用。
+ */
+function hasAgentFactories(host: Record<string, unknown>): host is AgentFactories & Record<string, unknown> {
+  return isCallable(host["createAgent"]) && isCallable(host["resume"]);
+}
+/**
+ * 判一个值可调用（`typeof === "function"` 的收窄：`Function` 交不出调用签名）。
+ * @param value - 待判的值。
+ * @returns 是不是可调用。
+ */
+function isCallable(value: unknown): value is (...args: unknown[]) => unknown {
+  return typeof value === "function";
+}
+
+/**
+ * 判 `mount()` 的返回值是不是「方法表」（上游实例：按名字读写成员）。
+ * @param value - `mount()` 的返回值。
+ * @returns 能不能按名字读写成员。
+ */
+function isMethodHost(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * 上游 agent ctx → `ScopedRows.install` 收的那型 ctx。
+ *
+ * 两边运行期是**同一颗 cordis ctx**（本仓 `Context` 只补了成员声明）；判一次 cordis 的读面在不在
+ * （`effect` / `get`），判不过说明装配给的不是 ctx，当场说清。
+ * @param ctx - 上游 `AgentSetup` 给的 agent ctx。
+ * @returns 同一个 ctx，按本仓那型。
+ * @throws 它答不出 cordis 的读面时。
+ */
+function installContextOf(ctx: object): Context {
+  if (!isInstallContext(ctx)) throw new TypeError("[agent-loop] agentCtx 不是 cordis ctx：装 per-agent 行失败");
+  return ctx;
+}
+
+/**
+ * 判一个值能不能当 `ScopedRows.install` 的 ctx 用（类型从那个方法派生：不另抄一份 `Context`）。
+ * @param value - 待判的值。
+ * @returns 是不是 install 收的 ctx。
+ */
+function isInstallContext(value: object): value is Context {
+  return typeof Reflect.get(value, "effect") === "function" && typeof Reflect.get(value, "get") === "function";
+}
+
 @Injectable()
 export class AgentLoopDefault extends fromCordis(AgentLoop, AgentLoopService) {
   agents = inject(AgentDirectory);
@@ -49,13 +101,13 @@ export class AgentLoopDefault extends fromCordis(AgentLoop, AgentLoopService) {
    * 这个 agent 的 scope 里。
    */
   private installAgentRowsOnCreate(mounted: unknown): void {
-    const upstream = mounted as Pick<AgentLoopService, "createAgent" | "resume"> | undefined;
-    if (upstream === undefined) return;
-    const createAgent = upstream.createAgent.bind(upstream);
-    const resume = upstream.resume.bind(upstream);
-    upstream.createAgent = (ownerCtx, options) =>
+    // 上游实例按**方法位**判（`mount()` 的返回值是 `unknown`：判不过就什么都不包，不猜形状）。
+    if (!isMethodHost(mounted) || !hasAgentFactories(mounted)) return;
+    const createAgent = mounted.createAgent.bind(mounted);
+    const resume = mounted.resume.bind(mounted);
+    mounted.createAgent = (ownerCtx, options) =>
       createAgent(ownerCtx, { ...options, setup: this.withAgentRows(options.setup) });
-    upstream.resume = (ownerCtx, options) =>
+    mounted.resume = (ownerCtx, options) =>
       resume(ownerCtx, { ...options, setup: this.withAgentRows(options.setup) });
   }
   /**
@@ -66,8 +118,9 @@ export class AgentLoopDefault extends fromCordis(AgentLoop, AgentLoopService) {
   private withAgentRows(setup: AgentSetup | undefined): AgentSetup {
     return async (agentCtx, agent) => {
       const commit = await setup?.(agentCtx, agent);
-      // 边界收窄一次：上游给的是 cordis ctx，我们的 `Context` 是它的子类型（只补了运行时本来就有的成员）。
-      await this.scopedRows.install(agentCtx as Context);
+      // 边界收窄一次：上游给的是 cordis ctx，`ScopedRows.install` 收的是本仓 `Context`
+      // （运行期同一个对象，本仓那份只补了成员声明）。判过 cordis 的读面再交出去。
+      await this.scopedRows.install(installContextOf(agentCtx));
       return commit;
     };
   }

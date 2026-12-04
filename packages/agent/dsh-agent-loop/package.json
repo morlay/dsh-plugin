@@ -48,10 +48,13 @@
     "@morlay/zephyr-app": "workspace:^"
   },
   "devDependencies": {
+    "@morlay/dsh-subprocess": "workspace:^",
     "@deepseek-ai/cordis-plugin-group": "workspace:^",
     "@deepseek-ai/cordis-plugin-loader": "workspace:^",
+    "@deepseek-ai/dsh-llm": "workspace:^",
     "@morlay/dsh-sandbox": "workspace:^",
-    "@morlay/dsh-shell": "workspace:^"
+    "@morlay/dsh-shell": "workspace:^",
+    "vitest": "5.x"
   },
   "peerDependencies": {
     "@deepseek-ai/dsh-agent": "workspace:^",

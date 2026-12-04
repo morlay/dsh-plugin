@@ -1,5 +1,6 @@
 import { configure, type ProviderList } from "@morlay/zephyr";
 import { SandboxPolicyDefault, provideSandbox } from "@morlay/dsh-sandbox";
+import { provideSubprocess } from "@morlay/dsh-subprocess/server";
 import { provideShell } from "@morlay/dsh-shell/server";
 import { provideWorkingDirectory } from "@morlay/dsh-agent";
 import { provideAgentLoop } from "../agent-loop.provide.ts";
@@ -14,6 +15,7 @@ import { provideAgentLoop } from "../agent-loop.provide.ts";
  */
 export function headlessLoopProviders(options: { readonly workspaceRoot: string }): ProviderList {
   return [
+    ...provideSubprocess(),
     ...provideShell(),
     ...provideSandbox(
       configure(SandboxPolicyDefault, {

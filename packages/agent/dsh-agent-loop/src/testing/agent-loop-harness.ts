@@ -22,7 +22,7 @@ const loopRow = provide(
 export interface LoopTestOptions {
   /** 装上工作目录（要读目录的用例才需要）。 */
   readonly workingDirectory?: boolean;
-  /** 提示词配置（透传给 `SystemPromptDefault`，形状由上游 `Config` 决定）。 */
+  /** 提示词配置（透传给 `SystemPromptDefault`：`configure` 的 patch 面，深可选）。 */
   readonly systemPrompt?: Record<string, unknown>;
   /** 工具面：`native` 或 `ptc`（默认 native）。 */
   readonly tools?: { readonly mode?: "native" | "ptc" };
@@ -42,7 +42,7 @@ export function loopTestProviders(
   const personaLed =
     systemPrompt === undefined
       ? [...provideAgent()]
-      : [...provideAgent(configure(SystemPromptDefault, systemPrompt as never))];
+      : [...provideAgent(configure(SystemPromptDefault, systemPrompt))];
   return [
     ...provideSession(),
     ...provideSessionProjection(),

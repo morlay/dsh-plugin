@@ -15,6 +15,7 @@ import { provideSessionPersistence } from "@morlay/dsh-session-persistence";
 import { AppEnv, RemoteHandlersDefault } from "@morlay/zephyr-app";
 import { bootstrapApplication, configure, type App } from "@morlay/zephyr";
 import { SandboxPolicyDefault, provideSandbox } from "@morlay/dsh-sandbox";
+import { provideSubprocess } from "@morlay/dsh-subprocess/server";
 import { provideShell } from "@morlay/dsh-shell/server";
 import { describe, expect, test, type TestingAppEnv } from "@morlay/zephyr-app/testing";
 import { provideAgentLoop } from "../index.ts";
@@ -44,6 +45,7 @@ async function boot(appEnv: TestingAppEnv): Promise<App> {
       { provide: AppEnv, useValue: appEnv },
       RemoteHandlersDefault,
       ...provideAgent(),
+      ...provideSubprocess(),
       ...provideShell(),
       ...provideSandbox(
         configure(SandboxPolicyDefault, { mode: "workspace-write", workspaceRoot: tmpdir() }),
@@ -53,7 +55,7 @@ async function boot(appEnv: TestingAppEnv): Promise<App> {
       // 探针：声明了 `@AgentScoped()`，装进每个 agent 的 scope，不进应用根。
       AgentProbe,
     ],
-  } as never);
+  });
 }
 
 describe("per-agent 装配的触发点", () => {

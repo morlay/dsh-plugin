@@ -24,7 +24,7 @@ describe("provideAgent", () => {
           RemoteHandlersDefault,
           ...provideAgent(),
         ],
-      } as never);
+      });
       try {
         expect(app.get(AgentDirectory)).toBeDefined();
         expect(app.get(Llm)).toBeDefined();

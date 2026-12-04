@@ -7,7 +7,7 @@
  */
 import { tmpdir } from "node:os";
 import type { UserMessage } from "@morlay/dsh-agent";
-import { MessageId } from "@morlay/dsh-agent";
+import { MessageId } from "@deepseek-ai/dsh-llm";
 import { FakeLlmAdapter } from "@morlay/dsh-agent/testing";
 import { SessionId } from "@morlay/dsh-session/endpoint";
 import { RemoteHandlersDefault } from "@morlay/zephyr-app";
@@ -19,6 +19,7 @@ import { Llm } from "@morlay/dsh-agent";
 import { AgentLoop } from "../contract/index.ts";
 import { provideAgent, provideWorkingDirectory } from "@morlay/dsh-agent";
 import { SandboxPolicyDefault, provideSandbox } from "@morlay/dsh-sandbox";
+import { provideSubprocess } from "@morlay/dsh-subprocess/server";
 import { provideShell } from "@morlay/dsh-shell/server";
 import { provideAgentLoop } from "../index.ts";
 import { provideSessionPersistence } from "@morlay/dsh-session-persistence";
@@ -40,6 +41,7 @@ async function agentApp(appEnv: TestingAppEnv): Promise<{
       { provide: AppEnv, useValue: appEnv },
       RemoteHandlersDefault,
       ...provideAgent(),
+      ...provideSubprocess(),
       ...provideShell(),
       ...provideSandbox(
         configure(SandboxPolicyDefault, { mode: "workspace-write", workspaceRoot: tmpdir() }),
@@ -48,7 +50,7 @@ async function agentApp(appEnv: TestingAppEnv): Promise<{
       // 循环期：本 spec 要真 `AgentLoop`。
       ...provideAgentLoop(),
     ],
-  } as never);
+  });
   const adapter = new FakeLlmAdapter();
   app.get(Llm).registerAdapter(["deepseek-official"], adapter);
   return { app, adapter };
