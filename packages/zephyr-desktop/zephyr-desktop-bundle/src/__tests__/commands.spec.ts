@@ -65,5 +65,5 @@ describe("桌面插件的命令面", () => {
  * @returns 键 → 参数声明。
  */
 function desktopDevParamsOf(): Record<string, unknown> {
-  return new DesktopDevCommand().params as Record<string, unknown>;
+  return new DesktopDevCommand().params;
 }

@@ -51,7 +51,8 @@
     "sharp": "^0.35.4"
   },
   "devDependencies": {
-    "@types/node": "^26.5.0"
+    "@types/node": "^26.5.0",
+    "vitest": "5.x"
   },
   "peerDependencies": {
     "electron": "catalog:",

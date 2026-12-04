@@ -12,6 +12,7 @@ import { readFile, readdir, readlink, realpath, stat } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join, sep } from "node:path";
 import { pathToFileURL } from "node:url";
+import { jsonRecordOf, propertyOf, recordOrEmpty } from "./shape.ts";
 import { CliError } from "@morlay/zephyr-cli";
 
 /** 壳与 loader 必须能从闭包解析的两项（少了装出来的应用起不来）。 */
@@ -181,8 +182,8 @@ async function dependencyNamesOf(manifestPath: string): Promise<readonly string[
   const raw = await readFile(manifestPath, "utf8").catch(() => undefined);
   if (raw === undefined) return [];
   try {
-    const manifest = JSON.parse(raw) as { readonly dependencies?: Record<string, unknown> };
-    return Object.keys(manifest.dependencies ?? {});
+    const manifest = jsonRecordOf(raw, "package.json");
+    return Object.keys(recordOrEmpty(propertyOf(manifest, "dependencies")));
   } catch {
     return [];
   }

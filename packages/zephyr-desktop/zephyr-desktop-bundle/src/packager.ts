@@ -27,6 +27,7 @@ import {
 import { execFile } from "node:child_process";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
+import { callableOf, jsonRecordOf, propertyOf, stringRecordOf } from "./shape.ts";
 import { inject, Injectable, Logger } from "@morlay/zephyr";
 import { appPackageNameOf, CliError } from "@morlay/zephyr-cli";
 import { packagedBootstrap } from "./desktop-dirs.ts";
@@ -78,6 +79,15 @@ export abstract class Packager {
   abstract install(result: PackResult): Promise<string>;
 }
 
+/**
+ * electron-builder 回的产物路径（它声明的是 `string[]`，这里按运行期形状判一次）。
+ * @param outputs - `build()` 的返回值。
+ * @returns 第一个路径，或 `undefined`。
+ */
+function firstOutputOf(outputs: unknown): string | undefined {
+  if (!Array.isArray(outputs)) return undefined;
+  return outputs.find((item: unknown) => typeof item === "string");
+}
 /** 默认实现：deploy 壳 → 叠宿主闭包 → electron-builder。 */
 @Injectable()
 export class PackagerDefault extends Packager {
@@ -90,19 +100,18 @@ export class PackagerDefault extends Packager {
    */
   async pack(config: ElectronBuilderConfig, input: PackInput): Promise<PackResult> {
     await this.assemble(input);
-    const module = (await import("electron-builder").catch(() => undefined)) as
-      | { build?: (options: { config: unknown; dir: boolean }) => Promise<readonly string[]> }
-      | undefined;
-    if (module?.build === undefined) {
+    const module = await import("electron-builder").catch(() => undefined);
+    const build = callableOf(module, "build");
+    if (build === undefined) {
       throw new CliError("没有装 electron-builder：desktop bundle 需要它（peerDependency）。");
     }
     process.chdir(input.appDir);
     const outputs = await this.step(
       input.logFile,
       `electron-builder 归档（asar）→ ${config.directories.output}`,
-      () => module.build?.({ config, dir: true }) ?? Promise.resolve([]),
+      async () => await Promise.resolve(build({ config, dir: true })),
     );
-    const appDir = outputs[0] ?? (await discoverAppDir(config.directories.output));
+    const appDir = firstOutputOf(outputs) ?? (await discoverAppDir(config.directories.output));
     const runtimeDir = join(await resourcesDirOf(appDir), "runtime");
     await this.step(input.logFile, `装宿主产物 → ${runtimeDir}`, () =>
       copyRuntime(input, runtimeDir),
@@ -182,13 +191,11 @@ export class PackagerDefault extends Packager {
       // 算法只有 `desktop-dirs.ts` 一处（壳不自己拼 appData），这里只把源码落到 app 目录。
       await writeFile(join(input.appDir, BOOTSTRAP_FILE), packagedBootstrap(), "utf8");
       const manifestPath = join(input.appDir, "package.json");
-      const manifest = JSON.parse(await readFile(manifestPath, "utf8")) as {
-        main?: string;
-        dependencies?: Record<string, string>;
-      };
+      const manifest = jsonRecordOf(await readFile(manifestPath, "utf8"), "打包用的 package.json");
       // deploy 会把壳的 peer `electron` 装成 dependency，electron-builder 只允许它在 devDependencies。
       // 只改清单：`node_modules/electron` 还要留着给它算版本。
-      if (manifest.dependencies?.electron !== undefined) delete manifest.dependencies.electron;
+      const dependencies = stringRecordOf(propertyOf(manifest, "dependencies"));
+      delete dependencies.electron;
       // **必须连包一起删**：`pnpm deploy` 把壳的 peer `electron` 装进了 `node_modules`，打包后
       // `require("electron")` 会解析到那个 **npm 包**（导出的是可执行文件路径字符串），
       // `electron.app` 于是是 `undefined`（症状：启动即崩 `Cannot read properties of undefined (reading 'setPath')`）。

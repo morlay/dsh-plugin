@@ -5,6 +5,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { jsonRecordOf, stringOf } from "../shape.ts";
 import { inject, Injectable, Logger } from "@morlay/zephyr";
 import {
   BuildSteps,
@@ -30,10 +31,13 @@ import { Packager } from "../packager.ts";
 async function electronVersionOf(): Promise<string> {
   try {
     const entry = import.meta.resolve("electron");
-    const manifest = JSON.parse(
+    const manifest = jsonRecordOf(
       await readFile(join(dirname(fileURLToPath(entry)), "package.json"), "utf8"),
-    ) as { version: string };
-    return manifest.version;
+      "electron/package.json",
+    );
+    const version = stringOf(manifest, "version");
+    if (version === undefined) throw new CliError("electron 的 package.json 里没有 version。");
+    return version;
   } catch {
     throw new CliError("解析不到 electron 的版本：壳的 peer 依赖没装（先 pnpm install）。");
   }

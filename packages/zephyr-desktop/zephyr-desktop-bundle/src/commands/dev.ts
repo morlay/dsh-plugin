@@ -5,6 +5,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdir } from "node:fs/promises";
 import { createRequire } from "node:module";
+import { stringOf } from "../shape.ts";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { inject, Injectable, Logger } from "@morlay/zephyr";
@@ -252,10 +253,14 @@ function explicitUserDataDir(input: CommandInput): string | undefined {
 function resolveElectron(): string {
   const require = createRequire(import.meta.url);
   try {
-    const executable = require("electron") as string;
+    const executable = require("electron");
     // 二进制没下载完时，electron 的 index.js 会给出 `undefined`（或 `.js` 自身）——那会以 Node 身份跑。
+    if (typeof executable !== "string") {
+      throw new CliError("electron 的可执行文件没解析出来：二进制可能没下载完（先 pnpm install）。");
+    }
     return executable;
-  } catch {
+  } catch (error) {
+    if (error instanceof CliError) throw error;
     throw new CliError("没有装 electron：desktop dev 需要它（peerDependency）。");
   }
 }
@@ -281,8 +286,8 @@ function resolveShellMain(): string {
   const require = createRequire(import.meta.url);
   try {
     const manifestPath = require.resolve("@morlay/zephyr-desktop-shell/package.json");
-    const manifest = require(manifestPath) as { main?: string };
-    return join(dirname(manifestPath), manifest.main ?? "dist/main.mjs");
+    const manifest = require(manifestPath);
+    return join(dirname(manifestPath), stringOf(manifest, "main") ?? "dist/main.mjs");
   } catch {
     throw new CliError("没有找到 @morlay/zephyr-desktop-shell：桌面形态需要它。");
   }

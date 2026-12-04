@@ -112,7 +112,7 @@ describe("desktop bundle（装配级）", () => {
     try {
       const code = await command?.run({ params: {}, rest: [], mode });
       expect(code).toBe(0);
-      const packager = app.get(Packager) as FakePackager;
+      const packager = app.get(FakePackager);
       // 构建的三步各一次（前端静态目录 / 运行时闭包 / 生产态装配）= 构建跑了一轮
       expect(steps.calls).toHaveLength(3);
       expect(packager.packs[0]?.appId).toBe("ai.example.demo");
@@ -145,7 +145,7 @@ describe("desktop bundle（装配级）", () => {
     const { app, mode, command } = await mount(resolved);
     try {
       await command?.run({ params: { install: true }, rest: [], mode });
-      const packager = app.get(Packager) as FakePackager;
+      const packager = app.get(FakePackager);
       expect(packager.installs).toHaveLength(1);
     } finally {
       await app.dispose();
