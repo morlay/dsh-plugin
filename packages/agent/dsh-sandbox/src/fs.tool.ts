@@ -4,7 +4,7 @@ import { fromCordis } from "@morlay/zephyr/compat";
 import * as ToolFsPlugin from "@deepseek-ai/dsh-tool-fs";
 import { FileSystem } from "@morlay/dsh-fs";
 import { AgentScoped, SystemPrompt, ToolRegistry, WorkingDirectory } from "@morlay/dsh-agent";
-import { SandboxPolicy } from "./contract/index.ts";
+import { SandboxPolicy } from "@morlay/dsh-sandbox/contract";
 
 @AgentScoped()
 @Injectable()

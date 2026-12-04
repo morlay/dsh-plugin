@@ -35,13 +35,18 @@
     "@morlay/dsh-fs": "workspace:^",
     "@morlay/dsh-session": "workspace:^",
     "@morlay/dsh-shell": "workspace:^",
+    "@morlay/dsh-subprocess": "workspace:^",
     "@morlay/zephyr": "workspace:^",
     "@morlay/zephyr-app": "workspace:^"
   },
   "devDependencies": {
+    "@deepseek-ai/dsh-bash-sandbox": "workspace:^",
+    "@deepseek-ai/dsh-fs-sandbox": "workspace:^",
     "@deepseek-ai/dsh-llm": "workspace:^",
+    "@deepseek-ai/dsh-sandbox-local": "workspace:^",
     "@deepseek-ai/dsh-tool-testkit": "workspace:^",
-    "@deepseek-ai/dsh-tools": "workspace:^"
+    "@deepseek-ai/dsh-tools": "workspace:^",
+    "vitest": "5.x"
   },
   "peerDependencies": {
     "@deepseek-ai/dsh-bash-sandbox": "workspace:^",

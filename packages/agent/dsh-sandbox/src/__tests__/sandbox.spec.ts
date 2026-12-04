@@ -6,15 +6,16 @@
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import SandboxBashExecutor from "@deepseek-ai/dsh-bash-sandbox";
-import SandboxedFileSystem from "@deepseek-ai/dsh-fs-sandbox";
+import { SandboxBashExecutor } from "@deepseek-ai/dsh-bash-sandbox";
+import { SandboxedFileSystem } from "@deepseek-ai/dsh-fs-sandbox";
 import { SandboxPolicyService } from "../index.ts";
-import LocalSandboxProvider from "@deepseek-ai/dsh-sandbox-local";
+import { LocalSandboxProvider } from "@deepseek-ai/dsh-sandbox-local";
 import { FileSystem } from "@morlay/dsh-fs";
 import { Sandbox, provideSandbox } from "../index.ts";
 import { SandboxPolicy, SandboxPolicyDefault } from "../index.ts";
 import { provideSessionProjection } from "@morlay/dsh-session/server";
 import { ShellExecutor } from "@morlay/dsh-shell";
+import { provideSubprocess } from "@morlay/dsh-subprocess/server";
 import { provideShell } from "@morlay/dsh-shell/server";
 import { bootstrapApplication, type App, configure } from "@morlay/zephyr";
 import { describe, expect, test } from "@morlay/zephyr/testing";
@@ -26,6 +27,7 @@ async function boot(): Promise<{ app: App; root: string }> {
   const app = await bootstrapApplication({
     providers: [
       ...provideSessionProjection(),
+      ...provideSubprocess(),
       ...provideShell(),
       ...provideSandbox(
         configure(SandboxPolicyDefault, { mode: "workspace-write", workspaceRoot: root }),

@@ -2,7 +2,7 @@
 import { Injectable, inject, type Context } from "@morlay/zephyr";
 import { fromCordis } from "@morlay/zephyr/compat";
 import * as ToolFsSearchPlugin from "@deepseek-ai/dsh-tool-fs-search";
-import { Subprocess } from "@morlay/dsh-shell";
+import { Subprocess } from "@morlay/dsh-subprocess/contract";
 import {
   AgentScoped,
   SystemPrompt as SystemPromptContract,

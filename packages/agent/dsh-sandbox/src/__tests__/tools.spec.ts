@@ -13,11 +13,12 @@ import { join } from "node:path";
 import { ToolRegistrations, ToolRegistry } from "@morlay/dsh-agent";
 // 上游 native 根注册表（class 从 `./src/*` 出口取：包根只转类型）。测试直接装它，不牵 `dsh-agent-loop` 那条依赖边。
 import { NativeToolRegistry } from "@deepseek-ai/dsh-tools/src/native-registry.ts";
-import { projectToolSchema } from "@morlay/dsh-agent/contract";
+import { projectToolSchema } from "@morlay/dsh-agent";
 import { AgentDirectoryDefault, ToolRegistrationsDefault } from "@morlay/dsh-agent";
 import { provideFsTools } from "../fs-tools.provide.ts";
 import { provideSandbox, SandboxPolicyDefault } from "@morlay/dsh-sandbox";
 import { provideSession, provideSessionProjection } from "@morlay/dsh-session/server";
+import { provideSubprocess } from "@morlay/dsh-subprocess/server";
 import { provideShell } from "@morlay/dsh-shell/server";
 
 import { LlmDefault, SystemPromptDefault, ToolRegistryDefault } from "@morlay/dsh-agent";
@@ -47,6 +48,7 @@ async function boot(): Promise<{ app: App; root: string }> {
       ToolRegistryDefault,
       ToolRegistrationsDefault,
       AgentDirectoryDefault,
+      ...provideSubprocess(),
       ...provideShell(),
       ...provideSandbox(
         configure(SandboxPolicyDefault, { mode: "workspace-write", workspaceRoot: root }),
@@ -58,7 +60,7 @@ async function boot(): Promise<{ app: App; root: string }> {
       ...provideFsTools(),
     ],
     timeoutMs: 30_000,
-  } as never);
+  });
   onTestFinished(() => app.dispose().catch(() => {}));
   // 上游 alpha.3 起 `ctx.tools.execute()` 只跑**选中的根注册表**的条目：没有根就是
   // `TOOL_REGISTRY_UNAVAILABLE`。这条用例走真执行路径，所以根得装上（native 根把各作用域的注册项
@@ -69,9 +71,33 @@ async function boot(): Promise<{ app: App; root: string }> {
 
 /** 把 per-agent 的行装进一个 agent scope，返回那个 scope（工具在这一层才登记）。 */
 async function installAgentRows(app: App): Promise<Context> {
-  const scope = (app.ctx as unknown as Context).extend();
+  const scope = zephyrContextOf(app.ctx).extend();
   await app.get(AgentScopedRows).install(scope);
   return scope;
+}
+
+/**
+ * 把 `App.ctx` 交成本仓的 `Context` 面。
+ *
+ * `App.ctx` 是上游 `cordis/src/context.ts` 那份声明，本仓 `Context` 是包根那份——同一个运行期对象、
+ * 两份类型面（cordis 的方法混入与 `logger` / `reflect` 只在后者上声明得全）。判据照装配入口同一口径
+ * （`bootstrap.ts` 的 `isCordisContextFace`）：装行、注册服务、派发事件要用的方法都在。
+ * @param value - `app.ctx`。
+ * @returns 同一个 ctx 的完整面。
+ * @throws Error 缺成员时抛。
+ */
+function zephyrContextOf(value: unknown): Context {
+  if (isZephyrContext(value)) return value;
+  throw new Error(
+    "sandbox spec：app.ctx 缺 cordis 的 ctx 面（plugin / effect / get / provide / on / emit）",
+  );
+}
+
+function isZephyrContext(value: unknown): value is Context {
+  if (typeof value !== "object" || value === null) return false;
+  return ["plugin", "effect", "get", "provide", "on", "emit"].every(
+    (name) => typeof Reflect.get(value, name) === "function",
+  );
 }
 
 describe("env-tool 域", () => {
