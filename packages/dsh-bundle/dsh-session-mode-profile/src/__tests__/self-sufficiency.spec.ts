@@ -37,16 +37,25 @@ const UPSTREAM_CLIENT_SERVICES = [
 function selfProvidedNames(providers: readonly unknown[]): string[] {
   const names: string[] = [];
   for (const entry of providers) {
-    const impl =
-      typeof entry === "function" ? entry : (entry as { provide?: unknown } | null)?.provide;
+    const impl = typeof entry === "function" ? entry : provideOf(entry);
     if (typeof impl !== "function") continue;
     try {
-      names.push(tokenMetaOf(impl as never).name);
+      names.push(tokenMetaOf(impl).name);
     } catch {
       // 没有令牌元数据的条目（值 / 工厂条目）不产生服务名。
     }
   }
   return names;
+}
+
+/**
+ * 一条清单条目上的实现类（类条目本身就是它；值 / 工厂条目在 `provide` 上）。
+ * @param entry - `clientProviders()` 里的一条。
+ * @returns 实现类，没有则 `undefined`。
+ */
+function provideOf(entry: unknown): unknown {
+  if (typeof entry !== "object" || entry === null || !("provide" in entry)) return undefined;
+  return entry.provide;
 }
 
 describe("session-mode 的 client 清单", () => {

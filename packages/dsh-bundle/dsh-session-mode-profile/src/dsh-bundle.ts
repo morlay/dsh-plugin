@@ -1,8 +1,19 @@
 import { dshHomePath } from "@deepseek-ai/dsh-home-paths";
 import { ToolRegistrationsDefault } from "@morlay/dsh-agent";
-import { bootstrapApplication, configure, type Context, type ProviderEntry } from "@morlay/zephyr";
+import {
+  bootstrapApplication,
+  configure,
+  type BootstrapOptions,
+  type Context,
+  type ProviderEntry,
+} from "@morlay/zephyr";
 import { provideSessionMode, provideSessionModeEndpoints } from "@morlay/session-mode";
-import { AppEnvDefault, provideAppEnv, RemoteHandlersDefault } from "@morlay/zephyr-app";
+import {
+  AppEnvDefault,
+  provideAppEnv,
+  provideRemoteGroups,
+  RemoteHandlersDefault,
+} from "@morlay/zephyr-app";
 
 /**
  * 本 bundle 装的行清单。
@@ -15,6 +26,9 @@ export const providers = (): readonly ProviderEntry[] => [
   // 部署参数是 dsh 的 home（DSH_HOME）：值由装配层给，AppEnv 自己不去读环境变量。
   ...provideAppEnv(configure(AppEnvDefault, { dataDir: dshHomePath(), profileDir: dshHomePath() })),
   RemoteHandlersDefault,
+  // remote 组的装载入口（紧跟路由表）：`provideSessionModeEndpoints()` 的 `sessionMode/*`
+  // 声明的 descriptor 由它 `$mount`，执行面也由它注册。
+  ...provideRemoteGroups(),
   // 注册项读口同样是我们的适配行（能力层的 ToolRegistrationsDefault，读上游 tools 契约背后那一面）：
   // 本 bundle 的 SessionScope / ToolGuidance / per-agent 行都注入它，dsh 的 profile 里没人装它。
   ToolRegistrationsDefault,
@@ -44,10 +58,37 @@ export const inject: readonly string[] = [
 export async function apply(ctx: Context): Promise<() => Promise<void>> {
   // 多行装配：行与行之间的服务互相可见（令牌表 + 依赖序），并且挂在宿主传入的 ctx 上——
   // dispose 只拆本次装配，不销毁宿主的 ctx。
-  const app = await bootstrapApplication({ providers: providers(), ctx: ctx as never });
+  const app = await bootstrapApplication({ providers: providers(), ctx: bootstrapContextOf(ctx) });
   return async () => {
     await app.dispose();
   };
+}
+
+/** `bootstrapApplication` 要的那一面（上游 `context.ts` 的 `Context`）。 */
+type BootstrapContext = NonNullable<BootstrapOptions["ctx"]>;
+
+/**
+ * 宿主交进来的 ctx 就是 cordis 的根 ctx。
+ *
+ * `bootstrapApplication` 收的是上游 `context.ts` 的面（`BootstrapOptions["ctx"]`），而本仓的类型面是
+ * `@morlay/zephyr` 的 `Context`——同一个运行期对象、两份类型面（cordis 的方法混入与 `logger` / `reflect`
+ * 只在后者上声明得全）。这里按**用得着的成员**校验一次，调用点不再断言。
+ * @param value - 宿主传入的 ctx（或 `App.ctx`）。
+ * @returns 同一个 ctx，按 `bootstrapApplication` 要的那一面。
+ * @throws Error 缺成员时抛。
+ */
+export function bootstrapContextOf(value: unknown): BootstrapContext {
+  if (isBootstrapContext(value)) return value;
+  throw new Error(
+    "session-mode profile：宿主 ctx 缺 cordis 的方法面（get / provide / on / effect / extend / plugin）",
+  );
+}
+
+function isBootstrapContext(value: unknown): value is BootstrapContext {
+  if (typeof value !== "object" || value === null) return false;
+  return ["get", "provide", "on", "effect", "extend", "plugin"].every(
+    (member) => typeof Reflect.get(value, member) === "function",
+  );
 }
 
 // patch 的行声明：只 insert 本包的行。

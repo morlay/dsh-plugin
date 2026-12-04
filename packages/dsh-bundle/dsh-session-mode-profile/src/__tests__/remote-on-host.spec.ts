@@ -10,6 +10,7 @@ import { describe, expect, test } from "@morlay/zephyr/testing";
 import { RemoteTransport } from "@morlay/zephyr-app/client";
 import { mountUpstreamRemote } from "@morlay/zephyr-app/testing";
 import { SessionModeEndpointClient } from "@morlay/session-mode/ui";
+import { bootstrapContextOf } from "../dsh-bundle.ts";
 
 /** 一条 wire 调用的记录。 */
 interface WireCall {
@@ -52,7 +53,7 @@ describe("我们的组与宿主的上游 remote", () => {
     const upstream = await mountUpstreamRemote({ mode: "default", modes: [] });
     const client = await bootstrapApplication({
       providers: rowsOf([]),
-      ctx: upstream.ctx as never,
+      ctx: bootstrapContextOf(upstream.ctx),
     });
     try {
       // 装配之后，宿主的 `remote` 上不该多出我们这一组。
@@ -68,7 +69,7 @@ describe("我们的组与宿主的上游 remote", () => {
     const calls: WireCall[] = [];
     const client = await bootstrapApplication({
       providers: rowsOf(calls),
-      ctx: upstream.ctx as never,
+      ctx: bootstrapContextOf(upstream.ctx),
     });
     try {
       const result = await client.get(SessionModeEndpointClient).roster();

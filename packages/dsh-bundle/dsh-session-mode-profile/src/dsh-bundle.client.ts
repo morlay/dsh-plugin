@@ -1,5 +1,5 @@
 // client 行（dsh 的浏览器半）：与宿主侧同一条装配形状，只是挂在 client ctx 上。
-import { bootstrapApplication, type Context } from "@morlay/zephyr";
+import { bootstrapApplication, type BootstrapOptions, type Context } from "@morlay/zephyr";
 import type { ProviderEntry } from "@morlay/zephyr";
 import { provideClientConnection, provideRemoteTransport } from "@morlay/zephyr-app/client";
 import { provideSessionModeUi } from "@morlay/session-mode/ui";
@@ -35,8 +35,33 @@ export const inject: readonly string[] = [
 ];
 
 export async function apply(ctx: Context): Promise<() => Promise<void>> {
-  const app = await bootstrapApplication({ providers: clientProviders(), ctx: ctx as never });
+  const app = await bootstrapApplication({ providers: clientProviders(), ctx: contextOf(ctx) });
   return async () => {
     await app.dispose();
   };
+}
+
+/** `bootstrapApplication` 要的那一面（上游 `context.ts` 的 `Context`）。 */
+type BootstrapContext = NonNullable<BootstrapOptions["ctx"]>;
+
+/**
+ * 宿主交进来的 ctx 就是 cordis 的根 ctx（与宿主半同一处境：同一个对象、两份类型面）。
+ *
+ * 浏览器半不 import `./dsh-bundle.ts`（那会把宿主半的依赖拖进浏览器包），所以这一份写在这里。
+ * @param value - 宿主传入的 ctx。
+ * @returns 同一个 ctx，按 `bootstrapApplication` 要的那一面。
+ * @throws Error 缺成员时抛。
+ */
+function contextOf(value: unknown): BootstrapContext {
+  if (isBootstrapContext(value)) return value;
+  throw new Error(
+    "session-mode profile（client）：宿主 ctx 缺 cordis 的方法面（get / provide / on / effect / extend / plugin）",
+  );
+}
+
+function isBootstrapContext(value: unknown): value is BootstrapContext {
+  if (typeof value !== "object" || value === null) return false;
+  return ["get", "provide", "on", "effect", "extend", "plugin"].every(
+    (member) => typeof Reflect.get(value, member) === "function",
+  );
 }
