@@ -24,6 +24,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { propertyOf, stringJsonOf } from "../shape.ts";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { onTestFinished } from "vitest";
 import { describe, expect, test } from "@morlay/zephyr/testing";
@@ -378,12 +379,12 @@ describe("入口形态（一次构建、多出口）", () => {
   test("CJS/UMD 入口：具名导出与 default 同时产出，保留字不写进 `export const`", async () => {
     const { fileOf, cacheRoot } = await buildFixtureOf();
     const file = fileOf("umd");
-    const loaded = (await import(pathToFileURL(file).href)) as {
-      readonly FitAddon?: unknown;
-      readonly default?: { readonly FitAddon?: unknown };
-    };
-    expect(typeof loaded.FitAddon, "具名导入（浏览器里最常见的那种）").toBe("function");
-    expect(typeof loaded.default?.FitAddon, "default（CJS 的 `module.exports`）").toBe("function");
+    const loaded = await import(pathToFileURL(file).href);
+    expect(typeof propertyOf(loaded, "FitAddon"), "具名导入（浏览器里最常见的那种）").toBe("function");
+    expect(
+      typeof propertyOf(propertyOf(loaded, "default"), "FitAddon"),
+      "default（CJS 的 `module.exports`）",
+    ).toBe("function");
     expect(await readFile(file, "utf8")).not.toMatch(/export const function\b/u);
     // shim 只活在内存里（虚拟入口），缓存目录不落这个文件。
     await expect(stat(join(cacheRoot, "entry-kinds@1.0.0", "umd.cjs-shim.mjs"))).rejects.toThrow();
@@ -394,8 +395,8 @@ describe("入口形态（一次构建、多出口）", () => {
     const file = fileOf("esm");
     const code = await readFile(file, "utf8");
     expect(code, "ESM 不该被当成 CJS 补 default").not.toMatch(/export default/u);
-    const loaded = (await import(pathToFileURL(file).href)) as { readonly Terminal?: unknown };
-    expect(typeof loaded.Terminal).toBe("function");
+    const loaded = await import(pathToFileURL(file).href);
+    expect(typeof propertyOf(loaded, "Terminal")).toBe("function");
   });
 
   test("`module` 字段指向的 `.js` 按 ESM 处理（`rrule` 的 `dist/esm/index.js` 就是这种）", async () => {
@@ -873,7 +874,7 @@ describe("CSS 的 @import 在构建期展开", () => {
   function injectedCssOf(texts: readonly string[]): string {
     for (const code of texts) {
       const literal = /const css = ("(?:[^"\\]|\\.)*");/u.exec(code)?.[1];
-      if (literal !== undefined) return JSON.parse(literal) as string;
+      if (literal !== undefined) return stringJsonOf(literal);
     }
     return "";
   }

@@ -11,7 +11,34 @@ import {
   type ViteHandoff as StartedViteDev,
 } from "../internal/serve-vite.ts";
 import { appBootDirOf, devPackageRoot } from "../internal/package-root.ts";
+
+import type { HttpHost } from "@morlay/zephyr-app";
 import { ViteHandoff } from "./vite-handoff.contract.ts";
+
+/**
+ * 宿主 http server 的 node 名义面（vite 的 `httpServer` 字段要它）。
+ *
+ * `HttpHost` 是 node `http.Server` 的**子面**（`web-server.contract.ts` 的注释写明：node `http.Server`
+ * 与 `@hono/node-server` 的返回值都满足）——运行期那个对象就是 `http.Server`，这里能查的只有那四个方法，
+ * 所以判据只查它们，类型面按 vite 要的那份给。
+ * @param host - 宿主的 server 面。
+ * @returns node 的 server，或 `undefined`（宿主没给 server）。
+ */
+function httpServerOf(host: HttpHost | undefined): HttpServer | undefined {
+  return isHttpServer(host) ? host : undefined;
+}
+
+/**
+ * 判据：值是 node 的 http server（四个方法都在）。
+ * @param value - 候选值。
+ * @returns 能不能当 `http.Server` 用。
+ */
+function isHttpServer(value: unknown): value is HttpServer {
+  if (typeof value !== "object" || value === null) return false;
+  return ["on", "close", "address", "listen"].every(
+    (name) => typeof Reflect.get(value, name) === "function",
+  );
+}
 
 /** vite dev server 的开关（装配面经 `configure(ViteHandoffDefault, …)` 给）。 */
 export interface ViteHandoffOptions {
@@ -43,6 +70,7 @@ export class ViteHandoffDefault extends ViteHandoff {
   private starting: Promise<StartedViteDev> | undefined;
 
   protected async onInit(ctx: Context): Promise<void> {
+    const httpServer = httpServerOf(this.webServer.server);
     const options: ViteDevOptions = {
       repoRoot: this.appEnv.values.profileDir,
       // 缓存落在数据根下的命名空间里（`<cacheDir>/vite`）：打包形态的 `profileDir` 只读。
@@ -55,10 +83,8 @@ export class ViteHandoffDefault extends ViteHandoff {
       hmr: this.options.hmr !== false,
       // HMR 的 WebSocket 挂在宿主的 http server 上（同源同端口）；vite 只读它的 `on('upgrade')`。
       // 我们的 `HttpHost` 是 node `http.Server` 的**子面**（`on` / `close` / `address` / `listen`），
-      // 而 vite 的字段要那个名义类型：这里收窄一次（单断言，不是「把类型关掉」）。
-      ...(this.webServer.server === undefined
-        ? {}
-        : { httpServer: this.webServer.server as HttpServer }),
+      // 而 vite 的字段要那个名义类型：经 `httpServerOf` 判一次（见那里的说明）。
+      ...(httpServer === undefined ? {} : { httpServer }),
       // HMR 的 WebSocket 要与页面**同源同端口**：这里只能是**实际监听端口**（`WebServer.port`）。
       // 期望端口（`WebStartup.values.port`，来自 `--port` / `PORT`）在被占用时会被宿主顺延——顺延后
       // 两者不等，客户端就会去连一个没人监听的端口（页面 console 满屏 ws 连接失败、HMR 整个失效）。

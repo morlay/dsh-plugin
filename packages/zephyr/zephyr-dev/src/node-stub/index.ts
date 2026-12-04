@@ -13,13 +13,47 @@
  * 这里**只有具名导出**（`import/no-default-export`）：替身补的是具名成员，客户端图里没有
  * `import x from "node:*"` 的默认导入；CJS 那份是 `module.exports` 形状，由各自的加载方式决定。
  */
-export class Readable {}
-export class Writable {}
-export class Duplex {}
-export class Transform {}
-export class PassThrough {}
+// 每个替身都带一条 no-op `on()`：文件头的语义是「求值安全、调用不抛」，空类体保证不了这一点
+// （真被调用时是 `undefined is not a function`），也说不清它替的是谁。
+/** `node:stream` 的 `Readable` 替身。 */
+export class Readable {
+  /** 订阅（替身：不记监听者，也不抛）。
+   * @returns 自身（node 的链式调用形状）。
+   */
+  on(): this {
+    return this;
+  }
+}
+/** `node:stream` 的 `Writable` 替身。 */
+export class Writable {
+  /** @returns 自身 */
+  on(): this {
+    return this;
+  }
+}
+/** `node:stream` 的 `Duplex` 替身。 */
+export class Duplex {
+  /** @returns 自身 */
+  on(): this {
+    return this;
+  }
+}
+/** `node:stream` 的 `Transform` 替身。 */
+export class Transform {
+  /** @returns 自身 */
+  on(): this {
+    return this;
+  }
+}
+/** `node:stream` 的 `PassThrough` 替身。 */
+export class PassThrough {
+  /** @returns 自身 */
+  on(): this {
+    return this;
+  }
+}
 export const pipeline = (...args: unknown[]): void => {
   const done = args.at(-1);
-  if (typeof done === "function") (done as () => void)();
+  if (typeof done === "function") Reflect.apply(done, undefined, []);
 };
 export const promises = {};

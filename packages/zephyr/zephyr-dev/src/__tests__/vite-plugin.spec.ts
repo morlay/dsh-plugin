@@ -32,11 +32,32 @@ type ResolveId = (
   importer?: string,
 ) => Promise<{ id: string; external?: boolean | "absolute" } | string | null | undefined>;
 
+/**
+ * 判据：值是 `resolveId` 钩子的函数形态（vite 的钩子可以是对象，测试只认函数）。
+ * @param value - 候选值。
+ * @returns 能不能当 `ResolveId` 调。
+ */
+function isResolveIdHook(value: unknown): value is ResolveId {
+  return typeof value === "function";
+}
+
+/**
+ * `resolveId` 的结果里那一份字符串 id（用例只关心「解析到哪儿」）。
+ * @param resolved - 钩子的返回值。
+ * @returns id。
+ * @throws 没解析出字符串 id。
+ */
+function stringOfResolved(resolved: Awaited<ReturnType<ResolveId>>): string {
+  if (typeof resolved === "string") return resolved;
+  if (resolved === null || resolved === undefined) throw new Error("[spec] 没解析出 id");
+  return resolved.id;
+}
+
 /** 插件的 `resolveId` 钩子（vite 的 hook 可以是对象形态，测试只按函数形态调用）。 */
 function resolveIdOf(plugin: { resolveId?: unknown }): ResolveId {
   const hook = plugin.resolveId;
-  if (typeof hook !== "function") throw new Error("插件没有 resolveId 钩子");
-  return hook as ResolveId;
+  if (!isResolveIdHook(hook)) throw new Error("插件没有 resolveId 钩子");
+  return hook;
 }
 
 /**
@@ -130,7 +151,8 @@ describe("vite 插件：dev 的裸说明符归哪条链", () => {
     const { plugin, calls } = pluginWith(work, ["@morlay/*"]);
     const resolved = await resolveIdOf(plugin)("@morlay/dev-row", importer);
     // 按**真实路径**比：workspace 包在 node_modules 里是软链，解不解链都指向同一份源码。
-    expect(await realpath(resolved as string)).toBe(await realpath(workspaceRowEntry));
+    expect(typeof resolved).toBe("string");
+    expect(await realpath(stringOfResolved(resolved))).toBe(await realpath(workspaceRowEntry));
     expect(calls).toEqual([]);
   });
 

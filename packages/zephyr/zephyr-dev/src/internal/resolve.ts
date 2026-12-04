@@ -2,6 +2,7 @@ import { pathToFileURL } from "node:url";
 import { readFile, stat } from "node:fs/promises";
 import { findPackageJSON } from "node:module";
 import { dirname, isAbsolute, join, relative, resolve as resolvePath, sep } from "node:path";
+import { errnoCodeOf, isRecord, jsonFileOf, jsonRecordOf, propertyOf, recordOf, stringOf } from "../shape.ts";
 
 // 开发态的 client 资源按**文件**寻址：`/plugins/{pkgName}/{version}/{filepath}`。仓库自己的包都是 TS/ESM
 // 源码（`exports` 在 patch 阶段已改指 `src`），所以逐个文件转译直出即可——浏览器原生 ESM 自己解析依赖，
@@ -138,7 +139,7 @@ function entryCandidatesOf(entry: unknown, conditions: readonly string[], out: s
     return;
   }
   if (entry === null || typeof entry !== "object") return;
-  const record = entry as Record<string, unknown>;
+  const record = recordOf(entry, "package.json 的 exports");
   for (const key of conditions) {
     if (key in record) entryCandidatesOf(record[key], conditions, out);
   }
@@ -184,8 +185,12 @@ export async function firstExistingOf(
 ): Promise<string | undefined> {
   const pkg = { name: "", version: "", root };
   for (const candidate of candidates) {
-    const relative = candidate.replace(/^\.\//u, "");
-    for (const probe of [relative, `${relative}.js`, `${relative}/index.js`]) {
+    const relativeModulePath = candidate.replace(/^\.\//u, "");
+    for (const probe of [
+      relativeModulePath,
+      `${relativeModulePath}.js`,
+      `${relativeModulePath}/index.js`,
+    ]) {
       const file = resolveInPackage(pkg, probe);
       if (file === undefined) continue;
       if (
@@ -238,11 +243,6 @@ export async function packageRootOf(from: string, name: string): Promise<Package
 }
 
 /** 入口解析用到的清单字段（其余字段这里不看）。 */
-interface EntryManifest {
-  readonly exports?: unknown;
-  readonly module?: unknown;
-  readonly main?: unknown;
-}
 
 /**
  * 按包清单的 `exports` 解析一个出口的**入口**（`./client` → `./src/client/index.ts`）。
@@ -260,9 +260,7 @@ export async function exportTargetOf(
   root: string,
   subpath: string | undefined,
 ): Promise<string | undefined> {
-  const manifest = await readFile(join(root, "package.json"), "utf8")
-    .then((text) => JSON.parse(text) as EntryManifest)
-    .catch(() => ({}) as EntryManifest);
+  const manifest = await jsonFileOf(join(root, "package.json"));
   const key = subpath === undefined ? "." : `./${subpath}`;
   // `exports` 的三种形状（都要认）：
   // · 以 `.` 开头的键映射（标准）→ 取 `exports["."]` / `exports["./sub"]`；
@@ -275,7 +273,7 @@ export async function exportTargetOf(
     typeof table === "object" &&
     Object.keys(table).some((name) => name === "." || name.startsWith("./"));
   const entry = isSubpathMap
-    ? (table as Record<string, unknown>)[key]
+    ? recordOf(table, "package.json 的 exports")[key]
     : key === "."
       ? table
       : undefined;
@@ -313,14 +311,27 @@ export async function manifestOf(root: string): Promise<PackageManifest | undefi
     if (isMissingFile(error)) return undefined;
     throw new Error(`读不了包清单 ${path}：${String(error)}`, { cause: error });
   }
-  let manifest: Partial<PackageManifest>;
+  // 清单是**外部形状**：按名字读、逐项判（`name` 是唯一必需项，其余缺就缺）。
+  let manifest: Record<string, unknown>;
   try {
-    manifest = JSON.parse(text) as Partial<PackageManifest>;
+    manifest = jsonRecordOf(text, `包清单 ${path}`);
   } catch (error) {
     throw new Error(`包清单不是合法 JSON：${path}`, { cause: error });
   }
-  if (manifest.name === undefined) return undefined;
-  return { ...manifest, name: manifest.name, version: manifest.version ?? "0" };
+  const name = stringOf(manifest, "name");
+  if (name === undefined) return undefined;
+  const exports = propertyOf(manifest, "exports");
+  const main = stringOf(manifest, "main");
+  const module = stringOf(manifest, "module");
+  const dsh = propertyOf(manifest, "dsh");
+  return {
+    name,
+    version: stringOf(manifest, "version") ?? "0",
+    ...(isRecord(exports) ? { exports } : {}),
+    ...(main === undefined ? {} : { main }),
+    ...(module === undefined ? {} : { module }),
+    ...(isRecord(dsh) ? { dsh } : {}),
+  };
 }
 
 /**
@@ -329,7 +340,7 @@ export async function manifestOf(root: string): Promise<PackageManifest | undefi
  * @returns 文件/目录不存在为 `true`。
  */
 function isMissingFile(error: unknown): boolean {
-  const code = (error as { code?: unknown } | null | undefined)?.code;
+  const code = errnoCodeOf(error);
   return code === "ENOENT" || code === "ENOTDIR";
 }
 
@@ -339,7 +350,7 @@ function isMissingFile(error: unknown): boolean {
  * @returns 找不到为 `true`。
  */
 function isModuleNotFound(error: unknown): boolean {
-  const code = (error as { code?: unknown } | null | undefined)?.code;
+  const code = errnoCodeOf(error);
   return code === "ERR_MODULE_NOT_FOUND" || code === "MODULE_NOT_FOUND";
 }
 

@@ -16,6 +16,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { onTestFinished } from "vitest";
+import { errorOf } from "../shape.ts";
 import { describe, expect, test } from "@morlay/zephyr/testing";
 // **按包出口取**（`@morlay/zephyr-dev/testing`），不写 `../build/compile.ts` 这类跨目录相对路径：
 // 子出口面里的相对 `../` 会让"面"退化成目录结构的一部分。
@@ -53,7 +54,7 @@ describe("compile（判据）", () => {
     const options = await optionsOf("compile-empty");
     const error = await compile(options).then(
       () => undefined,
-      (rejected: unknown) => rejected as Error,
+      (rejected: unknown) => errorOf(rejected),
     );
     expect(error?.message).toContain("前端预编译清单为空");
     // 诊断行要能直接指出是**哪个**入口与**哪个**产物目录（dev 的缓存与 build 的产物目录不同）。
@@ -65,7 +66,7 @@ describe("compile（判据）", () => {
   test("缺 REQUIRED 已知包：逐个点名，并在构建前就失败", { timeout: 20_000 }, async () => {
     const error = await compile(await optionsOf("compile-partial")).then(
       () => undefined,
-      (rejected: unknown) => rejected as Error,
+      (rejected: unknown) => errorOf(rejected),
     );
     expect(error?.message).toContain("前端预编译清单缺已知包");
     // 夹具只引了 `@morlay/zephyr-app/client`：它自己（`@morlay/zephyr-app`）与下潜到的 `shiki` 都在清单里，
@@ -189,7 +190,7 @@ describe("assertEntryProduct（入口产物是构建自身的前提）", () => {
       app: appOf(fixture.workspace),
     }).then(
       () => undefined,
-      (rejected: unknown) => rejected as Error,
+      (rejected: unknown) => errorOf(rejected),
     );
 
     expect(error?.message).toContain("页面入口的产物没落盘");
@@ -223,7 +224,7 @@ describe("artifactsOf（清单是唯一真相：读不出就红）", () => {
 
     const error = await artifactsOf(fixture.outDir).then(
       () => undefined,
-      (rejected: unknown) => rejected as Error,
+      (rejected: unknown) => errorOf(rejected),
     );
 
     expect(error?.message).toContain("产物清单不是 JSON");
@@ -346,7 +347,7 @@ describe("fallbackToRuntime（共享运行时兜底）", () => {
       nodeStub: fixture.nodeStub,
     }).then(
       () => undefined,
-      (rejected: unknown) => rejected as Error,
+      (rejected: unknown) => errorOf(rejected),
     );
 
     expect(error?.message).toContain("共享运行时只允许具名导入");
@@ -539,7 +540,7 @@ describe("assertReachableComplete（兜底之后仍缺即红）", () => {
         });
         return undefined;
       } catch (thrown) {
-        return thrown as Error;
+        return errorOf(thrown);
       }
     })();
 

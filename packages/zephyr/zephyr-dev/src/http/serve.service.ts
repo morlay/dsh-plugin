@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { inject, Injectable, Logger, type Context, type OnInit } from "@morlay/zephyr";
 import { AppEnv, ClientAssets } from "@morlay/zephyr-app";
 import { Federation } from "../federation/federation.contract.ts";
+import { callableOf } from "../shape.ts";
 import { appBootDirOf } from "../internal/package-root.ts";
 import { WebServe } from "./serve.contract.ts";
 
@@ -45,12 +46,10 @@ export class ServeDefault extends WebServe implements OnInit {
   onInit(ctx: Context): void {
     // 按名字读（例外见 `.agents/standards/how-to-write.md`「禁止按名字读服务」第 6 条：晚绑定 + host 侧才有的成员）。
     // 名字是我们自己的派生名：宿主面契约**不占**上游 `connection`（两侧可能同 ctx，见 `connection/contract.ts` 头注）。
-    const host = ctx.get("zephyr-connection", false) as
-      | { authorizeIndex?(req: IncomingMessage, res: ServerResponse, secure?: boolean): boolean }
-      | undefined;
-    if (host?.authorizeIndex === undefined) return;
-    const authorizeIndex = host.authorizeIndex.bind(host);
-    this.withAuthorize((req, res) => authorizeIndex(req, res, false));
+    const host = ctx.get("zephyr-connection", false);
+    const authorize = callableOf(host, "authorizeIndex");
+    if (authorize === undefined) return;
+    this.withAuthorize((req, res) => typeof authorize(req, res, false) === "boolean");
   }
 
   /** 装配方可注入页面认证（可选）。 */

@@ -30,12 +30,22 @@ export interface DevFixture {
 }
 
 /**
+ * dev 行树的开关（`devProviders` 的参数去掉 `packaged` 之后的形状）。
+ *
+ * 显式声明这一面而不是 `Omit<Parameters<…>[0], "packaged">`：后者在 `devProviders` 的入参是索引签名时
+ * 会退化成 `{}`（空对象类型），夹具的默认值 `{}` 就说不清「省了哪些开关」。
+ */
+interface DevSwitches {
+  /** 两半 HMR 的开关。 */
+  readonly hmr?: { readonly client?: boolean; readonly server?: boolean };
+}
+/**
  * 装配一棵 dev 行树：端口取 0（并行 spec 不抢端口），数据根在 tmpdir。
  * @param mode - `devProviders` 的开关（形态与两半 HMR；缺省非打包、HMR 全开）。
  * @returns 行树与四个部署事实。
  */
 export async function mountDev(
-  mode: Omit<Parameters<typeof devProviders>[0], "packaged"> = {},
+  mode: DevSwitches = {},
 ): Promise<DevFixture> {
   const dataDir = await mkdtemp(join(tmpdir(), "zephyr-dev-start-"));
   // 紧跟着就登记清理：用例中途失败也不留（测试根目录在项目的 `.tmp/` 下）。

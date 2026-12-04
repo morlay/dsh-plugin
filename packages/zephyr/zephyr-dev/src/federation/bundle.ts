@@ -30,7 +30,58 @@ import {
   fileInPackage,
   packageNameOf,
 } from "../internal/resolve.ts";
+import {
+  isRecord,
+  jsonFileOf,
+  propertyOf,
+  recordOf,
+  stringOf,
+} from "../shape.ts";
 
+/**
+ * 缓存清单里的 `resolved`：三项字符串的元组数组（不是就给空数组）。
+ * @param value - 读到的值。
+ * @returns 元组数组。
+ */
+function resolvedEntriesOf(value: unknown): Array<[string, string, string]> {
+  if (!Array.isArray(value)) return [];
+  return value.filter(isResolvedEntry);
+}
+
+/**
+ * 判据：某一项是不是 `[name, version, root]`。
+ * @param value - 数组的一项。
+ * @returns 是不是三项字符串元组。
+ */
+function isResolvedEntry(value: unknown): value is [string, string, string] {
+  return (
+    Array.isArray(value) &&
+    value.length === 3 &&
+    value.every((item: unknown) => typeof item === "string")
+  );
+}
+/**
+ * 一张「字符串 → 字符串」表；不是表的给空表，值不是字符串的键丢掉。
+ * @param value - 读到的值。
+ * @returns 表。
+ */
+function stringRecordOf(value: unknown): Record<string, string> {
+  if (!isRecord(value)) return {};
+  const out: Record<string, string> = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (typeof item === "string") out[key] = item;
+  }
+  return out;
+}
+
+/**
+ * 一张表成员；不是表就给空表（`package.json` 的 `dependencies` 这类可以缺）。
+ * @param value - 读到的值。
+ * @returns 表。
+ */
+function recordOrEmpty(value: unknown): Record<string, unknown> {
+  return isRecord(value) ? value : {};
+}
 /**
  * 一个包**能按 exports 解析到入口**的说明符（外置名单就是它）。
  *
@@ -49,12 +100,8 @@ async function externalizableSpecifiersOf(
   name: string,
   root: string,
 ): Promise<Array<string | RegExp>> {
-  const manifest = JSON.parse(
-    await readFile(join(root, "package.json"), "utf8").catch(() => "{}"),
-  ) as {
-    exports?: unknown;
-  };
-  const table = manifest.exports;
+  const manifest = await jsonFileOf(join(root, "package.json"));
+  const table = propertyOf(manifest, "exports");
   // `exports` 的三种形状：以 `.` 开头的键映射、条件对象本身（即根出口）、没有 `exports`（老包，按 `module`/`main`）。
   const isSubpathMap =
     table !== undefined &&
@@ -70,7 +117,7 @@ async function externalizableSpecifiersOf(
     out.push(new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}/.+\\.css$`, "u"));
     return out;
   }
-  for (const key of Object.keys(table as Record<string, unknown>)) {
+  for (const key of Object.keys(recordOf(table, "package.json 的 exports"))) {
     // 清单本身不是浏览器产物：`pkg/package.json` 变成一个地址只会多一条取不到的文件。
     if (key === "./package.json") continue;
     if (key === ".") {
@@ -382,14 +429,13 @@ export async function resolvableVersionsFor(
     for (const shared of sharedManifests) {
       // **共享运行时自身也要进表**：只并它的 dependencies 不够——`react-dom` 从来没被别的包声明过
       // （它只在应用的 devDependencies 里），于是"并进来的依赖"里没有它自己，产物照样整包内联。
-      const self = JSON.parse(await readFile(shared, "utf8").catch(() => "{}")) as {
-        name?: string;
-        version?: string;
-      };
-      if (self.name !== undefined && self.version !== undefined && !versions.has(self.name)) {
-        versions.set(self.name, self.version);
-        resolved.push([self.name, self.version, dirname(shared)]);
-        onResolved?.(self.name, self.version, dirname(shared));
+      const self = await jsonFileOf(shared);
+      const selfName = stringOf(self, "name");
+      const selfVersion = stringOf(self, "version");
+      if (selfName !== undefined && selfVersion !== undefined && !versions.has(selfName)) {
+        versions.set(selfName, selfVersion);
+        resolved.push([selfName, selfVersion, dirname(shared)]);
+        onResolved?.(selfName, selfVersion, dirname(shared));
       }
       const extra = await resolvableVersionsOf(shared, (name, version, root) => {
         resolved.push([name, version, root]);
@@ -412,17 +458,14 @@ export async function resolvableVersionsOf(
   const versions = new Map<string, string>();
   if (manifestPath === undefined) return versions;
   const here = pathToFileURL(manifestPath).href;
-  const manifest = JSON.parse(await readFile(manifestPath, "utf8").catch(() => "{}")) as {
-    dependencies?: Record<string, string>;
-    peerDependencies?: Record<string, string>;
-    peerDependenciesMeta?: Record<string, { readonly optional?: boolean }>;
-  };
+  const manifest = await jsonFileOf(manifestPath);
   // **可选 peer 不是候选**：它可以不被任何消费方提供（`zustand` 的 `@types/react`、`immer` 都是这种），
   // 声明它只是"你若提供我就用"。
+  const peerMeta = recordOrEmpty(propertyOf(manifest, "peerDependenciesMeta"));
   const names = new Set([
-    ...Object.keys(manifest.dependencies ?? {}),
-    ...Object.keys(manifest.peerDependencies ?? {}).filter(
-      (name) => manifest.peerDependenciesMeta?.[name]?.optional !== true,
+    ...Object.keys(stringRecordOf(propertyOf(manifest, "dependencies"))),
+    ...Object.keys(stringRecordOf(propertyOf(manifest, "peerDependencies"))).filter(
+      (name) => propertyOf(peerMeta, name) === undefined || propertyOf(propertyOf(peerMeta, name), "optional") !== true,
     ),
   ]);
   for (const name of names) {
@@ -435,12 +478,11 @@ export async function resolvableVersionsOf(
       continue;
     }
     if (found === undefined) continue;
-    const parsed = JSON.parse(await readFile(found, "utf8").catch(() => "{}")) as {
-      version?: unknown;
-    };
-    if (typeof parsed.version === "string") {
-      versions.set(name, parsed.version);
-      onResolved?.(name, parsed.version, dirname(found));
+    const parsed = await jsonFileOf(found);
+    const version = stringOf(parsed, "version");
+    if (version !== undefined) {
+      versions.set(name, version);
+      onResolved?.(name, version, dirname(found));
     }
   }
   return versions;
@@ -653,13 +695,10 @@ export async function moduleKindOf(entry: string): Promise<ModuleKind> {
   if (extension === ".cjs" || extension === ".cts") return "cjs";
   if (extension === ".ts" || extension === ".tsx" || extension === ".jsx") return "source";
   if (extension !== ".js") return "asset";
-  const manifest = JSON.parse(
-    await readFile(await packageJsonNear(entry), "utf8").catch(() => "{}"),
-  ) as {
-    type?: string;
-  };
-  if (manifest.type === "module") return "esm";
-  if (manifest.type === "commonjs") return "cjs";
+  const manifest = await jsonFileOf(await packageJsonNear(entry));
+  const type = stringOf(manifest, "type");
+  if (type === "module") return "esm";
+  if (type === "commonjs") return "cjs";
   return (await hasModuleSyntax(entry)) ? "esm" : "cjs";
 }
 
@@ -686,13 +725,13 @@ async function cjsShimOf(options: {
   from: string;
   log?: (message: string) => void;
 }): Promise<{ id: string; code: string } | undefined> {
-  let loaded: Record<string, unknown> | undefined;
+  let loaded: unknown;
   try {
-    loaded = createRequire(options.entry)(options.entry) as Record<string, unknown> | undefined;
+    loaded = createRequire(options.entry)(options.entry);
   } catch {
     return undefined;
   }
-  const named = Object.keys(loaded ?? {}).filter(
+  const named = Object.keys(isRecord(loaded) ? loaded : {}).filter(
     (key) =>
       key !== "default" &&
       /^[A-Za-z_$][A-Za-z0-9_$]*$/u.test(key) &&
@@ -888,17 +927,13 @@ async function bundlePackageOnce(
   options.log?.(`[bundle-rev] ${options.name}: hash-start watch=${options.watch.join(",")}\n`);
   const rev = await contentRev(options.watch);
   options.log?.(`[bundle-rev] ${options.name}: hash=${rev}\n`);
-  const cached = JSON.parse(await readFile(manifestPath, "utf8").catch(() => "{}")) as {
-    rev?: string;
-    files?: Record<string, string>;
-    resolved?: Array<[string, string, string]>;
-  };
-  const fresh = cached.rev === rev;
-  const files = fresh ? { ...cached.files } : {};
+  const cached = await jsonFileOf(manifestPath);
+  const fresh = stringOf(cached, "rev") === rev;
+  const files = fresh ? stringRecordOf(propertyOf(cached, "files")) : {};
   if (fresh && wanted.every((name) => name in files)) {
     // 缓存命中也要重放「外部依赖的包根」：路由随后按地址来取产物时要用它（冷路径在构建时回调过）。
     if (options.onResolved !== undefined) {
-      for (const [dep, depVersion, depRoot] of cached.resolved ?? []) {
+      for (const [dep, depVersion, depRoot] of resolvedEntriesOf(propertyOf(cached, "resolved"))) {
         options.onResolved(dep, depVersion, depRoot);
       }
     }
@@ -1192,12 +1227,10 @@ export async function dependencyEntry(
     return undefined;
   }
   if (manifest === undefined) return undefined;
-  const parsed = JSON.parse(await readFile(manifest, "utf8").catch(() => "{}")) as {
-    version?: unknown;
-  };
+  const parsed = await jsonFileOf(manifest);
   const entry = await browserEntryOf(dirname(manifest), subpath);
   if (entry === undefined) return undefined;
-  return { entry, version: typeof parsed.version === "string" ? parsed.version : "0.0.0" };
+  return { entry, version: stringOf(parsed, "version") ?? "0.0.0" };
 }
 
 /** 从入口文件向上找它所属包的 `package.json`。 */

@@ -106,7 +106,8 @@ export function clientAssetPlugin(
         this.addWatchFile(file);
         return `export default ${JSON.stringify(await readFile(file, "utf8"))};`;
       }
-      if (!id.startsWith(ASSET_PREFIX)) return;
+      // 不是资产模块：显式回 `undefined`（`load` 的另一支回字符串，返回值口径要一致）。
+      if (!id.startsWith(ASSET_PREFIX)) return undefined;
       const file = id.slice(ASSET_PREFIX.length);
       this.addWatchFile(file);
       const mime = mimeOf(file) ?? "application/octet-stream";

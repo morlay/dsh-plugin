@@ -36,6 +36,7 @@ import {
 } from "../federation/prebundle.ts";
 import { planPrebundle } from "../federation/prebundle-plan.ts";
 import { nodeStubPathOf } from "../internal/package-root.ts";
+import { jsonFileOf, jsonRecordOf, messageOf, propertyOf, stringOf } from "../shape.ts";
 import { decodePackageName, exportNameOfFileName } from "../internal/resolve.ts";
 
 /**
@@ -86,6 +87,35 @@ export interface CompileResult {
 }
 
 /** 应用清单里的两项（它们决定应用入口的地址）。 */
+/**
+ * 应用清单（`package.json` 的 `name` / `version`）：外部形状，按名字读。
+ * @param path - 清单路径。
+ * @returns 清单（读不到就是空清单）。
+ * @throws 不是合法 JSON。
+ */
+async function appManifestOf(path: string): Promise<AppManifest> {
+  const manifest = jsonRecordOf(await readFile(path, "utf8"), `应用清单 ${path}`);
+  const name = stringOf(manifest, "name");
+  const version = stringOf(manifest, "version");
+  return {
+    ...(name === undefined ? {} : { name }),
+    ...(version === undefined ? {} : { version }),
+  };
+}
+
+/**
+ * 一张「字符串 → 字符串」表；不是表的给空表，值不是字符串的键丢掉。
+ * @param value - 读到的值。
+ * @returns 表。
+ */
+function stringRecordOf(value: unknown): Record<string, string> {
+  if (typeof value !== "object" || value === null) return {};
+  const out: Record<string, string> = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (typeof item === "string") out[key] = item;
+  }
+  return out;
+}
 interface AppManifest {
   readonly name?: string;
   readonly version?: string;
@@ -126,7 +156,7 @@ export async function compile(options: CompileOptions): Promise<CompileResult> {
   const appManifest = join(options.workspace, "package.json");
   const clientEntry = join(options.workspace, "src", "client", "app-boot.ts");
   const pageEntry = options.pageEntry ?? join(options.workspace, "src", "client", "index.html");
-  const manifest = JSON.parse(await readFile(appManifest, "utf8")) as AppManifest;
+  const manifest = await appManifestOf(appManifest);
   const plan = await planPrebundle({ entry: clientEntry });
   const where = diagnosticOf(options, clientEntry);
   if (plan.targets.length === 0) {
@@ -312,11 +342,11 @@ async function stripResolvedFromManifests(outDir: string): Promise<void> {
   for (const entry of await readdir(outDir, { withFileTypes: true, recursive: true })) {
     if (!entry.isFile() || entry.name !== ".files.json") continue;
     const path = join(entry.parentPath, entry.name);
-    const manifest = JSON.parse(await readFile(path, "utf8")) as {
-      rev?: string;
-      files?: Record<string, string>;
+    const manifest = await jsonFileOf(path);
+    const trimmed = {
+      rev: stringOf(manifest, "rev"),
+      files: stringRecordOf(propertyOf(manifest, "files")),
     };
-    const trimmed = { rev: manifest.rev, files: manifest.files };
     await writeFile(path, `${JSON.stringify(trimmed, null, 2)}\n`, "utf8");
   }
 }
@@ -473,12 +503,12 @@ export async function artifactsOf(outDir: string): Promise<Artifact[]> {
     });
     const manifest = (() => {
       try {
-        return JSON.parse(raw) as { files?: Record<string, string> };
+        return jsonRecordOf(raw, `产物清单 ${manifestPath}`);
       } catch (error) {
-        throw new Error(`产物清单不是 JSON：${manifestPath}（${String(error)}）`);
+        throw new Error(`产物清单不是 JSON：${manifestPath}（${messageOf(error)}）`, { cause: error });
       }
     })();
-    for (const relative of Object.values(manifest.files ?? {})) {
+    for (const relative of Object.values(stringRecordOf(propertyOf(manifest, "files")))) {
       const file = join(outDir, relative);
       // 只有 JS 产物里有 import 语句；资产是原字节，读成文本没有意义（也不该被当模块跟下去）。
       const code = relative.endsWith(".js") ? await readFile(file, "utf8").catch(() => "") : "";

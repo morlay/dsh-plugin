@@ -34,7 +34,8 @@ function hmrWith(inFlight: () => number): ServerHmr {
 /** 造一个只报"某处变了"的 `ClientAssets` 替身：订阅者由用例自己触发。 */
 function assetsThatReport(): { assets: ClientAssets; fire: (file: string) => void } {
   const listeners = new Set<(file: string) => void>();
-  const assets = Object.assign(Object.create(ClientAssets.prototype) as ClientAssets, {
+  // 替身按契约原型造：`instanceof ClientAssets` 成立，方法只在用例里被触发。
+  const assets = Object.assign(Object.create(ClientAssets.prototype), {
     onServerSourceChange: (listener: (file: string) => void) => {
       listeners.add(listener);
       return () => listeners.delete(listener);

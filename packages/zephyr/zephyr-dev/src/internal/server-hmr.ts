@@ -29,6 +29,27 @@ import {
   type DevHmrHooks,
 } from "@morlay/zephyr-app";
 
+/**
+ * 值能不能当传输层（`MuxServer`）用：按名字读到的永远是 `unknown`，这里只查 `inFlight` 在不在。
+ * @param value - `ctx.get("zephyr-mux-server", false)` 的结果。
+ * @returns 载体，或 `undefined`。
+ */
+function muxServerOf(value: unknown): MuxServer | undefined {
+  return isMuxServer(value) ? value : undefined;
+}
+
+/**
+ * 判据：是不是传输层（`inFlight()` 是这份装配唯一用到的读口）。
+ * @param value - 候选值。
+ * @returns 能不能当 `MuxServer` 用。
+ */
+function isMuxServer(value: unknown): value is MuxServer {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof Reflect.get(value, "inFlight") === "function"
+  );
+}
 /** 调度参数（装配面经 `configure` 或构造参数给）。 */
 export interface ServerHmrOptions {
   /** 轮询间隔（毫秒）：文件变化后按这个节奏查空闲。 */
@@ -181,7 +202,7 @@ export class ServerHmr extends DevHmr implements OnInit, OnDispose {
     const mux = this.muxServer();
     if (mux !== undefined && typeof mux.inFlight === "function" && mux.inFlight() > 0) return true;
     const guards = this.guards;
-    return Array.isArray(guards) && guards.some((guard) => guard.isIdle() === false);
+    return Array.isArray(guards) && guards.some((guard) => ! guard.isIdle());
   }
 
   /**
@@ -192,7 +213,7 @@ export class ServerHmr extends DevHmr implements OnInit, OnDispose {
    * @returns 载体或 `undefined`（这份装配没有传输层）。
    */
   private muxServer(): MuxServer | undefined {
-    return this.rowCtx?.get("zephyr-mux-server", false) as MuxServer | undefined;
+    return muxServerOf(this.rowCtx?.get("zephyr-mux-server", false));
   }
 
   /**

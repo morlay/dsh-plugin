@@ -3,6 +3,7 @@
 import { readFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { dirname, join } from "node:path";
+import { jsonFileOf, jsonRecordOf, propertyOf, stringOf } from "../shape.ts";
 import { inject, Injectable, Logger } from "@morlay/zephyr";
 import { AppEnv } from "@morlay/zephyr-app";
 import { Federation, type FederationConfig } from "./federation.contract.ts";
@@ -18,6 +19,62 @@ import {
   clientModulesAlias,
   dependencyEntry,
 } from "./bundle.ts";
+/**
+ * 缓存清单的对外视图（`cachedManifest` 的返回面）：三格里只认有值的那些。
+ * @param parsed - 读出来的清单（外部形状）。
+ * @returns 产物清单。
+ */
+function cachedViewOf(parsed: Record<string, unknown>): {
+  rev?: string;
+  files?: Record<string, string>;
+  resolved?: Array<[string, string, string]>;
+} {
+  const rev = stringOf(parsed, "rev");
+  const files = stringRecordOf(propertyOf(parsed, "files"));
+  const resolved = resolvedEntriesOf(propertyOf(parsed, "resolved"));
+  return {
+    ...(rev === undefined ? {} : { rev }),
+    ...(Object.keys(files).length === 0 ? {} : { files }),
+    ...(resolved.length === 0 ? {} : { resolved }),
+  };
+}
+
+/**
+ * 一张「字符串 → 字符串」表；不是表的给空表，值不是字符串的键丢掉。
+ * @param value - 读到的值。
+ * @returns 表。
+ */
+function stringRecordOf(value: unknown): Record<string, string> {
+  if (typeof value !== "object" || value === null) return {};
+  const out: Record<string, string> = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (typeof item === "string") out[key] = item;
+  }
+  return out;
+}
+
+/**
+ * 清单里的 `resolved`：三项字符串的元组数组（不是就给空数组）。
+ * @param value - 读到的值。
+ * @returns 元组数组。
+ */
+function resolvedEntriesOf(value: unknown): Array<[string, string, string]> {
+  if (!Array.isArray(value)) return [];
+  return value.filter(isResolvedEntry);
+}
+
+/**
+ * 判据：某一项是不是 `[name, version, root]`。
+ * @param value - 数组的一项。
+ * @returns 是不是三项字符串元组。
+ */
+function isResolvedEntry(value: unknown): value is [string, string, string] {
+  return (
+    Array.isArray(value) &&
+    value.length === 3 &&
+    value.every((item: unknown) => typeof item === "string")
+  );
+}
 import { parseFederationUrl } from "./parse-url.ts";
 import { watchOf } from "./watch.ts";
 
@@ -185,17 +242,17 @@ export class FederationDefault extends Federation {
     }).catch((error: unknown) => {
       // 打包失败必须**看得见**：`bundle-skip` 只是结果，原因在这里。走 warn 会被日志级别吞掉，
       // 现象就变成「浏览器请求一个模块永远等不到响应」。
-      console.error(`[bundle-failed] ${name}@${version} root=${String(root)}\n`, error);
+      console.error(`[bundle-failed] ${name}@${version} root=${root}\n`, error);
       return undefined;
     });
     if (bundled === undefined) {
-      console.error(
-        `[bundle-skip] ${name}@${version} root=${String(root)} entry=${String(entry)}\n`,
-      );
+      console.error(`[bundle-skip] ${name}@${version} root=${root} entry=${entry}\n`);
       return false;
     }
     // 清单的键是**出口名**（`client`），值是 `<key>/client.js`。
-    const manifestKey = [exportName, "client", "index"].find((name) => bundled.files.has(name));
+      const manifestKey = [exportName, "client", "index"].find((candidate) =>
+        bundled.files.has(candidate),
+      );
     if (manifestKey === undefined) {
       console.error(`[bundle-empty] ${name} files=[${[...bundled.files.keys()].join(",")}]\n`);
       return false;
@@ -355,24 +412,21 @@ export class FederationDefault extends Federation {
       () => undefined,
     );
     if (raw === undefined) return undefined;
-    const manifest = JSON.parse(raw) as {
-      rev?: string;
-      files?: Record<string, string>;
-      resolved?: Array<[string, string, string]>;
-    };
-    if (manifest.rev === undefined) return undefined;
+    const parsed = jsonRecordOf(raw, "产物清单 .files.json");
+    if (stringOf(parsed, "rev") === undefined) return undefined;
     // **有入口时按完整指纹判**（规则版本 + 源码内容）：workspace 包的版本号是固定的 `0.0.1`，
     // 只比规则版本会让"同版本改了源码"继续复用旧产物（症状：模块里没有新加的导出）。
     // 没有入口时（第三方传递依赖、包根未知）退回规则版本口径——registry 版本的内容不可变。
+    const rev = stringOf(parsed, "rev") ?? "";
     if (expectedRev === undefined) {
-      if (!manifest.rev.startsWith(BUNDLER_REV)) return undefined;
-    } else if (manifest.rev !== expectedRev) {
+      if (!rev.startsWith(BUNDLER_REV)) return undefined;
+    } else if (rev !== expectedRev) {
       return undefined;
     }
-    const relative = manifest.files?.[exportName];
+    const relative = stringRecordOf(propertyOf(parsed, "files"))[exportName];
     if (relative === undefined) return undefined;
     const present = await readFile(join(this.cacheRoot, relative)).catch(() => undefined);
-    return present === undefined ? undefined : manifest;
+    return present === undefined ? undefined : cachedViewOf(parsed);
   }
 
   /** 按清单里的相对路径回一个文件（资产/块/出口产物同一套）。 */
@@ -383,10 +437,8 @@ export class FederationDefault extends Federation {
     res: ServerResponse,
   ): Promise<boolean> {
     // 产物清单的键是 `<pkg>@<ver>/<file>`（资产/块也在这个前缀下）；文件本身在缓存根。
-    const manifest = JSON.parse(
-      await readFile(join(this.cacheRoot, key, ".files.json"), "utf8").catch(() => "{}"),
-    ) as { files?: Record<string, string> };
-    const relative = manifest.files?.[file] ?? `${key}/${file}`;
+    const manifest = await jsonFileOf(join(this.cacheRoot, key, ".files.json"));
+    const relative = stringRecordOf(propertyOf(manifest, "files"))[file] ?? `${key}/${file}`;
     const bytes = await readFile(join(this.cacheRoot, relative)).catch(() => undefined);
     if (bytes === undefined) return false;
     // 用**真实文件名**判 MIME（清单键 `client`/`index` 没有扩展名）。

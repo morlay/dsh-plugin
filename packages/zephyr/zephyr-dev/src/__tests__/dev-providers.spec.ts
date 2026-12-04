@@ -8,6 +8,7 @@ import { describe, expect, test } from "@morlay/zephyr/testing";
 import { devProviders } from "../dev/provide.ts";
 import { FederationDefault } from "../federation/federation.service.ts";
 import { ServerHmr } from "../internal/server-hmr.ts";
+import { propertyOf, stringListOf } from "../shape.ts";
 import { ViteClientAssets } from "../client-assets/vite-client-assets.service.ts";
 import { ViteHandoffDefault } from "../vite-handoff/vite-handoff.service.ts";
 import { ServeDefault } from "../http/serve.service.ts";
@@ -18,7 +19,7 @@ import { ServeDefault } from "../http/serve.service.ts";
  * @returns 实现类。
  */
 function implOf(entry: ProviderEntry): unknown {
-  return typeof entry === "function" ? entry : (entry as { provide: unknown }).provide;
+  return typeof entry === "function" ? entry : propertyOf(entry, "provide");
 }
 
 /**
@@ -33,7 +34,8 @@ function entryOf(mode: Parameters<typeof devProviders>[0], impl: unknown): unkno
 
 /** 条目上的 `hmr` 配置（没配就是 `undefined`）。 */
 function hmrConfigOf(entry: unknown): boolean | undefined {
-  return (entry as { config?: { hmr?: boolean } } | undefined)?.config?.hmr;
+  const hmr = propertyOf(propertyOf(entry, "config"), "hmr");
+  return typeof hmr === "boolean" ? hmr : undefined;
 }
 
 /**
@@ -45,10 +47,9 @@ function includeOf(mode: Parameters<typeof devProviders>[0]): readonly string[] 
   const entry = devProviders(mode).find(
     (item: ProviderEntry) => implOf(item) === FederationDefault,
   );
-  const config = (entry as { config?: { dev?: { include?: readonly string[] } } } | undefined)
-    ?.config;
+  const config = propertyOf(entry, "config");
   expect(config, "清单里必须有 FederationDefault 这一条（dev 的预构建范围归它）").toBeDefined();
-  return config?.dev?.include ?? [];
+  return stringListOf(propertyOf(config, "dev"), "include") ?? [];
 }
 
 describe("devProviders", () => {

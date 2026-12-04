@@ -9,11 +9,65 @@ import { onTestFinished } from "vitest";
 
 import { BUNDLER_REV } from "@morlay/zephyr-dev/testing";
 
-import { Federation } from "../federation.contract.ts";
 import { FederationDefault } from "@morlay/zephyr-dev/testing";
 import { AppEnv } from "@morlay/zephyr-app";
 import { createTestingAppEnv } from "@morlay/zephyr-app/testing";
 
+/**
+ * 桩用的响应面：`serve` 只读这四格（`writeHead` / `end` / `headersSent` / `on`）。
+ */
+interface ResponseStub {
+  writeHead(code: number, headers?: Record<string, string>): unknown;
+  end(chunk?: string | Buffer): unknown;
+  headersSent: boolean;
+  writableEnded: boolean;
+  on(event: string): unknown;
+}
+
+/**
+ * 判据：这个桩能当 `ServerResponse` 交给 `serve`（那几格都在）。
+ *
+ * 类型面上 `ServerResponse` 有 60 多个成员，桩只有被测代码真正用到的那几格——判据只能查「在不在」，
+ * 这也是本文件唯一的桥（桩与真类型之间的那一步写在函数里，而不是调用点的 `as unknown as`）。
+ * @param value - 桩。
+ * @returns 能不能当响应用。
+ */
+function isResponseStub(value: unknown): value is ServerResponse {
+  if (typeof value !== "object" || value === null) return false;
+  return ["writeHead", "end", "on"].every((name) => typeof Reflect.get(value, name) === "function");
+}
+
+/**
+ * 判据：这个桩能当 `IncomingMessage` 交给 `serve`（`method` / `url` / `headers` 在）。
+ * @param value - 桩。
+ * @returns 能不能当请求用。
+ */
+function isRequestStub(value: unknown): value is IncomingMessage {
+  if (typeof value !== "object" || value === null) return false;
+  return typeof Reflect.get(value, "method") === "string" && "url" in value;
+}
+
+/**
+ * 桩 → `ServerResponse`。
+ * @param value - 桩。
+ * @returns 同一个对象（按响应看）。
+ * @throws 它缺 `writeHead` / `end` / `on`。
+ */
+function responseOf(value: ResponseStub): ServerResponse {
+  if (!isResponseStub(value)) throw new TypeError("[spec] 响应桩缺 writeHead / end / on");
+  return value;
+}
+
+/**
+ * 桩 → `IncomingMessage`。
+ * @param value - 桩。
+ * @returns 同一个对象（按请求看）。
+ * @throws 它不像请求。
+ */
+function requestOf(value: { method: string; url: string; headers: Record<string, string> }): IncomingMessage {
+  if (!isRequestStub(value)) throw new TypeError("[spec] 请求桩缺 method / url");
+  return value;
+}
 /** 最小 res 桩：记录状态码、content-type 与 body（Buffer 也要接）。 */
 function stubResponse(): {
   res: ServerResponse;
@@ -24,7 +78,7 @@ function stubResponse(): {
   let status = 0;
   let body = "";
   let headers: Record<string, string> = {};
-  const res = {
+  const res: ResponseStub = {
     writeHead(code: number, h?: Record<string, string>) {
       status = code;
       headers = h ?? {};
@@ -39,11 +93,11 @@ function stubResponse(): {
     on() {
       return res;
     },
-  } as unknown as ServerResponse;
-  return { res, status: () => status, headers: () => headers, body: () => body };
+  };
+  return { res: responseOf(res), status: () => status, headers: () => headers, body: () => body };
 }
 
-const request = { method: "GET", url: "/", headers: {} } as unknown as IncomingMessage;
+const request = requestOf({ method: "GET", url: "/", headers: {} });
 
 /** 直接往缓存里摆一份产物 + 清单（模拟 `bundlePackage` 的输出），验证路由的服务面。 */
 async function seedPackage(cache: string, key: string): Promise<void> {
@@ -85,7 +139,7 @@ async function federationOf(): Promise<{ federation: FederationDefault; cache: s
     providers: [{ provide: AppEnv, useValue: appEnv }, FederationDefault],
   });
   onTestFinished(() => app.dispose());
-  return { federation: app.get(Federation) as FederationDefault, cache: appEnv.cacheDir };
+  return { federation: app.get(FederationDefault), cache: appEnv.cacheDir };
 }
 
 describe("FederationDefault.serve", () => {

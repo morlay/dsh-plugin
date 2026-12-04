@@ -81,6 +81,24 @@ export async function startDev(options: DevOptions): Promise<DevSession> {
 }
 
 /**
+ * 一棵「事实树」的键（按声明顺序）：`Object.keys` 给的是字符串，键集由对象的类型定。
+ * @param tree - 事实树。
+ * @returns 键列表（类型上是 `keyof typeof tree`）。
+ */
+function treeKeysOf<T extends object>(tree: T): Array<keyof T> {
+  return Object.keys(tree).filter(isTreeKeyOf<T>);
+}
+
+/**
+ * 判据：字符串键是 `T` 的键（`Object.keys` 的结果按定义就是自己的键）。
+ * @param key - `Object.keys` 给出的字符串。
+ * @returns 是不是 `T` 的键。
+ */
+function isTreeKeyOf<T extends object>(key: string): key is keyof T & string {
+  return key !== "";
+}
+
+/**
  * 核对「交进来的部署事实」与「树里那份」一致。
  *
  * 为什么值得核：`AppEnv` 是路径的唯一来源（设计 §九），而装配根、页面目录、vite 缓存**三个值**
@@ -99,7 +117,7 @@ function assertFacts(options: DevOptions, appEnv: AppEnv, devFiles: readonly str
     appRoot: appBootDirOf(appEnv.values.profileDir),
     cacheDir: appEnv.cacheDirOf("vite"),
   };
-  const mismatches = (Object.keys(inTree) as (keyof typeof inTree)[])
+  const mismatches = treeKeysOf(inTree)
     .filter((key) => inTree[key] !== options[key])
     .map((key) => `${key}：树里 ${inTree[key]}，给的是 ${options[key]}`);
   // 名单只在调用方**显式给了**时核对：缺省就是从树里取的，不存在"对不上"。

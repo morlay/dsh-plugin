@@ -5,7 +5,6 @@ import { onTestFinished } from "vitest";
 import { join } from "node:path";
 import { bootstrapApplication } from "@morlay/zephyr";
 
-import { Federation } from "../federation.contract.ts";
 import { BUNDLER_REV } from "../bundle.ts";
 import { FederationDefault } from "@morlay/zephyr-dev/testing";
 import { AppEnv } from "@morlay/zephyr-app";
@@ -45,7 +44,7 @@ async function federationOf(fixtures: string = FIXTURES): Promise<FederationDefa
     ],
   });
   onTestFinished(() => app.dispose());
-  return app.get(Federation) as FederationDefault;
+  return app.get(FederationDefault);
 }
 
 /**

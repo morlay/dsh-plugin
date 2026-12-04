@@ -27,6 +27,7 @@ import { pathToFileURL } from "node:url";
 import { parseAst } from "rolldown/parseAst";
 import { cssImportSpecifiersOf } from "../cordis-assets/styles.ts";
 import { browserEntryOf } from "./bundle.ts";
+import { isAstNode, jsonFileOf, propertyOf, recordOf, stringOf as stringMemberOf } from "../shape.ts";
 import type { PrebundleTarget } from "./prebundle.ts";
 
 /** 枚举输入。 */
@@ -84,7 +85,7 @@ function walkAst(node: unknown, visit: (node: AstNode) => void): void {
     return;
   }
   if (node === null || typeof node !== "object") return;
-  const record = node as Record<string, unknown>;
+  const record = recordOf(node, "AST 节点");
   const type = record["type"];
   // 只把用得到的那几个字段交出去（AST 节点的 `parent` / `range` 我们不碰）。
   if (typeof type === "string") {
@@ -122,7 +123,7 @@ export function specifiersOf(source: string, file: string): Specifiers {
     program = parseAst(source, { lang: langOf(file), sourceType: "unambiguous" }, file);
   } catch (error) {
     throw new Error(
-      `说明符解析失败（${file}）：${error instanceof Error ? error.message : String(error)}`,
+      `说明符解析失败（${file}）：${error instanceof Error ? error.message : String(error)}`, { cause: error },
     );
   }
   const bare: string[] = [];
@@ -155,11 +156,10 @@ function langOf(file: string): "js" | "jsx" | "ts" | "tsx" {
 function specifierOfNode(node: AstNode): string | undefined {
   if (node.type === "ImportExpression") {
     // 动态 `import()`：只认字面量（`import(\`./x\${y}\`)` 这种算不出来，跳过）。
-    return typeof node.source === "object" &&
-      node.source !== null &&
-      (node.source as AstNode).type === "Literal"
-      ? stringOf((node.source as { value?: unknown }).value)
-      : undefined;
+    const source = node.source;
+    if (!isAstNode(source) || source.type !== "Literal") return undefined;
+    const value = propertyOf(source, "value");
+    return typeof value === "string" ? value : undefined;
   }
   if (node.importKind === "type" || node.exportKind === "type") return undefined;
   const isDeclaration =
@@ -169,7 +169,7 @@ function specifierOfNode(node: AstNode): string | undefined {
   if (!isDeclaration) return undefined;
   const source = node.source;
   if (typeof source !== "object" || source === null) return undefined;
-  return stringOf((source as { value?: unknown }).value);
+  return stringOf(propertyOf(source, "value"));
 }
 
 /**
@@ -279,10 +279,8 @@ async function entryOf(manifest: string, specifier: string): Promise<string | un
  * @returns 版本号；读不到或没有 `version` 时 `undefined`。
  */
 async function versionOf(manifest: string): Promise<string | undefined> {
-  const parsed = JSON.parse(await readFile(manifest, "utf8").catch(() => "{}")) as {
-    version?: unknown;
-  };
-  return typeof parsed.version === "string" ? parsed.version : undefined;
+  const parsed = await jsonFileOf(manifest);
+  return stringMemberOf(parsed, "version");
 }
 
 /**

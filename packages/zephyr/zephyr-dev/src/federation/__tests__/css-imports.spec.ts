@@ -10,6 +10,7 @@ import { dirname, join } from "node:path";
 import { describe, expect, test } from "@morlay/zephyr/testing";
 import { onTestFinished } from "vitest";
 import { bundleCssFile, cssImportSpecifiersOf } from "../../cordis-assets/styles.ts";
+import { errorOf } from "../../shape.ts";
 import { resolveCssImport } from "../bundle.ts";
 
 /** 写一个文件（父目录不存在就建）。 */
@@ -130,7 +131,7 @@ describe("bundleCssFile（构建期内联展开）", () => {
     const a = join(work, "node_modules", "cycle-a", "a.css");
     const error = await expand(a).then(
       () => undefined,
-      (rejected: unknown) => rejected as Error,
+      (rejected: unknown) => errorOf(rejected),
     );
     expect(error?.message).toContain("成环");
     expect(error?.message).toContain("a.css");

@@ -73,7 +73,8 @@
     "vite": "^8.3.1"
   },
   "devDependencies": {
-    "@types/node": "^26.5.0"
+    "@types/node": "^26.5.0",
+    "vitest": "5.x"
   },
   "engines": {
     "dsh": ">= 0.2.3-alpha.3 < 0.2.4"

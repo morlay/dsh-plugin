@@ -1,7 +1,10 @@
-// 装配：`prefix /_zephyr/@modules` → Federation；`fallback` → WebServe；`upgrade /_zephyr/hmr` → vite 的 ws；
-// remote 按**提供者登记的** `RemoteDescriptor` 装（不再有应用侧清单）。
+// 装配：`prefix /_zephyr/@modules` → Federation；`fallback` → WebServe；`upgrade /_zephyr/hmr` → vite 的 ws。
+//
+// **remote 组不在这里装**：`@RemoteGroup` 的 descriptor 由装配清单里的 `provideRemoteGroups()`
+// （`RemoteGroupsDefault`）统一读并 `$mount`。这一行曾经 `inject.all(RemoteDescriptor)` + `mountRemotes`
+// ——那套机制已退场：组名只写在装饰器上，登记方再手抄一条 descriptor 是第二处 home。
 import { inject, Injectable, Logger, type Context } from "@morlay/zephyr";
-import { Remote, RemoteDescriptor, WebServer, mountRemotes } from "@morlay/zephyr-app";
+import { WebServer } from "@morlay/zephyr-app";
 import { WebServe } from "../http/serve.contract.ts";
 import { FEDERATION_PREFIX, HMR_PATH } from "../internal/hmr-path.ts";
 import { Federation } from "../federation/federation.contract.ts";
@@ -12,17 +15,11 @@ import { ViteHandoff } from "../vite-handoff/vite-handoff.contract.ts";
 
 @Injectable()
 export class ClientModulesDefault extends ClientModules {
-  /** 各提供者登记的 remote namespace（多值令牌；顺序即装配清单顺序）。 */
-  private readonly descriptors = inject.all(RemoteDescriptor);
-
   private readonly federation = inject(Federation);
 
   private readonly serve = inject(WebServe);
 
   private readonly vite = inject(ViteHandoff);
-
-  /** Remote 服务（可选：没有装 `api-gateway` 的 client 半时它就是 undefined）。 */
-  private readonly remote = inject.optional(Remote);
 
   private readonly logger = inject(Logger);
 
@@ -61,8 +58,6 @@ export class ClientModulesDefault extends ClientModules {
 
   protected async onInit(_ctx: Context): Promise<void> {
     this.installed = await this.install();
-    if (this.descriptors.length === 0 || this.remote === undefined) return;
-    await mountRemotes({ remote: this.remote }, this.descriptors);
   }
 
   async onDispose(): Promise<void> {

@@ -39,11 +39,14 @@ export function addZephyrPrefix(text: string): string {
  * 响应的 body 分片：只改写以 `"/@` 开头的字符串字面量（vite 注入的模块/资源地址）。
  * 不含该片段的 Buffer 原样返回（保住引用，避免无谓拷贝）。
  */
-export function rewriteUrls<T>(chunk: T): T {
-  if (typeof chunk === "string") return addZephyrPrefix(chunk) as T;
+export function rewriteUrls(chunk: string): string;
+export function rewriteUrls(chunk: Buffer): Buffer;
+export function rewriteUrls<T>(chunk: T): T;
+export function rewriteUrls(chunk: unknown): unknown {
+  if (typeof chunk === "string") return addZephyrPrefix(chunk);
   if (Buffer.isBuffer(chunk)) {
     const text = chunk.toString("utf8");
-    return (text.includes(`"${VITE_URL_PREFIX}`) ? Buffer.from(addZephyrPrefix(text)) : chunk) as T;
+    return text.includes(`"${VITE_URL_PREFIX}`) ? Buffer.from(addZephyrPrefix(text)) : chunk;
   }
   return chunk;
 }
@@ -56,8 +59,13 @@ export function attachUrlRewriting(res: {
   write: (...args: never[]) => unknown;
   end: (...args: never[]) => unknown;
 }): void {
-  const write = res.write.bind(res) as (chunk: never, ...rest: never[]) => unknown;
-  res.write = ((chunk: never, ...rest: never[]) => write(rewriteUrls(chunk), ...rest)) as never;
-  const end = res.end.bind(res) as (chunk?: never, ...rest: never[]) => unknown;
-  res.end = ((chunk?: never, ...rest: never[]) => end(rewriteUrls(chunk), ...rest)) as never;
+  // 先取原件再接管（`Reflect.apply` 把 `this` 绑回响应，等价于 `.bind(res)`，但不做类型转换）。
+  const write = res.write;
+  const end = res.end;
+  Reflect.set(res, "write", (chunk: unknown, ...rest: unknown[]): unknown =>
+    Reflect.apply(write, res, [rewriteUrls(chunk), ...rest]),
+  );
+  Reflect.set(res, "end", (chunk?: unknown, ...rest: unknown[]): unknown =>
+    Reflect.apply(end, res, [rewriteUrls(chunk), ...rest]),
+  );
 }

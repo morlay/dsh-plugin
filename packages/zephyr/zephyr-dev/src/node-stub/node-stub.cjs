@@ -6,11 +6,32 @@
 //
 // 缺了这个文件时，构建报的是 `UNLOADABLE_DEPENDENCY`，整包构建失败、页面上那一路直接 404。
 module.exports = {
-  Readable: class {},
-  Writable: class {},
-  Duplex: class {},
-  Transform: class {},
-  PassThrough: class {},
+  // 每条都带一个 no-op `on()`：求值安全之外，调用也不该抛（见文件头）。
+  Readable: class {
+    on() {
+      return this;
+    }
+  },
+  Writable: class {
+    on() {
+      return this;
+    }
+  },
+  Duplex: class {
+    on() {
+      return this;
+    }
+  },
+  Transform: class {
+    on() {
+      return this;
+    }
+  },
+  PassThrough: class {
+    on() {
+      return this;
+    }
+  },
   pipeline: (...args) => {
     const done = args.at(-1);
     if (typeof done === "function") done();
