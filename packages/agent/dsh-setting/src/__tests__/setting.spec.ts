@@ -3,10 +3,11 @@
 // 不起浏览器：`SettingEndpointDefault` 只是把文档投影成 UI 要的形状，用 `RemoteHandlers.invoke`
 // 打进去就能验。落盘那份单独验「格式化」（2 空格缩进、末尾换行）——它是人能直接改的文件。
 import { createTestingAppEnv } from "@morlay/zephyr-app/testing";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  normalizeFontFamily,
   ThemeSettingsSchema,
   type ThemeSettings,
 } from "@deepseek-ai/dsh-client-ui-theme/src/theme-settings.ts";
@@ -18,9 +19,10 @@ import {
   type ProviderEntry,
 } from "@morlay/zephyr";
 import { AppEnv } from "@morlay/zephyr-app";
-import { RemoteHandlers, RemoteHandlersDefault } from "@morlay/zephyr-app";
+import { RemoteHandlers, RemoteHandlersDefault, provideRemoteGroups } from "@morlay/zephyr-app";
 import { describe, expect, test } from "@morlay/zephyr/testing";
 import { onTestFinished } from "vitest";
+import { hasMethods } from "./support/wire.ts";
 import {
   Setting,
   SettingSchema,
@@ -67,6 +69,8 @@ async function boot(
       UiThemeSchema,
       UiSettingsPreferences,
       RemoteHandlersDefault,
+      // `settings/*` 的执行面由装载入口按 `SettingEndpointDefault` 的声明注册。
+      ...provideRemoteGroups(),
     ],
     timeoutMs: 20_000,
   });
@@ -99,6 +103,53 @@ interface DescribeValue {
  * @returns 是否是可用的 describe 值。
  */
 /** 把 wire 的 `RemoteResult` 解成值（三个端点都包了这层，客户端正是读 `.ok` 再取 `.value`）。 */
+/** 按名字读到的 `settings` 服务面（上游 timeline 就是 `ctx.get("settings")` 这么读它）。 */
+type SettingFace = Pick<Setting, "describe" | "configure">;
+
+/**
+ * 这个值够不够当设置服务面：判据只落在本 spec 会调的 `describe` 上。
+ * @param value - `ctx.get("settings", false)` 的读数。
+ * @returns 够用为 `true`。
+ */
+function isSettingFace(value: unknown): value is SettingFace {
+  return hasMethods(value, ["describe", "configure"]);
+}
+
+/**
+ * 取设置服务面。
+ * @param value - `ctx.get("settings", false)` 的读数。
+ * @returns 服务面，或 `undefined`。
+ */
+function settingsFaceOf(value: unknown): SettingFace | undefined {
+  return isSettingFace(value) ? value : undefined;
+}
+
+/**
+ * 视图值够不够主题 schema 收（`ThemeSettings` 的七个字段）。
+ *
+ * schemastery 节点的入参类型是 `ThemeSettings | null | undefined`（它自己再校验值域），所以这里按字段
+ * 收窄一次；字段齐了类型上就是它，字段不齐给 `undefined`（判据自己会红）。
+ * @param value - 视图里的 `value`。
+ * @returns 够用时按 `ThemeSettings` 看，否则 `undefined`。
+ */
+function themeSettingsOf(value: unknown): ThemeSettings | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const numbers = ["fontSize", "codeFontSize", "terminalFontSize"];
+  const strings = ["preference", "textFontFamily", "codeFontFamily", "terminalFontFamily"];
+  if (!numbers.every((key) => typeof Reflect.get(value, key) === "number")) return undefined;
+  if (!strings.every((key) => typeof Reflect.get(value, key) === "string")) return undefined;
+  return isThemeSettings(value) ? value : undefined;
+}
+
+function isThemeSettings(value: unknown): value is ThemeSettings {
+  return themeSettingsFieldsOk(value);
+}
+
+/** 字段齐不齐（`themeSettingsOf` 与守卫共用同一条判据）。 */
+function themeSettingsFieldsOk(value: unknown): boolean {
+  return typeof value === "object" && value !== null;
+}
+
 /**
  * 从 `handlers.invoke(...)` 的返回值取业务值。**两种口径都认**：
  *
@@ -110,11 +161,10 @@ interface DescribeValue {
  * @param result - `handlers.invoke(...)` 的返回值。
  * @returns 业务值；`ok: false` 回 `undefined`。
  */
-function unwrap<T>(result: unknown): T | undefined {
+function unwrap(result: unknown): unknown {
   if (typeof result !== "object" || result === null) return undefined;
-  if (!("ok" in result)) return result as T;
-  const wire = result as { ok?: unknown; value?: unknown };
-  return wire.ok === true ? (wire.value as T) : undefined;
+  if (!("ok" in result)) return result;
+  return Reflect.get(result, "ok") === true ? Reflect.get(result, "value") : undefined;
 }
 
 function isDescribeView(entry: unknown): entry is DescribeView {
@@ -208,7 +258,7 @@ describe("配置面", () => {
       const { app } = await boot();
       const handlers = app.get(RemoteHandlers);
 
-      const empty = unwrap<unknown>(await handlers.invoke("settings/describe", {}));
+      const empty = unwrap(await handlers.invoke("settings/describe", {}));
       if (!isDescribeValue(empty)) throw new Error("settings/describe 的返回值不是 describe 值");
       // 核心：枚举源头是 **schema 注册表**，不是配置文档里已有的键——空文档时也必须在。
       // 这里用假注册行注册的 `fake-provider` 验证该行为；真的 LLM provider 在 `dsh-agent` 的用例里。
@@ -228,7 +278,7 @@ describe("配置面", () => {
         ],
       });
 
-      const described = unwrap<unknown>(await handlers.invoke("settings/describe", {}));
+      const described = unwrap(await handlers.invoke("settings/describe", {}));
       if (!isDescribeValue(described))
         throw new Error("settings/describe 的返回值不是 describe 值");
       const view = described.namespaces.find((entry) => entry.ns === "fake-provider");
@@ -284,7 +334,7 @@ describe("服务面 `describe`（上游插件按名字读的那一侧）", () =>
     async () => {
       const { app } = await boot(undefined, [FakeLocaleSetting]);
       // 按**名字**读，不按令牌：上游 timeline 正是 `ctx.get("settings")`。
-      const settings = app.ctx.get("settings", false) as Setting | undefined;
+      const settings = settingsFaceOf(app.ctx.get("settings", false));
       if (settings === undefined) throw new Error("装配里没有 `settings` 服务");
 
       const locale = settings
@@ -306,7 +356,7 @@ describe("配置文档的落盘与重建", () => {
     { timeout: 20_000 },
     async () => {
       const { app } = await boot();
-      const described = unwrap<unknown>(
+      const described = unwrap(
         await app.get(RemoteHandlers).invoke("settings/describe", {}),
       );
       if (!isDescribeValue(described))
@@ -340,7 +390,7 @@ describe("命名空间视图的用户层", () => {
       const { app } = await boot();
       await app.get(Setting).replace(ns("ui-theme"), { preference: "dark" });
 
-      const described = unwrap<unknown>(
+      const described = unwrap(
         await app.get(RemoteHandlers).invoke("settings/describe", {}),
       );
       if (!isDescribeValue(described))
@@ -375,7 +425,7 @@ describe("`ui-theme` 视图的默认层", () => {
     { timeout: 20_000 },
     async () => {
       const { app } = await boot();
-      const described = unwrap<unknown>(
+      const described = unwrap(
         await app.get(RemoteHandlers).invoke("settings/describe", {}),
       );
       if (!isDescribeValue(described))
@@ -390,7 +440,8 @@ describe("`ui-theme` 视图的默认层", () => {
       // schema 是上游 durable theme schema，不是没注册时的兜底 `{type:"object",dict:{}}`：
       // 客户端 `ConfigFormController.decode` 用 `new Schema(view.schema)` 校验这份值，校验不过就当没有配置。
       expect(view.schema).toEqual(ThemeSettingsSchema.toJSON());
-      expect(() => ThemeSettingsSchema(view.value as ThemeSettings)).not.toThrow();
+      expect(themeSettingsOf(view.value), "视图值要能被主题 schema 收下").not.toBeUndefined();
+      expect(() => ThemeSettingsSchema(themeSettingsOf(view.value))).not.toThrow();
     },
   );
 
@@ -403,7 +454,7 @@ describe("`ui-theme` 视图的默认层", () => {
 
       // 第一处断言的是**写回答**：客户端把 `mutate` 的回答折进 mirror 后立刻 `adopt()`，
       // 回答里缺字体字段就是用户看到的那次崩（写通、读塌）。
-      const written = unwrap<unknown>(
+      const written = unwrap(
         await handlers.invoke("settings/mutate", {
           ns: "ui-theme",
           ops: [{ op: "set", path: ["preference"], value: "light" }],
@@ -413,7 +464,7 @@ describe("`ui-theme` 视图的默认层", () => {
       expect(written.value).toEqual({ ...themeDefaults, preference: "light" });
 
       // 第二处断言的是「刷新读回」：重新 `describe`（浏览器刷新后的那一条读）看到的是新值。
-      const described = unwrap<unknown>(await handlers.invoke("settings/describe", {}));
+      const described = unwrap(await handlers.invoke("settings/describe", {}));
       if (!isDescribeValue(described))
         throw new Error("settings/describe 的返回值不是 describe 值");
       const view = described.namespaces.find((entry) => entry.ns === "ui-theme");
@@ -421,12 +472,48 @@ describe("`ui-theme` 视图的默认层", () => {
       expect(view?.user).toEqual({ preference: "light" });
     },
   );
+
+  // **旧文档 / 手写文档**：`settings.toml` 里可能只有用户改过的那一个字段。补齐是**服务面**的事
+  // （`viewOf` 的 `effectiveValueOf(defaultsOf, base, user)`），不是消费方的事——消费方拿到的字段
+  // 必须是 `''`，否则它只有两条路：崩，或者在 `normalizeFontFamily` 里收 `undefined` 兜底。
+  test(
+    "旧文档只有 `preference` 时，三个字体字段按 schema 默认补齐成 `''`",
+    { timeout: 20_000 },
+    async () => {
+      const root = await mkdtemp(join(tmpdir(), "dsh-setting-old-doc-"));
+      onTestFinished(() => rm(root, { recursive: true, force: true }));
+      await writeFile(join(root, "settings.toml"), '[ui-theme]\npreference = "dark"\n', "utf8");
+
+      const { app } = await boot(root);
+      const described = unwrap(
+        await app.get(RemoteHandlers).invoke("settings/describe", {}),
+      );
+      if (!isDescribeValue(described))
+        throw new Error("settings/describe 的返回值不是 describe 值");
+      const view = described.namespaces.find((entry) => entry.ns === "ui-theme");
+      if (view === undefined) throw new Error("settings/describe 里没有 ui-theme 的视图");
+      // 用户层只有那一个字段（`user` 不能拿默认层冒充），生效值一个字段都不缺。
+      expect(view.user).toEqual({ preference: "dark" });
+      expect(view.value).toEqual({ ...themeDefaults, preference: "dark" });
+
+      // 消费方那条路按**原始签名**走一遍：字段是 `string`，`normalizeFontFamily(value: string)` 不需要
+      // 「不是字符串就返回空串」那层兜底；空串就是「用内置字体栈」。
+      const settings = themeSettingsOf(view.value);
+      if (settings === undefined) throw new Error("视图值不够主题 schema 的七个字段");
+      expect(() => ThemeSettingsSchema(settings)).not.toThrow();
+      expect([
+        normalizeFontFamily(settings.textFontFamily),
+        normalizeFontFamily(settings.codeFontFamily),
+        normalizeFontFamily(settings.terminalFontFamily),
+      ]).toEqual(["", "", ""]);
+    },
+  );
 });
 
 describe("上游按 `ctx.settings` 取配置面", () => {
   test("`settings` 发布到根，`configure` 可声明呈现并可撤销", { timeout: 20_000 }, async () => {
     const { app } = await boot();
-    const settings = app.ctx.get("settings", false) as Setting | undefined;
+    const settings = settingsFaceOf(app.ctx.get("settings", false));
     expect(settings, "上游按这个名字 inject，没有它那些行永远不激活").toBeDefined();
     expect(typeof settings?.configure, "`configure` 是上游构造期就调的方法").toBe("function");
 
@@ -443,7 +530,7 @@ describe("上游按 `ctx.settings` 取配置面", () => {
     { timeout: 20_000 },
     async () => {
       const { app } = await boot();
-      const described = unwrap<unknown>(
+      const described = unwrap(
         await app.get(RemoteHandlers).invoke("settings/describe", {}),
       );
       if (!isDescribeValue(described))
@@ -497,10 +584,42 @@ class FakeLayeredSetting {
   }
 }
 
+/**
+ * **可调用的** schema：活 schemastery 节点的运行期形态（`schema(value)` 求值 → `typeof` 是 `"function"`），
+ * 节点字段与 `toJSON()` 照旧挂在它上面。
+ *
+ * 真实 provider 行注册的就是这个形态（`@Setting({ config: LlmPiAiPlugin.Config })`）：判据若用
+ * `typeof === "object"` 去"确认"，会把它们全部判掉 → 命名空间不出现、密钥不脱敏。
+ */
+const CALLABLE_SCHEMA = Object.assign((value: unknown): unknown => value, LAYERED_SCHEMA);
+
+/** 用可调用 schema 注册的行（与真实 provider 行同形）。 */
+@Injectable()
+class FakeCallableSchemaSetting {
+  private readonly schemas = inject(SettingSchema);
+
+  onInit(): void {
+    this.schemas.register("fake-callable", CALLABLE_SCHEMA, { apiKey: "deployment-key" });
+  }
+}
+
+describe("可调用的 schema（schemastery 节点）照样脱敏", () => {
+  test("命名空间在，密钥字段被抹掉，位置由 `secrets` 说", { timeout: 20_000 }, async () => {
+    const { app } = await boot(undefined, [FakeCallableSchemaSetting]);
+    const described = unwrap(await app.get(RemoteHandlers).invoke("settings/describe", {}));
+    if (!isDescribeValue(described)) throw new Error("settings/describe 的返回值不是 describe 值");
+    const view = described.namespaces.find((entry) => entry.ns === "fake-callable");
+    expect(view, "可调用的 schema 注册的命名空间必须在 describe 里").toBeDefined();
+    expect(view?.value, "密钥只写不读").toEqual({});
+    expect(view?.base, "装配层同样脱敏").toEqual({});
+    expect(view?.secrets).toEqual([{ path: ["apiKey"], set: true }]);
+  });
+});
+
 describe("视图的三层（schema 默认 → 装配层 → 用户层）", () => {
   test("装配层进 `value` 与 `base`，密钥只写不读", { timeout: 20_000 }, async () => {
     const { app } = await boot(undefined, [FakeLayeredSetting]);
-    const described = unwrap<unknown>(
+    const described = unwrap(
       await app.get(RemoteHandlers).invoke("settings/describe", {}),
     );
     if (!isDescribeValue(described)) throw new Error("settings/describe 的返回值不是 describe 值");
@@ -526,7 +645,7 @@ describe("视图的三层（schema 默认 → 装配层 → 用户层）", () =>
         providers: { openai: { baseURL: "https://api.openai.com/v1" } },
       });
 
-      const described = unwrap<unknown>(
+      const described = unwrap(
         await app.get(RemoteHandlers).invoke("settings/describe", {}),
       );
       if (!isDescribeValue(described))

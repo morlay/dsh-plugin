@@ -4,7 +4,7 @@
 // - `settings/describe` 端点（给浏览器）；
 // - 服务面 `Setting.describe`（给宿主内的上游插件，例如上游 timeline 读 `locale`）。
 // 抄两份的后果不是「多几行」：两处视图迟早对不上，而症状是「页面里看到的与插件读到的不是一份配置」。
-import { redactSecrets, type RedactedSecret } from "@deepseek-ai/dsh-settings";
+import { redactSecrets } from "@deepseek-ai/dsh-settings";
 import type { SettingsNamespace, SettingsSecretView } from "@deepseek-ai/dsh-settings/types";
 import type { ConfigSchema, SettingDocument } from "@morlay/zephyr-app";
 
@@ -32,8 +32,8 @@ export function effectiveValueOf(
   user: SettingDocument | undefined,
 ): SettingDocument {
   const layers = mergeTree(
-    structuredClone(defaults) as SettingDocument,
-    structuredClone(rowConfig) as SettingDocument,
+    cloneTree(defaults),
+    cloneTree(rowConfig),
   );
   return user === undefined ? layers : mergeTree(layers, user);
 }
@@ -52,12 +52,43 @@ export function redactSettingValue(
   value: unknown,
 ): SettingViewValue {
   if (schema === undefined) return { value, secrets: [] };
-  const redacted = redactSecrets(schema as never, value) as {
-    readonly value: unknown;
-    readonly secrets: readonly RedactedSecret[];
-  };
+  // 注册表存的是**活的 schemastery 节点**，只是本仓类型面只声明了 `toJSON()`（理由见文件头）。
+  // 判不过**不许静默放行**：那会把密钥字段原样交出去，所以这里当场抛。
+  if (!isLiveSchema(schema)) {
+    throw new TypeError("[setting] 注册的 schema 不是可用的 schemastery 节点：无法脱敏（拒绝原样返回）");
+  }
+  const redacted = redactSecrets(schema, value);
   // 密钥位是上游的可变数组：按本包的 `readonly` 面拷一份，别把可变引用漏出去。
   return { value: redacted.value, secrets: [...redacted.secrets] };
+}
+
+/** 上游 `redactSecrets` 要的活 schemastery 节点（从它自己的签名取，不另抄一份类型）。 */
+type LiveSchema = Parameters<typeof redactSecrets>[0];
+
+/**
+ * 这个值是不是能喂给上游 `redactSecrets` 的活节点。
+ *
+ * **判据只排除明显不是**（`null` / `undefined` / 原始值）：活 schemastery 节点是**可调用对象**
+ * （`schema(value)` 求值，`typeof` 是 `"function"`），而 cordis 代理、`abstract` 契约类同样不按
+ * `typeof`/`instanceof` 出牌——用它们"确认"会把合法节点判掉（设置页丢 namespace、密钥不脱敏都是
+ * 这类回归）。这里能做的是：`undefined` 已在调用方分流，剩下的对象/函数就是同一类东西。
+ * @param value - 注册表里那份 schema。
+ * @returns 可能可用为 `true`。
+ */
+function isLiveSchema(value: unknown): value is LiveSchema {
+  if (value === null || value === undefined) return false;
+  const kind = typeof value;
+  return kind === "object" || kind === "function";
+}
+
+/**
+ * 深拷贝一棵设置树。
+ * @param value - 任意一层树（`structuredClone` 交回同一形状）。
+ * @returns 拷贝后的文档。
+ */
+function cloneTree(value: Readonly<Record<string, unknown>>): SettingDocument {
+  const clone: unknown = structuredClone(value);
+  return isSettingDocument(clone) ? clone : {};
 }
 
 /**
@@ -70,14 +101,9 @@ export function namespaceOf(document: SettingDocument, ns: string): SettingDocum
   const nested = document[ns];
   const flat = Object.entries(document).filter(([key]) => key.startsWith(`${ns}.`));
   if (flat.length === 0) {
-    return typeof nested === "object" && nested !== null && !Array.isArray(nested)
-      ? (nested as SettingDocument)
-      : undefined;
+    return isSettingDocument(nested) ? nested : undefined;
   }
-  const value: SettingDocument =
-    typeof nested === "object" && nested !== null && !Array.isArray(nested)
-      ? structuredClone(nested as SettingDocument)
-      : {};
+  const value: SettingDocument = isSettingDocument(nested) ? cloneTree(nested) : {};
   for (const [key, entry] of flat) setPath(value, key.slice(ns.length + 1).split("."), entry);
   return value;
 }
@@ -89,14 +115,17 @@ export function namespaceOf(document: SettingDocument, ns: string): SettingDocum
  * @param value - 要写入的值。
  */
 export function setPath(target: SettingDocument, path: readonly string[], value: unknown): void {
-  if (path.length === 0) return;
+  const leaf = path.at(-1);
+  if (leaf === undefined) return;
   let cursor: SettingDocument = target;
   for (const key of path.slice(0, -1)) {
     const next = cursor[key];
-    if (typeof next !== "object" || next === null || Array.isArray(next)) cursor[key] = {};
-    cursor = cursor[key] as SettingDocument;
+    if (!isSettingDocument(next)) cursor[key] = {};
+    const nested = cursor[key];
+    if (!isSettingDocument(nested)) return;
+    cursor = nested;
   }
-  cursor[path[path.length - 1] as string] = value;
+  cursor[leaf] = value;
 }
 
 /**
@@ -105,14 +134,15 @@ export function setPath(target: SettingDocument, path: readonly string[], value:
  * @param path - 键路径。
  */
 export function unsetPath(target: SettingDocument, path: readonly string[]): void {
-  if (path.length === 0) return;
+  const leaf = path.at(-1);
+  if (leaf === undefined) return;
   let cursor: SettingDocument = target;
   for (const key of path.slice(0, -1)) {
     const next = cursor[key];
-    if (typeof next !== "object" || next === null || Array.isArray(next)) return;
-    cursor = next as SettingDocument;
+    if (!isSettingDocument(next)) return;
+    cursor = next;
   }
-  delete cursor[path[path.length - 1] as string];
+  delete cursor[leaf];
 }
 /**
  * 深合并：对象逐键递归，其余类型后写覆盖（数组整体替换，不做元素合并）。
@@ -133,13 +163,8 @@ export function mergeTree(
   for (const [key, value] of Object.entries(patch)) {
     const previous = out[key];
     out[key] =
-      typeof previous === "object" &&
-      previous !== null &&
-      !Array.isArray(previous) &&
-      typeof value === "object" &&
-      value !== null &&
-      !Array.isArray(value)
-        ? mergeTree(previous as Record<string, unknown>, value as Record<string, unknown>)
+      isSettingDocument(previous) && isSettingDocument(value)
+        ? mergeTree(previous, value)
         : structuredClone(value);
   }
   return out;
@@ -167,7 +192,7 @@ export function diffTree(
       continue;
     }
     const previous = lower[key];
-    if (isPlainTree(previous) && isPlainTree(value)) {
+    if (isSettingDocument(previous) && isSettingDocument(value)) {
       const nested = diffTree(previous, value);
       if (Object.keys(nested).length > 0) out[key] = nested;
       continue;
@@ -180,10 +205,12 @@ export function diffTree(
 
 /**
  * 是不是 `mergeTree` / `diffTree` 会逐键递归的那种值（普通对象；数组与 null 都不算）。
+ *
+ * 设置文档 `SettingDocument` 就是它：本包所有"树"的收窄都走这一个判据。
  * @param value - 待判断的值。
- * @returns 是否按对象递归。
+ * @returns 是普通对象为 `true`。
  */
-function isPlainTree(value: unknown): value is Record<string, unknown> {
+export function isSettingDocument(value: unknown): value is SettingDocument {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
@@ -195,7 +222,7 @@ function isPlainTree(value: unknown): value is Record<string, unknown> {
  */
 function sameTree(left: unknown, right: unknown): boolean {
   if (left === right) return true;
-  if (!isPlainTree(left) || !isPlainTree(right)) {
+  if (!isSettingDocument(left) || !isSettingDocument(right)) {
     if (!Array.isArray(left) || !Array.isArray(right)) return false;
     return (
       left.length === right.length && left.every((item, index) => sameTree(item, right[index]))
@@ -216,5 +243,15 @@ function sameTree(left: unknown, right: unknown): boolean {
  * @returns 同一个字符串，带上上游的品牌。
  */
 export function settingsNamespaceOf(ns: string): SettingsNamespace {
-  return ns as SettingsNamespace;
+  if (!isSettingsNamespace(ns)) throw new TypeError("[setting] 命名空间名必须是字符串");
+  return ns;
+}
+
+/**
+ * 一个值够不够当命名空间名：品牌只存在于编译期，运行期判据是"它是个字符串"。
+ * @param value - 待判的值。
+ * @returns 是字符串为 `true`。
+ */
+function isSettingsNamespace(value: unknown): value is SettingsNamespace {
+  return typeof value === "string";
 }

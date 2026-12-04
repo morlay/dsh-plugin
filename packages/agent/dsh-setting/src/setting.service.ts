@@ -27,6 +27,7 @@ import {
 import {
   diffTree,
   effectiveValueOf,
+  isSettingDocument,
   mergeTree,
   namespaceOf,
   redactSettingValue,
@@ -113,7 +114,10 @@ export class SettingDefault extends Setting {
    */
   async update(ns: SettingsNamespace, patch: object, expectedRevision?: number): Promise<void> {
     const current = this.sectionOf(ns);
-    const merged = mergeTree(current, patch as Record<string, unknown>);
+    if (!isSettingDocument(patch)) {
+      throw new TypeError("[setting] update 的补丁必须是一层普通对象");
+    }
+    const merged = mergeTree(current, patch);
     this.writeSection(ns, merged, expectedRevision);
   }
 
@@ -125,7 +129,11 @@ export class SettingDefault extends Setting {
    * @returns 写完即 resolve。
    */
   async replace(ns: SettingsNamespace, section: object, expectedRevision?: number): Promise<void> {
-    this.writeSection(ns, structuredClone(section) as Record<string, unknown>, expectedRevision);
+    const clone: unknown = structuredClone(section);
+    if (!isSettingDocument(clone)) {
+      throw new TypeError("[setting] replace 的值必须是一层普通对象");
+    }
+    this.writeSection(ns, clone, expectedRevision);
   }
 
   /**
@@ -211,9 +219,7 @@ export class SettingDefault extends Setting {
   /** 一个命名空间当前存的**用户层**（文档里没有就是空对象）。 */
   private sectionOf(ns: string): Record<string, unknown> {
     const current = this.load()[ns];
-    return typeof current === "object" && current !== null
-      ? structuredClone(current as Record<string, unknown>)
-      : {};
+    return isSettingDocument(current) ? structuredClone(current) : {};
   }
 
   /**

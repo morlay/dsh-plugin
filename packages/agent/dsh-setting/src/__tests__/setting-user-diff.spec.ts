@@ -8,7 +8,7 @@
 // - **运行期**（`settingRow` 把持久化值合进行 config 再 `mount`，浅合并会让装配层的其余 provider 消失）。
 //
 // 「整段写回」不是编出来的形态：`settings/replace` 的契约语义就是「`section` 是该命名空间的新值」
-// （`packages/agent/dsh-setting/src/endpoint/settings.group.ts`），上游前端把 `value` 整段抄回来提交也走它。
+// （`packages/agent/dsh-setting/src/endpoint/settings.endpoint.ts`），上游前端把 `value` 整段抄回来提交也走它。
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -28,6 +28,7 @@ import {
   RemoteHandlersDefault,
   Setting,
   SettingSchema,
+  provideRemoteGroups,
 } from "@morlay/zephyr-app";
 import { createTestingAppEnv } from "@morlay/zephyr-app/testing";
 import { describe, expect, test } from "@morlay/zephyr/testing";
@@ -142,6 +143,10 @@ class FakeMountedRow extends settingRow(FakeUpstream) {
   }
 }
 
+/** 没有覆写 `settingDeps()` 的设置项：装配期就该当场报，报错里点出缺的那个成员。 */
+@Injectable()
+class BareMountedRow extends settingRow(FakeUpstream) {}
+
 /**
  * 本用例专属的数据根（用完删）。
  * @returns 临时目录。
@@ -165,6 +170,7 @@ async function boot(root: string, rows: readonly ProviderEntry[]): Promise<App> 
       ...provideSetting(),
       ...rows,
       RemoteHandlersDefault,
+      ...provideRemoteGroups(),
     ],
     timeoutMs: 20_000,
   });
@@ -172,15 +178,38 @@ async function boot(root: string, rows: readonly ProviderEntry[]): Promise<App> 
   return app;
 }
 
-/** `settings/describe` 里本 spec 读到的两个字段。 */
-interface DescribeValue {
-  readonly namespaces: readonly {
-    readonly ns: string;
-    readonly value: {
-      readonly providers?: Readonly<Record<string, { readonly baseURL?: string }>>;
-    } & Record<string, unknown>;
-    readonly user?: unknown;
-  }[];
+/** `settings/describe` 里一个命名空间视图：本 spec 读到的三位。 */
+interface NamespaceView {
+  readonly ns: string;
+  readonly value: {
+    readonly providers?: Readonly<Record<string, { readonly baseURL?: string }>>;
+  } & Record<string, unknown>;
+  readonly user?: unknown;
+}
+
+/**
+ * 一个条目够不够当命名空间视图（`ns` 字符串 + `value` 是对象）。
+ * @param value - `namespaces` 里的元素。
+ * @returns 够用为 `true`。
+ */
+function isNamespaceView(value: unknown): value is NamespaceView {
+  if (typeof value !== "object" || value === null) return false;
+  if (typeof Reflect.get(value, "ns") !== "string") return false;
+  const view: unknown = Reflect.get(value, "value");
+  return typeof view === "object" && view !== null;
+}
+
+/**
+ * `settings/describe` 的读数里某个命名空间的视图。
+ * @param described - `handlers.invoke("settings/describe", {})` 的返回值。
+ * @param namespace - 命名空间名。
+ * @returns 该视图，或 `undefined`。
+ */
+function namespaceViewOf(described: unknown, namespace: string): NamespaceView | undefined {
+  if (typeof described !== "object" || described === null) return undefined;
+  const namespaces: unknown = Reflect.get(described, "namespaces");
+  if (!Array.isArray(namespaces)) return undefined;
+  return namespaces.filter(isNamespaceView).find((entry) => entry.ns === namespace);
 }
 
 describe("用户层只存 diff（相对装配层 base）", () => {
@@ -225,10 +254,10 @@ describe("用户层只存 diff（相对装配层 base）", () => {
       other: "base",
     };
     const second = await boot(root, [FakeLayered]);
-    const described = (await second
+    const described: unknown = await second
       .get(RemoteHandlers)
-      .invoke("settings/describe", {})) as DescribeValue;
-    const view = described.namespaces.find((entry) => entry.ns === NS);
+      .invoke("settings/describe", {});
+    const view = namespaceViewOf(described, NS);
     if (view === undefined) throw new Error("settings/describe 里没有被测命名空间的视图");
 
     // 正面判据：用户没碰 `beta`，就该拿到装配层的**新**定义。
@@ -320,13 +349,13 @@ describe("用户层只存 diff（相对装配层 base）", () => {
     // 这是上游前端最可能做的动作：读到的生效值整段抄回来提交。
     // `base` 是装配层的**原始** config（未经上游 `Config` 规范化：适配行不继承上游的 `static Config`），
     // 用户提交的也是原始值，所以两边同形；不同形的话这里会留下「看起来不等、其实等价」的残渣。
-    const described = (await app
+    const described: unknown = await app
       .get(RemoteHandlers)
-      .invoke("settings/describe", {})) as DescribeValue;
-    const view = described.namespaces.find((entry) => entry.ns === NS);
+      .invoke("settings/describe", {});
+    const view = namespaceViewOf(described, NS);
     if (view === undefined) throw new Error("settings/describe 里没有被测命名空间的视图");
 
-    await setting.replace(ns(NS), view.value as Record<string, unknown>);
+    await setting.replace(ns(NS), view.value);
 
     expect(Object.hasOwn(setting.snapshot(), NS)).toBe(false);
   });
@@ -410,5 +439,16 @@ describe("`diffTree` 是 `mergeTree` 的逆运算", () => {
   test("`diffTree` 只留差异：与 lower 逐字相同的叶子不进结果", () => {
     expect(diffTree({ a: 1, b: { c: 2 } }, { a: 1, b: { c: 2 } })).toEqual({});
     expect(diffTree({ a: { b: 1, c: 2 } }, { a: { b: 1, c: 3 } })).toEqual({ a: { c: 3 } });
+  });
+});
+
+describe("`settingRow` 模板的默认实现", () => {
+  test("没有覆写 `settingDeps()` 时装配期当场报，文案点出模板与缺的成员", async () => {
+    // 编译期不再强制（`abstract` 会让返回类型无法落到 `T`），所以这条钉住「漏写一定在装配期炸」。
+    const root = await makeRoot();
+    const failure: unknown = await boot(root, [BareMountedRow]).catch((error: unknown) => error);
+    expect(String(failure), "装配期必须当场报").toMatch(/没有实现/u);
+    expect(String(failure), "文案要点出模板").toMatch(/settingRow/u);
+    expect(String(failure), "文案要点出缺的成员").toMatch(/settingDeps\(\)/u);
   });
 });

@@ -10,24 +10,15 @@ import { configure, without, type ProviderEntry } from "@morlay/zephyr";
 import {
   AppEnvDefault,
   provideApiGateway,
+  provideRemoteGroups,
   provideConnection,
   provideTypert,
   provideWeb,
 } from "@morlay/zephyr-app";
 import { describe, expect, mountFullApp, provideAppEnv, test } from "@morlay/zephyr-app/testing";
 import { provideSetting } from "../server/index.ts";
-import { SettingEndpointDefault } from "../server/setting-endpoint.service.ts";
-
-/** `settings/describe` 的应答里本 spec 读到的那一层（**单层**：端点回裸值，拦截器包一层 `{ ok, value }`）。 */
-interface DescribeEnvelope {
-  readonly result?: {
-    readonly ok?: boolean;
-    readonly value?: {
-      readonly writable?: boolean;
-      readonly namespaces?: readonly { readonly ns?: string }[];
-    };
-  };
-}
+import { SettingEndpointDefault } from "../server/settings.endpoint.ts";
+import { at } from "./support/wire.ts";
 
 /**
  * 起一棵「只剩 settings 这一组」的宿主：wire 载体 + 被测域。
@@ -46,6 +37,8 @@ async function mountHost(dataDir: string, settingsRows: readonly ProviderEntry[]
       ...provideConnection(),
       ...provideTypert(),
       ...provideApiGateway(),
+      // `settings/*` 的执行面由装载入口按端点行的声明注册（网关只负责认领与分派）。
+      ...provideRemoteGroups(),
       ...settingsRows,
     ],
     timeoutMs: 120_000,
@@ -85,14 +78,15 @@ describe("settings 组的 wire 载体", { timeout: 180_000 }, () => {
     const { status, text } = await postSettingsDescribe(host.origin);
     // 404 = 没人认领（装配缺行 / 桥没装）；200 才说明「注册 → 认领 → 分派」整条通。
     expect(status, "`/api/settings/describe` 必须被认领（404 就是没认领）").toBe(200);
-    const body = JSON.parse(text) as DescribeEnvelope;
-    expect(body.result?.ok, "拦截器的结果面").toBe(true);
+    // `JSON.parse` 交回没有类型的值：按判据要的那几层路径读（**单层**：端点回裸值）。
+    const body: unknown = JSON.parse(text);
+    expect(at(body, "result", "ok"), "拦截器的结果面").toBe(true);
     // **单层**：端点回裸值。双包时这里是 `{ ok: true, value: {…} }`，所以直接断言「不带 `ok`」。
-    expect(body.result?.value, "端点直接回视图（不再自带 `ok`）").not.toHaveProperty("ok");
+    expect(at(body, "result", "value"), "端点直接回视图（不再自带 `ok`）").not.toHaveProperty("ok");
 
-    const view = body.result?.value;
-    expect(typeof view?.writable, "视图里的 `writable`").toBe("boolean");
-    expect(Array.isArray(view?.namespaces), "视图里的 `namespaces`").toBe(true);
+    const view = at(body, "result", "value");
+    expect(typeof at(view, "writable"), "视图里的 `writable`").toBe("boolean");
+    expect(Array.isArray(at(view, "namespaces")), "视图里的 `namespaces`").toBe(true);
   });
 
   test("剔掉 `SettingEndpointDefault` 后同一条请求是 404", async ({ appEnv }) => {

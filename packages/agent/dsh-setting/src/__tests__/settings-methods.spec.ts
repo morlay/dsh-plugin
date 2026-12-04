@@ -8,7 +8,7 @@
  */
 import { remoteDescriptorsOf } from "@morlay/zephyr-app/remote";
 import { describe, expect, test } from "@morlay/zephyr/testing";
-import { SettingsEndpoint } from "../endpoint/settings.group.ts";
+import { SettingsEndpoint } from "../endpoint/settings.endpoint.ts";
 import { SETTINGS_REMOTE } from "../endpoint/index.ts";
 
 /** descriptor 里本 spec 只读的两个字段（宽化成 string，避免与上游的字面量联合打架）。 */

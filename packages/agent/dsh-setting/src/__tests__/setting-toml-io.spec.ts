@@ -14,6 +14,7 @@ import { bootstrapApplication, type App } from "@morlay/zephyr";
 import { AppEnv, RemoteHandlersDefault, Setting } from "@morlay/zephyr-app";
 import { createTestingAppEnv } from "@morlay/zephyr-app/testing";
 import { describe, expect, test } from "@morlay/zephyr/testing";
+import { at } from "./support/wire.ts";
 import { provideSetting } from "../server/setting.provide.ts";
 import { settingsNamespaceOf as ns } from "../setting-view.ts";
 
@@ -111,9 +112,7 @@ describe("配置文档落在 settings.toml", () => {
     expect(text).toContain('persona = """');
 
     const second = await boot(root);
-    expect((second.get(Setting).snapshot()["session-mode"] as { persona?: string }).persona).toBe(
-      persona,
-    );
+    expect(at(second.get(Setting).snapshot(), "session-mode", "persona")).toBe(persona);
   });
 
   test("坏 toml 故意吞：退到空文档、照常起得来，写一次就覆盖掉坏内容", async () => {

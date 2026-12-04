@@ -22,12 +22,23 @@ interface UpstreamMethod {
  * @returns 方法表。
  */
 function upstreamMethods(): readonly UpstreamMethod[] {
-  const contribution = UPSTREAM_TYPERT as {
-    readonly invocations?: readonly (UpstreamMethod & { readonly id?: string })[];
-  };
-  return (contribution.invocations ?? []).filter((method) =>
-    (method.id ?? "").includes("#settings/"),
-  );
+  // 上游 `TYPERT` 的静态类型是 `unknown`（生成物没有类型面）：按 `invocations` 那条读一次。
+  if (typeof UPSTREAM_TYPERT !== "object" || UPSTREAM_TYPERT === null) return [];
+  const invocations: unknown = Reflect.get(UPSTREAM_TYPERT, "invocations");
+  if (!Array.isArray(invocations)) return [];
+  return invocations
+    .filter(isUpstreamMethod)
+    .filter((method) => (method.id ?? "").includes("#settings/"));
+}
+
+/**
+ * 一条上游方法够不够本 spec 读（`method` 是必读字段，`id` 用来挑组）。
+ * @param value - 方法表里的元素。
+ * @returns 有字符串 `method` 为 `true`。
+ */
+function isUpstreamMethod(value: unknown): value is UpstreamMethod & { readonly id?: string } {
+  if (typeof value !== "object" || value === null) return false;
+  return typeof Reflect.get(value, "method") === "string";
 }
 
 /**

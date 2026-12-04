@@ -45,6 +45,7 @@ export class SettingLoader implements OnInit, OnDispose {
       .then(async () => {
         await mkdir(dirname(this.documentPath), { recursive: true });
         await writeFile(this.documentPath, text, "utf8");
+        return;
       })
       .catch((error: unknown) => {
         // 事实型观测：写盘失败的原始错误，不吞。

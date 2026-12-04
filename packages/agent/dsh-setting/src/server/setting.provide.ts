@@ -1,9 +1,8 @@
 import { provide } from "@morlay/zephyr";
-import { remoteDescriptor } from "@morlay/zephyr-app";
-import { SettingEndpointDefault } from "./setting-endpoint.service.ts";
-import { SettingLoader } from "../setting-loader.service.ts";
+import { SettingEndpointDefault } from "./settings.endpoint.ts";
+import { SettingLoader } from "@morlay/dsh-setting";
 import { SettingSchema } from "@morlay/zephyr-app";
-import { SettingDefault } from "../setting.service.ts";
+import { SettingDefault } from "@morlay/dsh-setting";
 
 // setting 的装配面：**机制**（IO + 注册表 + 文档 + 端点）。
 //
@@ -17,7 +16,7 @@ export const provideSetting = provide([
   SettingSchema,
   // 配置文档（`<dataDir>/settings.toml`）。
   SettingDefault,
-  // 配置文档的 wire 面。
+  // 配置文档的 wire 面（`settings/*` 与 `credentials/*` 两组都在这份上游 descriptor 里，
+  // 归这一行的 `@RemoteGroup` 声明）。
   SettingEndpointDefault,
-  remoteDescriptor(() => import("@deepseek-ai/dsh-api-settings-controller/remote")),
 ]);

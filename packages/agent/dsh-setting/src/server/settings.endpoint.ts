@@ -6,22 +6,22 @@
 //
 // 三层都按 schema 的 `role('secret')` 脱敏，`secrets` 如实给出每个密钥位「有没有值」：密钥只写不读，
 // UI 靠它渲染「已设置 / 未设置」，读回的永远是抹掉之后的树。
-import { RemoteHandlers } from "@morlay/zephyr-app";
-import { inject, Injectable, type OnInit } from "@morlay/zephyr";
-import { registerRemoteGroup } from "@morlay/zephyr-app/remote";
+import { inject } from "@morlay/zephyr";
+import { RemoteGroup } from "@morlay/zephyr-app/remote";
 import { Setting, type SettingDocument } from "@morlay/zephyr-app";
 import { SettingSchema, type ConfigSchema } from "@morlay/zephyr-app";
 import type { RedactedSecret } from "@deepseek-ai/dsh-settings";
 import type { SettingsNamespaceView, SettingsPathOpView } from "@deepseek-ai/dsh-settings/types";
 import {
   effectiveValueOf,
+  isSettingDocument,
   namespaceOf,
   redactSettingValue,
   settingsNamespaceOf,
   setPath,
   unsetPath,
-} from "../setting-view.ts";
-import { SettingsEndpoint } from "../endpoint/index.ts";
+} from "@morlay/dsh-setting";
+import { SettingsEndpoint } from "@morlay/dsh-setting/endpoint";
 
 // 视图与路径操作**就是上游那两个类型**（`@deepseek-ai/dsh-settings/types`）：手写一份只会多一处会漂的声明，
 // 而且上游 `ui-settings` 的 `config-form` 用 `'base' in view` 判「是不是装配层给的」——两处声明迟早漂在那里。
@@ -31,10 +31,8 @@ type NamespaceView = SettingsNamespaceView;
 type JsonValue = SettingsNamespaceView["schema"];
 
 /** `settings` 组的宿主实现（继承契约：方法名 / wire 名 / 形参只有契约一处声明）。 */
-@Injectable()
-export class SettingEndpointDefault extends SettingsEndpoint implements OnInit {
-  private readonly handlers = inject(RemoteHandlers);
-
+@RemoteGroup({ loadTypertRemote: () => import("@deepseek-ai/dsh-api-settings-controller/remote") })
+export class SettingEndpointDefault extends SettingsEndpoint {
   private readonly setting = inject(Setting);
 
   /** 各命名空间的配置 schema（provider 行注册；没注册的给最小 object schema）。 */
@@ -42,10 +40,6 @@ export class SettingEndpointDefault extends SettingsEndpoint implements OnInit {
 
   /** revision 只用于让 UI 判断「这份视图旧不旧」；本装配没有并发写，按写入次数递增即可。 */
   private readonly revisions = new Map<string, number>();
-
-  onInit(): void {
-    registerRemoteGroup(this.handlers, this);
-  }
 
   /**
    * 描述所有命名空间。
@@ -88,10 +82,7 @@ export class SettingEndpointDefault extends SettingsEndpoint implements OnInit {
     {
       const document = this.setting.snapshot();
       const current = document[ns];
-      const value: SettingDocument =
-        typeof current === "object" && current !== null
-          ? structuredClone(current as SettingDocument)
-          : {};
+      const value: SettingDocument = isSettingDocument(current) ? structuredClone(current) : {};
       for (const op of ops) {
         if (op.op === "set") setPath(value, op.path, op.value);
         else unsetPath(value, op.path);
@@ -163,10 +154,7 @@ export class SettingEndpointDefault extends SettingsEndpoint implements OnInit {
    * @returns UI 读的视图。
    */
   private viewOf(ns: string, user?: unknown): NamespaceView {
-    const userLayer =
-      typeof user === "object" && user !== null && !Array.isArray(user)
-        ? (user as SettingDocument)
-        : undefined;
+    const userLayer = isSettingDocument(user) ? user : undefined;
     const schema = this.schemas.liveOf(ns);
     const base = this.schemas.baseOf(ns);
     // 计算时按「空层」（`base ?? {}`）；视图层按「有没有装配层」分派（见下）。两个语义分开处理。
@@ -175,7 +163,7 @@ export class SettingEndpointDefault extends SettingsEndpoint implements OnInit {
     return {
       autoGenerate: false,
       ns,
-      schema: (this.schemas.get(ns) ?? { type: "object", dict: {} }) as JsonValue,
+      schema: jsonValueOf(this.schemas.get(ns) ?? { type: "object", dict: {} }),
       value: redacted.value,
       ...(base === undefined ? {} : { base: redactOf(schema, base).value }),
       ...(userLayer === undefined ? {} : { user: redactOf(schema, userLayer).value }),
@@ -202,8 +190,35 @@ function redactOf(
 ): { value: JsonValue; secrets: readonly RedactedSecret[] } {
   const redacted = redactSettingValue(schema, value);
   return {
-    value: redacted.value as JsonValue,
+    value: jsonValueOf(redacted.value),
     // 契约给的 `path` 是只读的，上游视图要可变数组；在边界拷一份，别把内部引用漏出去。
     secrets: redacted.secrets.map((secret) => ({ path: [...secret.path], set: secret.set })),
   };
+}
+
+/**
+ * wire 视图字段要的**可序列化值**：判据就是"JSON 能表示"。
+ *
+ * 设置文档是 TOML 落盘的，本来就只含这些；判不过说明上游塞了别的东西（函数 / `undefined` / 类实例），
+ * 在视图边界当场报，比让 wire 序列化时静默改成别的形状清楚。
+ * @param value - 待判的值。
+ * @returns 同一个值，按 `JsonValue` 看。
+ * @throws TypeError 不是可序列化值时抛。
+ */
+function jsonValueOf(value: unknown): JsonValue {
+  if (isJsonValue(value)) return value;
+  throw new TypeError(`[setting] 视图字段不是可序列化的 JSON 值（拿到 ${typeof value}）`);
+}
+
+/**
+ * 这个值能不能用 JSON 表示（递归判据；非有限数字不算）。
+ * @param value - 待判的值。
+ * @returns 能表示为 `true`。
+ */
+function isJsonValue(value: unknown): value is JsonValue {
+  if (value === null || typeof value === "string" || typeof value === "boolean") return true;
+  if (typeof value === "number") return Number.isFinite(value);
+  if (Array.isArray(value)) return value.every(isJsonValue);
+  if (!isSettingDocument(value)) return false;
+  return Object.values(value).every(isJsonValue);
 }
