@@ -2,6 +2,25 @@ import { describe, expect, test } from "@morlay/zephyr/testing";
 import { CliError } from "../errors.ts";
 import { flagOf, helpOf, parseParams, usageOf, type ParamSpecs } from "../params.ts";
 
+/**
+ * 判据：值是不是 `CliError`（用例里 `catch` 到的是 `unknown`）。
+ * @param value - `catch` 到的值。
+ * @returns 是不是 `CliError`。
+ */
+function isCliError(value: unknown): value is CliError {
+  return value instanceof CliError;
+}
+
+/**
+ * `catch` 到的值 → `CliError`。
+ * @param value - `catch` 到的值。
+ * @returns 同一个值。
+ * @throws 它不是 `CliError`（用例期望的错类型变了）。
+ */
+function cliErrorOf(value: unknown): CliError {
+  if (!isCliError(value)) throw new Error(`[spec] 抛的不是 CliError（拿到 ${typeof value}）`);
+  return value;
+}
 const specs: ParamSpecs = {
   workspace: { kind: "position", description: "工作区" },
   dataDir: {
@@ -48,7 +67,7 @@ describe("参数声明即 flags", () => {
     try {
       unknown();
     } catch (error) {
-      expect((error as CliError).code).toBe(2);
+      expect(cliErrorOf(error).code).toBe(2);
     }
     expect(() => parseParams(specs, ["--port"])).toThrow(/缺一个值/u);
   });

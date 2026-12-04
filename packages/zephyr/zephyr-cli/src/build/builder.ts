@@ -22,6 +22,7 @@ import { createRequire as createRequireOf } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { errnoCodeOf, jsonRecordOf, stringOf } from "../shape.ts";
 import { promisify } from "node:util";
 import { InjectionToken } from "@morlay/zephyr";
 import { compile } from "@morlay/zephyr-dev";
@@ -199,7 +200,7 @@ export async function buildRuntime(input: BuildInput): Promise<void> {
     try {
       await rename(source, input.layout.nodeModules);
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EXDEV") throw error;
+      if (errnoCodeOf(error) !== "EXDEV") throw error;
       await cp(source, input.layout.nodeModules, { recursive: true, verbatimSymlinks: true });
     }
   } catch (error) {
@@ -239,7 +240,7 @@ export async function assembleEntry(input: BuildInput): Promise<void> {
  */
 async function manifestOf(input: BuildInput): Promise<string> {
   const raw = await readFile(join(input.resolved.workspace, "package.json"), "utf8");
-  const source = JSON.parse(raw) as Record<string, unknown>;
+  const source = jsonRecordOf(raw, "工作区 package.json");
   const manifest = {
     name: source["name"],
     version: source["version"],
@@ -389,5 +390,5 @@ export async function resetClosure(layout: ZephyrLayout): Promise<void> {
 export async function appPackageNameOf(workspace: string): Promise<string> {
   const raw = await readFile(join(workspace, "package.json"), "utf8").catch(() => undefined);
   if (raw === undefined) return basename(workspace);
-  return (JSON.parse(raw) as { name?: string }).name ?? basename(workspace);
+  return stringOf(jsonRecordOf(raw, "应用 package.json"), "name") ?? basename(workspace);
 }

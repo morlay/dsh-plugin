@@ -10,6 +10,7 @@
 import { pathToFileURL } from "node:url";
 import type { ProviderList } from "@morlay/zephyr";
 import { CliError } from "./errors.ts";
+import { propertyOf } from "./shape.ts";
 import type { CliModeValues } from "./mode.ts";
 
 /** 入口默认导出的两种形态。 */
@@ -30,12 +31,10 @@ export async function loadServerProviders(
   version = 0,
 ): Promise<ProviderList> {
   const url = `${pathToFileURL(entry).href}?v=${String(version)}`;
-  const module = (await import(url)) as { default?: unknown; providers?: unknown };
-  const exported = module.providers ?? module.default;
+  const module = await import(url);
+  const exported = propertyOf(module, "providers") ?? propertyOf(module, "default");
   const providers =
-    typeof exported === "function"
-      ? (exported as (m: CliModeValues) => ProviderList)(mode)
-      : exported;
+    typeof exported === "function" ? Reflect.apply(exported, undefined, [mode]) : exported;
   if (!Array.isArray(providers)) {
     throw new CliError(
       `${entry} 没有导出 provider 清单：默认导出（或具名 providers）应当是 [...provideXxx()]，或一个 (mode) => 清单 的函数。`,

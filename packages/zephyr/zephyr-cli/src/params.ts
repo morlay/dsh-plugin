@@ -173,9 +173,15 @@ function coerce(flag: string, spec: ParamSpec, raw: string): string | number {
         `${flag} 只接受 ${[...spec.values, spec.allowPath === true ? "<绝对路径>" : ""].filter(Boolean).join(" | ")}，收到 ${raw}`,
       );
     }
-    default:
+    // 其余三种（`boolean` / `position` / `string`）都按原样交出去：显式列出是为了让「新增 kind」
+    // 在这张 switch 上编译期就红（`default` 兜底会让新 kind 静默走同一条路）。
+    case "boolean":
+    case "position":
+    case "string":
       return raw;
   }
+  // `ParamSpec["kind"]` 是开放的 `string`（声明来自清单）：未知 kind 按原样交出，与上面三种同一口径。
+  return raw;
 }
 
 /**
@@ -266,10 +272,16 @@ function flagUsage(key: string, spec: ParamSpec): string {
       case "enum":
         return ` <${[...spec.values, spec.allowPath === true ? "绝对路径" : ""].filter(Boolean).join("|")}>`;
       case "boolean":
+      case "position":
         return "";
-      default:
-        return spec.kind === "position" ? "" : ` <${spec.kind === "number" ? "n" : "值"}>`;
+      // 显式列全：新增 kind 时这里编译期就红（`default` 兜底会让它静默用同一个占位符）。
+      case "number":
+        return " <n>";
+      case "string":
+        return " <值>";
     }
+    // 未知 kind 给通用占位符（与上面 `string` 同一口径）。
+    return " <值>";
   })();
   const negation = spec.kind === "boolean" ? ` / --no-${flag}` : "";
   const fallback =

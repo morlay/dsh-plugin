@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { inject, Injectable, Logger, type App } from "@morlay/zephyr";
 import { Command, type CommandInput } from "../command.ts";
+import { callableOf, isObjectLike } from "../shape.ts";
 import { Workspace } from "../config/contract.ts";
 import { CliError } from "../errors.ts";
 import { CliMode } from "../mode.ts";
@@ -57,22 +58,28 @@ export class PreviewCommand extends Command {
  * @throws CliError 入口没有导出装配函数，或它没返回一个可卸载的应用。
  */
 async function bootFromArtifact(bootstrap: string, mode: unknown): Promise<App> {
-  const module = (await import(pathToFileURL(bootstrap).href)) as { default?: unknown };
-  const boot = module.default;
-  if (typeof boot !== "function") {
+  const loaded = await import(pathToFileURL(bootstrap).href);
+  const boot = callableOf(loaded, "default");
+  if (boot === undefined) {
     throw new CliError(
       `${bootstrap} 没有导出装配函数：bootstrap.mjs 应当 export default (mode) => 装配好的应用（由 zephyr build 生成）。`,
     );
   }
-  const app = (await (boot as (input: unknown) => Promise<unknown>)(mode)) as
-    | { dispose?: () => Promise<void> }
-    | undefined;
-  if (app === undefined || typeof app.dispose !== "function") {
+  const app = await boot(mode);
+  if (!isApp(app)) {
     throw new CliError(`${bootstrap} 的装配函数没有返回可卸载的应用（缺 dispose）。`);
   }
-  return app as App;
+  return app;
 }
 
+/**
+ * 判据：值能不能当装配好的应用用（`dispose` 是它对外唯一必需的口）。
+ * @param value - `bootstrap.mjs` 的装配函数返回值。
+ * @returns 能不能当 `App` 用。
+ */
+function isApp(value: unknown): value is App {
+  return isObjectLike(value) && typeof callableOf(value, "dispose") === "function";
+}
 /**
  * 产物齐不齐：`bootstrap.mjs` 与 `client_modules/` 缺一个就报错。
  *

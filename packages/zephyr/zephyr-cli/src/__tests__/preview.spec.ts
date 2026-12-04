@@ -10,6 +10,27 @@ import { onTestFinished } from "vitest";
 import { Command } from "../command.ts";
 import { PreviewCommand } from "../commands/preview.ts";
 import { Workspace } from "../config/contract.ts";
+
+/**
+ * 判据：值是不是 `CliError`（用例里 `catch` 到的是 `unknown`）。
+ * @param value - `catch` 到的值。
+ * @returns 是不是 `CliError`。
+ */
+function isCliError(value: unknown): value is CliError {
+  return value instanceof CliError;
+}
+
+/**
+ * `catch` 到的值 → `CliError`。
+ * @param value - `catch` 到的值。
+ * @returns 同一个值。
+ * @throws 它不是 `CliError`（用例期望的错类型变了）。
+ */
+function cliErrorOf(value: unknown): CliError {
+  if (!isCliError(value)) throw new Error(`[spec] 抛的不是 CliError（拿到 ${typeof value}）`);
+  return value;
+}
+
 import { CliError } from "../errors.ts";
 import { CliLogger } from "../logger.ts";
 import { CliMode, type CliModeValues } from "../mode.ts";
@@ -73,10 +94,10 @@ describe("preview（判据 7：缺产物就报错）", () => {
         (rejected: unknown) => rejected,
       );
       expect(error).toBeInstanceOf(CliError);
-      expect((error as CliError).message).toContain("bootstrap.mjs");
-      expect((error as CliError).message).toContain("zephyr build");
+      expect(cliErrorOf(error).message).toContain("bootstrap.mjs");
+      expect(cliErrorOf(error).message).toContain("zephyr build");
       // 退出码非 0（`runCli` 据此返回）。
-      expect((error as CliError).code).toBe(1);
+      expect(cliErrorOf(error).code).toBe(1);
     } finally {
       await app.dispose();
     }

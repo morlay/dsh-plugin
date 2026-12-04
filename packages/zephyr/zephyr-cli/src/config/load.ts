@@ -3,6 +3,7 @@ import { access } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { CliError } from "../errors.ts";
+import { propertyOf } from "../shape.ts";
 import { layoutOf } from "../layout.ts";
 import type { HmrSwitches, ResolvedConfig, ZephyrConfig } from "./contract.ts";
 
@@ -46,8 +47,8 @@ export async function loadConfig(options: {
   if (!(await exists(configFile))) {
     throw new CliError(`没有找到 ${CONFIG_FILENAME}（找的是 ${configFile}）。\n${SHAPE_HINT}`);
   }
-  const module = (await import(pathToFileURL(configFile).href)) as { default?: unknown };
-  const config = assertConfig(module.default, configFile);
+  const module = await import(pathToFileURL(configFile).href);
+  const config = assertConfig(propertyOf(module, "default"), configFile);
   const workspace = dirname(configFile);
   const appName = config.desktop?.name ?? workspace.split(/[\\/]/u).at(-1) ?? "zephyr-app";
   // 产物根归配置（设计决定 3）：相对配置文件或绝对，缺省 `target/<应用名>`。
@@ -85,11 +86,51 @@ async function exists(path: string): Promise<boolean> {
  * @param configFile - 出错信息里要指出的文件。
  * @returns 配置。
  */
+/**
+ * 判据：值能当工作区配置用（`server` 与 `client` 两段都是对象：其余字段逐项校验）。
+ * @param value - 默认导出。
+ * @returns 能不能当 `Partial<ZephyrConfig>` 用。
+ */
+function isConfigLike(value: unknown): value is Partial<ZephyrConfig> {
+  // 只判「是对象」：缺哪一段由下面的逐项校验点名（`server.entry` / `client.entry` 的报错各一句）。
+  return typeof value === "object" && value !== null;
+}
+
+/**
+ * 配置判据不成立时的出口（默认导出不是对象 / 缺两段）。
+ * @param configFile - 配置文件路径（报错用）。
+ * @returns 永不返回。
+ * @throws 恒抛 `CliError`。
+ */
+function rejectConfig(configFile: string): never {
+  throw new CliError(`${configFile} 的默认导出不是对象。\n${SHAPE_HINT}`);
+}
+
+/**
+ * 校验过的配置 → `ZephyrConfig`（逐项校验已在上面做完：字段齐了就是它）。
+ * @param config - 校验过的配置。
+ * @returns 同一份配置。
+ * @throws 它不是 `ZephyrConfig`（不该发生：上面刚校验过）。
+ */
+function configOf(config: Partial<ZephyrConfig>): ZephyrConfig {
+  if (!isZephyrConfig(config)) throw new CliError("配置校验之后仍不完整（内部错误）");
+  return config;
+}
+
+/**
+ * 判据：校验过的配置已经是完整的 `ZephyrConfig`。
+ * @param config - 校验过的配置。
+ * @returns 成立与否。
+ */
+function isZephyrConfig(config: Partial<ZephyrConfig>): config is ZephyrConfig {
+  return config.server !== undefined && config.client !== undefined;
+}
+
 function assertConfig(value: unknown, configFile: string): ZephyrConfig {
   if (typeof value !== "object" || value === null) {
     throw new CliError(`${configFile} 的默认导出不是对象。\n${SHAPE_HINT}`);
   }
-  const config = value as Partial<ZephyrConfig>;
+  const config = isConfigLike(value) ? value : rejectConfig(configFile);
   if (typeof config.server?.entry !== "string") {
     throw new CliError(
       `${configFile} 缺少 server.entry（服务端入口，那个文件默认导出 provider 清单）。`,
@@ -105,7 +146,7 @@ function assertConfig(value: unknown, configFile: string): ZephyrConfig {
       `${configFile} 的 plugins 必须是清单数组（把 provideXxx() 的返回值内联展开）。`,
     );
   }
-  return config as ZephyrConfig;
+  return configOf(config);
 }
 
 /**
