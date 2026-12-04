@@ -1,4 +1,5 @@
 import { describe, expect, test } from "@morlay/zephyr/testing";
+import { uncheckedRowOf } from "./support/unchecked.ts";
 import {
   DbError,
   classifyError,
@@ -69,10 +70,10 @@ describe("健壮性", () => {
     try {
       await ensureSchema(database, [readings]);
       const table = database.table(readings);
-      await expect(table.insert({ f_at: 1, f_typo: "x" } as never)).rejects.toThrow(
+      await expect(table.insert(uncheckedRowOf({ f_at: 1, f_typo: "x" }))).rejects.toThrow(
         /unknown column/u,
       );
-      await expect(table.update({ f_typo: "x" } as never)).rejects.toThrow(/unknown column/u);
+      await expect(table.update(uncheckedRowOf({ f_typo: "x" }))).rejects.toThrow(/unknown column/u);
     } finally {
       await database.close();
     }

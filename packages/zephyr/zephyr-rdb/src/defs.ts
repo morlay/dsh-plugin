@@ -4,7 +4,9 @@ import type { Database } from "./database/types.ts";
 // 所以再加一张表 / 一列时不需要另写迁移 SQL，也不需要在 sqlite 与 postgres 各写一遍。
 
 // 列类型：只保留跨方言能一一映射的那几种（`json` 在 SQLite 存 TEXT、PostgreSQL 用 JSONB）。
-export type ColumnTypeName = "serial" | "integer" | "bigint" | "text" | "boolean" | "json";
+// `blob` 是唯一的二进制列：SQLite 存 `BLOB`、PostgreSQL 存 `BYTEA`，读写类型都是 `Uint8Array`。
+// 它的用途是**把大块字节放到堆外**（例如会话的 `f_data`），不是给业务当文本用。
+export type ColumnTypeName = "serial" | "integer" | "bigint" | "text" | "boolean" | "json" | "blob";
 
 // 外键的删除动作（与 SQL 的 ON DELETE 同名）。
 export type DeleteAction = "cascade" | "set null" | "restrict" | "no action";
@@ -84,10 +86,13 @@ export function defineTable<const T extends TableDef>(def: T): Table<T> {
     }
   }
   // 定义即操作钩子：`users.table(db)` 等价于 `db.table(users)`，业务侧不需要记两套写法。
-  return {
+  // `Database.table` 的泛型按**传进来的定义**推（`table<T extends TableDef>(definition: T)`），
+  // 所以这里不需要断言：`def` 就是 `T`，句柄自然是 `TableHandle<T>`。
+  const table: Table<T> = {
     ...def,
-    table: (database: Database) => database.table(def) as TableHandle<T>,
-  } as Table<T>;
+    table: (database: Database): TableHandle<T> => database.table(def),
+  };
+  return table;
 }
 
 // 声明一组表。

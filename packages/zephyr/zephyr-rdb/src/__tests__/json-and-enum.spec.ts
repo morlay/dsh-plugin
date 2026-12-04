@@ -1,4 +1,5 @@
 import { describe, expect, test } from "@morlay/zephyr/testing";
+import { uncheckedRowOf } from "./support/unchecked.ts";
 import {
   createDialect,
   createTableSql,
@@ -46,7 +47,7 @@ describe("枚举与 JSON 列", () => {
       await expect(table.insert({ f_state: "bogus", f_data: { kind: "x" } })).rejects.toThrow(
         /must be one of pending, done/u,
       );
-      await expect(table.update({ f_state: "bogus" } as never)).rejects.toThrow(
+      await expect(table.update(uncheckedRowOf({ f_state: "bogus" }))).rejects.toThrow(
         /must be one of pending, done/u,
       );
 

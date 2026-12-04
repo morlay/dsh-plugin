@@ -1,7 +1,10 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { Pool, types as pgTypes, type PoolClient } from "pg";
+/** pg 的 OID 枚举（`pg-types` 的 `TypeId`：从 `pg` 的 `types` 面取，不另引包）。 */
+type TypeId = Parameters<typeof pgTypes.getTypeParser>[0];
 import Cursor from "pg-cursor";
 import { canceledError } from "../error.ts";
+import { isRecord } from "../record.ts";
 import { closedError, createLifecycle } from "./lifecycle.ts";
 import { postgresLibraryKey } from "./library.ts";
 import { savepointName, serialQueueFor } from "./queue.ts";
@@ -14,6 +17,26 @@ import type { Executor, ExecutorOptions, OpenConfig } from "./types.ts";
 // - `numeric`（OID 1700）保持驱动默认的字符串（可能是定点小数，BigInt 也不对）。
 //
 // 业务侧要 number 时自己 `Number(x)`（毫秒时间戳与计数在安全整数内，转换是安全的）。
+/**
+ * 判据：值是正整数（PG 的 OID 域）。
+ * @param value - 任意值。
+ * @returns 能不能当 `TypeId` 用。
+ */
+function isTypeId(value: unknown): value is TypeId {
+  return typeof value === "number" && Number.isInteger(value) && value > 0;
+}
+
+/**
+ * 取 pg 的 `TypeId`（我们的端口把 OID 声明成 `number`，`pg-types` 收的是它自己那份枚举）。
+ * @param oid - 端口给的 OID。
+ * @returns 同一个 OID（按 `TypeId` 看）。
+ * @throws 它不是正整数。
+ */
+function typeIdOf(oid: number): TypeId {
+  if (!isTypeId(oid)) throw new TypeError(`[zephyr-rdb] 不是合法 OID：${String(oid)}`);
+  return oid;
+}
+
 export function bigintTypes(): {
   getTypeParser: (oid: number, format?: "text" | "binary") => (value: string) => unknown;
 } {
@@ -23,14 +46,23 @@ export function bigintTypes(): {
       if (oid === INT8) {
         return (value: string) => (value === null ? null : BigInt(value));
       }
-      const parser = pgTypes.getTypeParser(oid, format);
-      return parser as (value: string) => unknown;
+      return pgTypes.getTypeParser(typeIdOf(oid), format);
     },
   };
 }
 
 interface QueryResultRows {
   readonly rows: unknown[];
+}
+
+// `pg_backend_pid()` 回来的那一列：整数就是整数（驱动按 int4 给 number），别的形状一律 fail loud。
+function readPid(row: unknown): number {
+  if (!isRecord(row)) throw new Error("zephyr-rdb: pg_backend_pid() 没回行");
+  const pid = row["pid"];
+  if (typeof pid !== "number") {
+    throw new Error(`zephyr-rdb: pg_backend_pid() 回了 ${typeof pid}，不是整数`);
+  }
+  return pid;
 }
 
 // PostgreSQL 连接池：返回池上的执行面（游标 + int8 → BigInt）。
@@ -50,8 +82,8 @@ export function openPostgres(config: Extract<OpenConfig, { dialect: "postgres" }
   const pidOf = async (client: PoolClient): Promise<number> => {
     const known = backendPids.get(client);
     if (known !== undefined) return known;
-    const result = (await client.query("SELECT pg_backend_pid() AS pid")) as QueryResultRows;
-    const pid = Number((result.rows[0] as { pid?: unknown } | undefined)?.pid);
+    const result = await client.query("SELECT pg_backend_pid() AS pid");
+    const pid = readPid(result.rows[0]);
     backendPids.set(client, pid);
     return pid;
   };
@@ -87,7 +119,9 @@ export function openPostgres(config: Extract<OpenConfig, { dialect: "postgres" }
   ): Promise<QueryResultRows> => {
     const detach = await armCancel(client, options?.signal);
     try {
-      return (await client.query(text, params as never[])) as QueryResultRows;
+      // 驱动收的是可变数组：这里展开一份，别把调用方的只读视图交出去。
+      const result = await client.query(text, [...params]);
+      return { rows: result.rows };
     } finally {
       detach();
     }
@@ -106,7 +140,7 @@ export function openPostgres(config: Extract<OpenConfig, { dialect: "postgres" }
     // pid 查询排在游标后面就永远等不到。
     let detach: () => void = () => undefined;
     detach = await armCancel(client, signal);
-    const cursor = client.query(new Cursor(text, params as never[]));
+    const cursor = client.query(new Cursor(text, [...params]));
     const unregister = lifecycle.register({
       close: () => cursor.close().catch(() => undefined),
       release: () => onRelease?.(),
@@ -115,9 +149,9 @@ export function openPostgres(config: Extract<OpenConfig, { dialect: "postgres" }
       for (;;) {
         // 批次之间检查取消：单条语句已被 `pg_cancel_backend` 打断，这里管「不再要下一批」。
         if (signal?.aborted === true) throw canceledError(signal.reason);
-        let rows: unknown[];
+        let rows: readonly unknown[];
         try {
-          rows = (await cursor.read(200)) as unknown[];
+          rows = await cursor.read(200);
         } catch (error) {
           // close() 关掉游标后 read 会拒绝：调用方拿到「库已关闭」，不是驱动裸错。
           if (lifecycle.closed) throw closedError("iterate");

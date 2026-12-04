@@ -20,7 +20,7 @@ function exprFragment(expression: ExprOperand): Fragment {
 }
 
 // COUNT(*)，投影里写 `{ n: count() }`。
-export function count(): Aggregate<number | bigint> {
+export function count(): Aggregate {
   return { kind: "expr", sql: "COUNT(*)", params: [] };
 }
 
@@ -28,7 +28,7 @@ export function count(): Aggregate<number | bigint> {
 //
 // PostgreSQL 的 `SUM(bigint)` 返回 `numeric`（驱动给字符串），SQLite 返回整数——统一 cast 回 int8，
 // 声明的 `number | bigint` 才成立。列类型只有 integer / bigint，所以这个 cast 不丢小数。
-export function sum(name: string, table?: string): Aggregate<number | bigint> {
+export function sum(name: string, table?: string): Aggregate {
   const target = table === undefined ? `"${name}"` : `"${table}"."${name}"`;
   return {
     kind: "expr",
@@ -237,12 +237,12 @@ export function selectQuery<T>(
       state.order.push({ column, direction });
       return query;
     },
-    limit(count) {
-      state.limit = assertCount("limit", count);
+    limit(limitCount) {
+      state.limit = assertCount("limit", limitCount);
       return query;
     },
-    offset(count) {
-      state.offset = assertCount("offset", count);
+    offset(offsetCount) {
+      state.offset = assertCount("offset", offsetCount);
       return query;
     },
     toFragment,

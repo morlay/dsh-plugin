@@ -1,9 +1,29 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { createLifecycle } from "./lifecycle.ts";
 import { sqliteLibraryKey } from "./library.ts";
 import { savepointName, serialQueueFor } from "./queue.ts";
 import type { Executor, ExecutorOptions, OpenConfig } from "./types.ts";
+
+// SQLite 只认这几种绑定值（`node:sqlite` 的 `SQLInputValue`，布尔按 0/1 存 INTEGER）：`unknown[]` 到这里
+// 必须真的核一遍——驱动对对象/undefined 的报错不说是哪条语句、第几个参数。
+function bindableParams(params: readonly unknown[]): SQLInputValue[] {
+  return params.map((param, index) => {
+    if (
+      param === null ||
+      typeof param === "number" ||
+      typeof param === "bigint" ||
+      typeof param === "string"
+    ) {
+      return param;
+    }
+    if (typeof param === "boolean") return param ? 1 : 0;
+    if (param instanceof Uint8Array) return param;
+    throw new Error(
+      `zephyr-rdb: 第 ${String(index)} 个参数是 ${typeof param}，SQLite 只接受 null / number / bigint / string / boolean / Uint8Array`,
+    );
+  });
+}
 
 // SQLite 连接调优：打开即设 PRAGMA，返回这条连接上的执行面。
 export function openSqlite(config: Extract<OpenConfig, { dialect: "sqlite" }>): Executor {
@@ -51,7 +71,7 @@ export function openSqlite(config: Extract<OpenConfig, { dialect: "sqlite" }>): 
       });
       try {
         const statement = prepare(text, options);
-        for (const row of statement.iterate(...(params as never[]))) {
+        for (const row of statement.iterate(...bindableParams(params))) {
           // 关闭后下一次 next() 抛带 code 的 DbError，而不是驱动裸错。
           lifecycle.assertOpen("iterate");
           yield row;
@@ -64,7 +84,7 @@ export function openSqlite(config: Extract<OpenConfig, { dialect: "sqlite" }>): 
       lifecycle.assertOpen("write");
       const run = async (): Promise<unknown[]> => {
         lifecycle.assertOpen("write");
-        return prepare(text, options).all(...(params as never[])) as unknown[];
+        return prepare(text, options).all(...bindableParams(params));
       };
       // 事务内的写就是这次事务的一部分；事务外的写与 `run` 同队串行。
       return current.getStore() === true ? run() : enqueue(run);
@@ -73,7 +93,7 @@ export function openSqlite(config: Extract<OpenConfig, { dialect: "sqlite" }>): 
       lifecycle.assertOpen("run");
       const run = async (): Promise<void> => {
         lifecycle.assertOpen("run");
-        client.prepare(text).run(...(params as never[]));
+        client.prepare(text).run(...bindableParams(params));
       };
       // 事务内的写就是这次事务的一部分；事务外的写先排队，免得落到别人的未提交事务里。
       return current.getStore() === true ? run() : enqueue(run);

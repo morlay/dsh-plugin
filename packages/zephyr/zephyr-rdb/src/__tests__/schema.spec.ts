@@ -46,7 +46,7 @@ const catalog = defineCatalog([
 describe("DDL 由表定义生成", () => {
   test("SQLite 与 PostgreSQL 各自的类型 / 主键 / 引用", () => {
     const sqlite = createDialect("sqlite");
-    const item = catalog[0]!;
+    const item = catalog[0];
     const sqliteSql = createTableSql(sqlite, item);
     expect(sqliteSql).toContain('"f_id" INTEGER PRIMARY KEY AUTOINCREMENT');
     expect(sqliteSql).toContain('"f_active" INTEGER NOT NULL DEFAULT 1');
@@ -58,7 +58,7 @@ describe("DDL 由表定义生成", () => {
     expect(postgresSql).toContain('"f_active" BOOLEAN NOT NULL DEFAULT TRUE');
     expect(postgresSql).toContain('CREATE TABLE IF NOT EXISTS "public"."t_items"');
 
-    const link = catalog[1]!;
+    const link = catalog[1];
     expect(createTableSql(sqlite, link)).toContain(
       'REFERENCES "t_items"("f_owner") ON DELETE CASCADE',
     );
@@ -81,10 +81,10 @@ describe("ensureSchema 只做增", () => {
       // 定义里多一列：只在旧表上补这一列。
       const extended = defineCatalog([
         defineTable({
-          ...catalog[0]!,
-          columns: { ...catalog[0]!.columns, f_note: { type: "text" } },
+          ...catalog[0],
+          columns: { ...catalog[0].columns, f_note: { type: "text" } },
         }),
-        catalog[1]!,
+        catalog[1],
       ]);
       const applied = await ensureSchema(database, extended);
       expect(applied.statements).toEqual(['ALTER TABLE "t_items" ADD COLUMN "f_note" TEXT']);
@@ -105,8 +105,8 @@ describe("ensureSchema 只做增", () => {
       await ensureSchema(database, catalog);
       const strict = defineCatalog([
         defineTable({
-          ...catalog[0]!,
-          columns: { ...catalog[0]!.columns, f_note: { type: "text", notNull: true } },
+          ...catalog[0],
+          columns: { ...catalog[0].columns, f_note: { type: "text", notNull: true } },
         }),
       ]);
       await expect(ensureSchema(database, strict)).rejects.toThrow(/without a default/u);
@@ -132,8 +132,7 @@ describe("ensureSchema 只做增", () => {
 
 describe("SQLite 连接调优选项", () => {
   test("cacheSizeKb / mmapSize 落到 PRAGMA（连接级，从同一连接读回）", async () => {
-    const { openDatabase } = await import("@morlay/zephyr-rdb");
-    const { fragment } = await import("@morlay/zephyr-rdb");
+    // 这两个符号文件顶部已经 import 过（同一条包出口）：这里不再重复动态导入（否则同名遮蔽）。
     const path = `/tmp/zephyr-rdb-pragma-${Date.now()}.sqlite`;
     const database = await openDatabase({
       dialect: "sqlite",
@@ -213,8 +212,8 @@ function recordingPostgres(schema?: string): {
 
 describe("PostgreSQL 自定义 schema", () => {
   const postgres = createDialect("postgres");
-  const items = catalog[0]!;
-  const links = catalog[1]!;
+  const items = catalog[0];
+  const links = catalog[1];
 
   test("DDL 的建表 / 外键引用 / 补列 / 索引都带 schema", () => {
     const createLinks = createTableSql(postgres, links, "dsh_test");
@@ -285,6 +284,7 @@ describe("PostgreSQL 自定义 schema", () => {
     expect(await runMigrations(database, { catalog: [items], migrations })).toEqual({
       executed: ["20261109-probe"],
       drift: [],
+      pendingOffline: [],
     });
     const sql = statements.map((statement) => statement.text);
     expect(
@@ -312,7 +312,7 @@ describe("PostgreSQL 自定义 schema", () => {
 describe("schema 机制漏掉的两处也走方言", () => {
   const postgres = createDialect("postgres");
   const sqlite = createDialect("sqlite");
-  const items = catalog[0]!;
+  const items = catalog[0];
 
   test("dropIndexSql：SQLite 不带前缀，PostgreSQL 带 schema", () => {
     expect(dropIndexSql(sqlite, "idx_items_owner")).toBe('DROP INDEX IF EXISTS "idx_items_owner"');

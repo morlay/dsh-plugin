@@ -73,6 +73,7 @@ describe("迁移注册表", () => {
       expect(await runMigrations(database, { catalog: [notes], migrations: healthy })).toEqual({
         executed: [],
         drift: [],
+        pendingOffline: [],
       });
       const ledger = database.table(schemaMigrations);
       const ledgerRows: string[] = [];
@@ -95,6 +96,7 @@ describe("迁移打开时的结构漂移", () => {
       expect(await runMigrations(database, { catalog: [notes], migrations: [migration] })).toEqual({
         executed: ["20261121-drift-probe"],
         drift: [],
+        pendingOffline: [],
       });
 
       // 库里有、catalog 没有的表（删表定义 / 不走迁移直接删账本之后就会这样）。

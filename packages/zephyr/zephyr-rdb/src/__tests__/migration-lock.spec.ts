@@ -56,7 +56,7 @@ describe("迁移并发锁（SQLite）", () => {
   });
 });
 
-describe.skipIf(!process.env.TEST_PG_URL)("迁移并发锁（PostgreSQL）", () => {
+describe.skipIf(process.env.TEST_PG_URL === undefined)("迁移并发锁（PostgreSQL）", () => {
   test("两个 Database 同时跑：advisory lock 让迁移只执行一次", async () => {
     const testDatabase = await createPostgresTestDatabase();
     let runs = 0;

@@ -118,15 +118,15 @@ export function readBigInts(source: Fragment): Fragment {
 // 渲染成某方言的 SQL：SQLite 保持 `?`，PostgreSQL 用 `$1..$n`。
 // 同时把片段级的执行提示汇总出来（任一有效步标记了 BigInt 读取，整条语句就打开）。
 export function render(
-  fragment: Fragment,
+  source: Fragment,
   dialect: DialectName,
 ): { text: string; params: unknown[]; readBigInts: boolean } {
   const params: unknown[] = [];
   let sql = "";
-  let readBigInts = false;
-  for (const part of fragment()) {
+  let readsBigInts = false;
+  for (const part of source()) {
     if (part.only !== undefined && part.only !== dialect) continue;
-    if (part.readBigInts === true) readBigInts = true;
+    if (part.readBigInts === true) readsBigInts = true;
     if ("text" in part) {
       sql += part.text;
       continue;
@@ -134,5 +134,5 @@ export function render(
     params.push(part.param);
     sql += dialect === "sqlite" ? "?" : `$${String(params.length)}`;
   }
-  return { text: sql, params, readBigInts };
+  return { text: sql, params, readBigInts: readsBigInts };
 }

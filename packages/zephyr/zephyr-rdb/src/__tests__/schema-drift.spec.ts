@@ -192,7 +192,7 @@ describe("结构漂移", () => {
     }
   });
 });
-describe.skipIf(!process.env.TEST_PG_URL)("结构漂移（PostgreSQL）", () => {
+describe.skipIf(process.env.TEST_PG_URL === undefined)("结构漂移（PostgreSQL）", () => {
   test("索引列与默认值的变化从 information_schema / pg_index 读出来", async () => {
     const testDatabase = await createPostgresTestDatabase();
     const database = await openDatabase({

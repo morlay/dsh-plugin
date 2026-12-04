@@ -53,7 +53,7 @@ describe("库身份（SQLite）", () => {
   });
 });
 
-describe.skipIf(!process.env.TEST_PG_URL)("库身份（PostgreSQL）", () => {
+describe.skipIf(process.env.TEST_PG_URL === undefined)("库身份（PostgreSQL）", () => {
   test("schema 注释存身份：重开校验通过，版本不符拒绝", async () => {
     const testDatabase = await createPostgresTestDatabase();
     const config = {

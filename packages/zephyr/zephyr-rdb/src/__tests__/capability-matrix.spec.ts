@@ -61,6 +61,16 @@ function recordingPostgres() {
   return { database, statements };
 }
 
+/**
+ * `catch` 到的值 → `DbError`。
+ * @param value - `catch` 到的值。
+ * @returns 同一个值。
+ * @throws 它不是 `DbError`。
+ */
+function dbErrorOf(value: unknown): DbError {
+  if (!(value instanceof DbError)) throw new Error("[spec] 抛的不是 DbError");
+  return value;
+}
 describe("方言能力矩阵", () => {
   test("每个能力在两种方言上的判定与矩阵一致", () => {
     for (const name of ["sqlite", "postgres"] as const) {
@@ -87,7 +97,7 @@ describe("方言能力矩阵", () => {
       }
       expect(thrown).toBeInstanceOf(DbError);
       expect(thrown).toMatchObject({ kind: "unsupported", code: UNSUPPORTED_CODE });
-      expect((thrown as DbError).message).toContain("sqlite does not support 'row-lock");
+      expect(dbErrorOf(thrown).message).toContain("sqlite does not support 'row-lock");
     } finally {
       await database.close();
     }

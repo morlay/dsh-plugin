@@ -101,15 +101,19 @@ const SQLITE_CODES: Record<number, DbErrorKind> = {
   261: "timeout",
 };
 
+// 驱动抛的是普通对象（不是 Error 子类也常见）：字段在不在只能用 `in` 收窄，不能先声明一个形状再断言。
 function detailOf(error: unknown): { code: string | undefined; message: string } {
-  const cause = error as { code?: unknown; errcode?: unknown; message?: unknown } | undefined;
+  const cause = typeof error === "object" && error !== null ? error : undefined;
   const code =
-    typeof cause?.code === "string"
+    cause !== undefined && "code" in cause && typeof cause.code === "string"
       ? cause.code
-      : typeof cause?.errcode === "number"
+      : cause !== undefined && "errcode" in cause && typeof cause.errcode === "number"
         ? String(cause.errcode)
         : undefined;
-  const message = typeof cause?.message === "string" ? cause.message : String(error);
+  const message =
+    cause !== undefined && "message" in cause && typeof cause.message === "string"
+      ? cause.message
+      : String(error);
   return { code, message };
 }
 

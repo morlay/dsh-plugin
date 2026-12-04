@@ -1,6 +1,6 @@
 import type { ColumnDef, TableDef } from "../defs.ts";
 import { concat, fragment, param, readBigInts, text, type Fragment } from "../fragment.ts";
-import { operandSql, type Condition, type Operand } from "../expr.ts";
+import { isOperand, operandSql, type Condition, type Operand } from "../expr.ts";
 
 // 写语句的列必须是表定义里的列：拼错的列名（或多带的调试字段）会静默被过滤掉。
 function assertKnownColumns(table: TableDef, columns: readonly string[], operation: string): void {
@@ -181,10 +181,9 @@ export function updateOf(
   // 值可以是表达式（列自增、取大等）：只有普通值才绑参数。
   const sets = columns.map((name) => {
     const value = patch[name];
-    const assigned =
-      typeof value === "object" && value !== null && "kind" in value
-        ? operandSql(value as Operand)
-        : param(bindValue(table.columns[name], value));
+    const assigned = isOperand(value)
+      ? operandSql(value)
+      : param(bindValue(table.columns[name], value));
     return concat([text(`"${name}" =`), assigned], " ");
   });
   const head = concat([text(`UPDATE ${target} SET`), concat(sets, ", ")], " ");

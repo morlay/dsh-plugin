@@ -73,6 +73,8 @@ function typeKey(raw: string): string {
   if (text === "bigint" || text === "int8") return "bigint";
   if (text === "boolean" || text === "bool") return "boolean";
   if (text.startsWith("character varying") || text === "varchar" || text === "text") return "text";
+  // BLOB 在 SQLite 的声明类型就是 `BLOB`，在 PostgreSQL 是 `bytea`：同一个列类型名。
+  if (text === "blob" || text === "bytea") return "blob";
   if (["integer", "int", "int4", "serial", "serial4"].includes(text)) return "integer";
   return text;
 }

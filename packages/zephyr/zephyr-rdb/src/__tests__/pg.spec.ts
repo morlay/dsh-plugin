@@ -36,7 +36,7 @@ const parts = defineTable({
   },
 });
 
-describe.skipIf(!process.env.TEST_PG_URL)("PostgreSQL 上同一套构建", () => {
+describe.skipIf(process.env.TEST_PG_URL === undefined)("PostgreSQL 上同一套构建", () => {
   test("建表 / 投影聚合 / join / 批量插入 / 事务回滚 / 迁移差异", async () => {
     const testDatabase: PostgresTestDatabase = await createPostgresTestDatabase();
     const database = await openDatabase({

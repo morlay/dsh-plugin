@@ -27,6 +27,15 @@ export interface ExprOperand<T = unknown> {
 // 列、值或表达式。
 export type Operand = ColumnRef | Value | ExprOperand;
 
+// 操作数守卫：`UpdatePatch` 的同一个字段上混着「普通值」与「表达式」，取用前必须真的判一次形状
+// （只看 `kind` 在不在不够：`kind` 得是这三种之一，否则 `operand` 会落到没有 `sql` 的分支上）。
+export function isOperand(candidate: unknown): candidate is Operand {
+  if (typeof candidate !== "object" || candidate === null || !("kind" in candidate)) return false;
+  return (
+    candidate.kind === "column" || candidate.kind === "value" || candidate.kind === "expr"
+  );
+}
+
 // 条件里可以直接写原始值（自动包成绑定参数）；`null` 走 IS NULL / IS NOT NULL。
 export type OperandInput = Operand | string | number | boolean | bigint | null;
 
@@ -321,8 +330,8 @@ export function notInList(left: OperandInput, values: readonly unknown[]): Condi
   ]);
 }
 
-function isEmpty(value: Fragment): boolean {
-  for (const part of value()) {
+function isEmpty(source: Fragment): boolean {
+  for (const part of source()) {
     void part;
     return false;
   }
@@ -420,8 +429,8 @@ export function keysetAfter(
   if (columns.length === 0 || columns.length !== values.length) {
     throw new Error("zephyr-rdb: keysetAfter needs the same number of columns and values");
   }
-  const refs = columns.map((column) =>
-    typeof column === "string" ? `"${column}"` : columnSql(column),
+  const refs = columns.map((columnName) =>
+    typeof columnName === "string" ? `"${columnName}"` : columnSql(columnName),
   );
   return fragment(`(${refs.join(", ")}) > (${values.map(() => "?").join(", ")})`, values);
 }

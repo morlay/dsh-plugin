@@ -15,6 +15,21 @@ import {
   type QueryEvent,
 } from "@morlay/zephyr-rdb";
 
+/**
+ * 一条投影出来的行（`Projected<…>` → 用例自己那份 `{ key, other }`）。
+ *
+ * 投影的行类型由列访问器展开决定，用例要的是同一份数据的窄形状：按字段逐项判过再收。
+ * @param row - 游标给出的一行。
+ * @returns 同一行（按用例的窄形状看）。
+ * @throws 缺 `key`（投影没选中它）。
+ */
+function selectedRowOf(row: unknown): { key: string; other: string | null } {
+  if (typeof row !== "object" || row === null) throw new TypeError("[spec] 行不是对象");
+  const key = Reflect.get(row, "key");
+  const other = Reflect.get(row, "other");
+  if (typeof key !== "string") throw new TypeError("[spec] 行里没有 key");
+  return { key, other: typeof other === "string" ? other : null };
+}
 const items = defineTable({
   name: "t_items",
   columns: {
@@ -27,7 +42,7 @@ const items = defineTable({
 describe("P1：join 变体 / CTE / UNION / 行锁 / 查询观测", () => {
   test("join 变体与别名、CTE、UNION 的 SQL 形状（两方言）", () => {
     const table = defineTable(items);
-    const query = { table } as never;
+    const query = { table };
     void query;
     const left = fragment('SELECT "f_id" FROM "t_items" WHERE "f_count" > ?', [1]);
     const right = fragment('SELECT "f_id" FROM "t_items" WHERE "f_count" > ?', [2]);
@@ -76,7 +91,7 @@ describe("P1：join 变体 / CTE / UNION / 行锁 / 查询观测", () => {
         .select({ key: table.column("f_key"), other: column("f_key", "o") })
         .join(items, eq(column("f_id", "o"), column("f_id", "t_items")), "left", "o")
         .orderBy("f_key")) {
-        rows.push(row as never);
+        rows.push(selectedRowOf(row));
       }
       expect(rows.map((row) => row.key)).toEqual(["a", "b"]);
 

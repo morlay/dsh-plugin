@@ -39,11 +39,11 @@ async function readSqliteIdentity(database: Database): Promise<StoredIdentity | 
   const [applicationId] = await database.read<{ application_id: number }>(
     fragment("PRAGMA application_id"),
   );
-  const fingerprint = Number(applicationId?.application_id ?? 0) >>> 0;
+  const fingerprint = applicationId?.application_id ?? 0 >>> 0;
   // 0 是「未设置」：空库与没写身份的库都读到这里。
   if (fingerprint === 0) return undefined;
   const [version] = await database.read<{ user_version: number }>(fragment("PRAGMA user_version"));
-  return { fingerprint: fingerprint.toString(16), version: Number(version?.user_version ?? 0) };
+  return { fingerprint: fingerprint.toString(16), version: version?.user_version ?? 0 };
 }
 
 async function writeSqliteIdentity(database: Database, identity: LibraryIdentity): Promise<void> {

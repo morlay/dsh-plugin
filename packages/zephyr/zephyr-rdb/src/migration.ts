@@ -1,4 +1,4 @@
-import type { Catalog, TableDef } from "./defs.ts";
+import type { Catalog } from "./defs.ts";
 import { defineTable } from "./defs.ts";
 import { eq } from "./expr.ts";
 import { fragment } from "./fragment.ts";
@@ -20,6 +20,11 @@ export interface Migration {
   // 返回 `false` 表示这次无需执行（例如旧表还不存在），**不记账**——下次打开还会再试。
   // 返回其它值（含 `undefined`）表示已执行，记账。
   readonly up: (database: Database) => Promise<boolean | void>;
+  /**
+   * 只能**离线**跑：这条迁移的代价是分钟级（例如整表重建），不能出现在打开库的同步路径上。
+   * 打开库时跳过它，把 id 放进 `RunMigrationsResult.pendingOffline`，由运维入口显式执行。
+   */
+  readonly offline?: true;
 }
 
 // 迁移注册表：业务把自己的迁移登记进来，打开库时一起执行。
@@ -53,6 +58,8 @@ export interface RunMigrationsOptions {
 export interface RunMigrationsResult {
   readonly executed: readonly string[];
   readonly drift: readonly SchemaDrift[];
+  /** 登记了 `offline: true` 的迁移 id（打开库里一律跳过，由离线入口显式执行）。 */
+  readonly pendingOffline: readonly string[];
 }
 
 // PostgreSQL 的迁移互斥键（字符串常量走 `hashtext`，跨实例认同一个键）。
@@ -82,13 +89,25 @@ export async function runMigrations(
     options.migrations instanceof MigrationRegistry
       ? options.migrations.list()
       : [...options.migrations];
-  const catalog: Catalog = [...(options.catalog ?? []), schemaMigrations as TableDef];
+  const catalog: Catalog = [...(options.catalog ?? []), schemaMigrations];
 
   // 结构对齐也在锁内：两个实例同时补列 / 建索引会撞「duplicate column」。
   const { drift } = await withMigrationLock(database, (tx) => ensureSchema(tx, catalog));
 
   const executed: string[] = [];
+  // 离线迁移不在打开路径上跑（分钟级），只回报"还没做"。
+  const offlineIds = migrations
+    .filter((migration) => migration.offline === true)
+    .map((migration) => migration.id);
+  // 已经记过账的离线迁移不再是「待办」：否则每次打开都会提示一遍。
+  const applied = new Set<string>();
+  {
+    const ledger = database.table(schemaMigrations);
+    for await (const row of ledger.select({ id: ledger.f_id })) applied.add(row.id);
+  }
+  const pendingOffline = offlineIds.filter((id) => !applied.has(id));
   for (const migration of migrations) {
+    if (migration.offline === true) continue;
     const appliedNow = await withMigrationLock(database, async (tx) => {
       const ledger = tx.table(schemaMigrations);
       // 锁内重新读账本：另一个实例可能刚跑过这条。
@@ -105,5 +124,5 @@ export async function runMigrations(
     });
     if (appliedNow) executed.push(migration.id);
   }
-  return { executed, drift };
+  return { executed, drift, pendingOffline };
 }

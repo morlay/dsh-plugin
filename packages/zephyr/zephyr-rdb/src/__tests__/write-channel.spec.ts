@@ -25,8 +25,8 @@ describe("写通道", () => {
       const enteredTx = new Promise<void>((resolve) => (entered = resolve));
       let release!: () => void;
       const gate = new Promise<void>((resolve) => (release = resolve));
-      const tx = database.transaction(async (tx) => {
-        await tx.table(readings).insert({ f_note: "in-tx" });
+      const tx = database.transaction(async (transaction) => {
+        await transaction.table(readings).insert({ f_note: "in-tx" });
         entered();
         await gate;
         throw new Error("rollback");

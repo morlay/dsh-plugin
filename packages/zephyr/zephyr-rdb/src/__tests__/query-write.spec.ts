@@ -1,4 +1,5 @@
 import { describe, expect, test } from "@morlay/zephyr/testing";
+import { uncheckedRowOf } from "./support/unchecked.ts";
 import {
   column,
   count,
@@ -13,6 +14,36 @@ import {
   value,
 } from "@morlay/zephyr-rdb";
 
+/** `node:sqlite` 能绑的值（`StatementSync` 的匿名参数面）。 */
+type SqliteValue = null | number | bigint | string | Uint8Array;
+
+/**
+ * 判据：值能当 SQLite 的绑定参数。
+ * @param value - 任意值。
+ * @returns 能不能绑。
+ */
+function isSqliteValue(candidate: unknown): candidate is SqliteValue {
+  return (
+    candidate === null ||
+    typeof candidate === "number" ||
+    typeof candidate === "bigint" ||
+    typeof candidate === "string" ||
+    candidate instanceof Uint8Array
+  );
+}
+
+/**
+ * 绑定参数表（用例给的参数来自 `unknown[]`：逐项判过才交给 `node:sqlite`）。
+ * @param params - 用例的参数。
+ * @returns 同一批参数。
+ * @throws 有值不能绑（用例写错了参数）。
+ */
+function sqliteParamsOf(params: readonly unknown[]): SqliteValue[] {
+  return params.map((param) => {
+    if (!isSqliteValue(param)) throw new TypeError(`[spec] 不能当 SQLite 参数：${typeof param}`);
+    return param;
+  });
+}
 const items = defineTable({
   name: "t_items",
   columns: {
@@ -107,7 +138,7 @@ describe("写入通道（RETURNING / 冲突表达式 / 子查询 / 错误分类�
       const table = database.table(items);
       await table.insert({ f_key: "a" });
       await expect(table.insert({ f_key: "a" })).rejects.toMatchObject({ kind: "unique" });
-      await expect(table.insert({ f_key: null as never })).rejects.toMatchObject({
+      await expect(table.insert(uncheckedRowOf({ f_key: null }))).rejects.toMatchObject({
         kind: "not-null",
       });
     } finally {
@@ -157,18 +188,18 @@ describe("事务端口（宿主管事务，执行面按调用传入）", () => {
     const scoped = (): ReturnType<typeof wrapDatabase> =>
       wrapDatabase("sqlite", {
         iterate: async function* (text: string, params: readonly unknown[]) {
-          for (const row of client.prepare(text).iterate(...(params as never[]))) yield row;
+          for (const row of client.prepare(text).iterate(...sqliteParamsOf(params))) yield row;
         },
         run: async (text: string, params: readonly unknown[]) => {
-          client.prepare(text).run(...(params as never[]));
+          client.prepare(text).run(...sqliteParamsOf(params));
         },
       });
     const database = wrapDatabase("sqlite", {
       iterate: async function* (text: string, params: readonly unknown[]) {
-        for (const row of client.prepare(text).iterate(...(params as never[]))) yield row;
+        for (const row of client.prepare(text).iterate(...sqliteParamsOf(params))) yield row;
       },
       run: async (text: string, params: readonly unknown[]) => {
-        client.prepare(text).run(...(params as never[]));
+        client.prepare(text).run(...sqliteParamsOf(params));
       },
       transaction: async (fn) => {
         client.exec("BEGIN IMMEDIATE");

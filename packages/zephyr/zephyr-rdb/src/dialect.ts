@@ -128,6 +128,8 @@ function sqliteDialect(): Dialect {
       if (column.type === "serial") return "INTEGER";
       if (column.type === "boolean") return "INTEGER";
       if (column.type === "bigint" || column.type === "integer") return "INTEGER";
+      // 二进制列：SQLite 有自己的 BLOB 存储类（读回来是 Uint8Array，不经过 TEXT 编解码）。
+      if (column.type === "blob") return "BLOB";
       // JSON 在 SQLite 没有独立类型：存 TEXT，靠 JSON1 函数读写。
       return "TEXT";
     },
@@ -207,9 +209,14 @@ function postgresDialect(): Dialect {
           return "INTEGER";
         case "json":
           return "JSONB";
-        default:
+        case "blob":
+          return "BYTEA";
+        // 显式列出 `text`：新增 `ColumnType` 时这里编译期就红（`default` 会把新类型静默映成 TEXT）。
+        case "text":
           return "TEXT";
       }
+      // 未知列类型按文本存（与 `text` 同一口径；`ColumnDef["type"]` 是开放类型）。
+      return "TEXT";
     },
     supports(capability) {
       return POSTGRES_CAPABILITIES.has(capability);
@@ -258,7 +265,7 @@ function postgresDialect(): Dialect {
         if (shape === undefined) {
           indexColumns.set(row.index_name, {
             columns: [row.column_name],
-            unique: row.is_unique === true,
+            unique: row.is_unique,
           });
         } else {
           shape.columns.push(row.column_name);

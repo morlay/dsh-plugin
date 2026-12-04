@@ -50,7 +50,8 @@
     "@morlay/zephyr": "workspace:^",
     "@types/node": "^26.6.6",
     "@types/pg": "catalog:",
-    "@types/pg-cursor": "catalog:"
+    "@types/pg-cursor": "catalog:",
+    "vitest": "5.x"
   },
   "engines": {
     "dsh": ">= 0.2.3-alpha.3 < 0.2.4",
