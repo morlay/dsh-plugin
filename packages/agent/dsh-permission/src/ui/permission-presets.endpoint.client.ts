@@ -12,7 +12,7 @@
 import { inject } from "@morlay/zephyr";
 import { RemoteClient } from "@morlay/zephyr-app/remote";
 import { RemoteTransport } from "@morlay/zephyr-app/client";
-import { PermissionPresetsEndpoint } from "../endpoint/permission-presets-endpoint.ts";
+import { PermissionPresetsEndpoint } from "@morlay/dsh-permission/endpoint";
 
 /** `permissionPresets` 组的客户端契约实例。 */
 @RemoteClient()

@@ -13,17 +13,17 @@ import { CommandEndpointClient } from "@morlay/dsh-command/ui";
 import { provideCommand } from "@morlay/dsh-command/server";
 import { providePermissionFor } from "@morlay/dsh-permission/server";
 import { BashSandbox, SandboxDefault, SandboxPolicyDefault } from "@morlay/dsh-sandbox";
-import { SubprocessDefault } from "@morlay/dsh-shell";
+import { provideSubprocess } from "@morlay/dsh-subprocess/server";
 import { SessionStore } from "@morlay/dsh-session";
 import { SessionId } from "@morlay/dsh-session/endpoint";
 import { provideSession, provideSessionProjection } from "@morlay/dsh-session/server";
 import { SessionProjectionStore } from "@morlay/dsh-session";
 import { type App } from "@morlay/zephyr";
-import { AppEnv, RemoteHandlersDefault } from "@morlay/zephyr-app";
+import { AppEnv, RemoteHandlersDefault, provideRemoteGroups } from "@morlay/zephyr-app";
 import { RemoteTransport } from "@morlay/zephyr-app/client";
 import { bootTwoSided, clientWithTransport } from "@morlay/zephyr-app/testing";
 import { describe, expect, test, type AppEnvFixture } from "@morlay/zephyr-app/testing";
-import { PermissionPresetsEndpointClient } from "../ui/permission-presets-endpoint.client.ts";
+import { PermissionPresetsEndpointClient } from "../ui/permission-presets.endpoint.client.ts";
 
 /** 指向临时目录的运行环境。 */
 /** 一份双端装配：host 断后端、client 断前端；生命周期由 `bootTwoSided` 自己收。 */
@@ -48,7 +48,7 @@ async function boot(appEnv: AppEnvFixture): Promise<Booted> {
         { provide: AppEnv, useValue: appEnv },
         ...provideAgent(),
         // 顺序即装配顺序：`shell` / `bash` 的适配面要先就位，权限行构造期就读 `ctx.shell.sandboxMode`。
-        SubprocessDefault,
+        ...provideSubprocess(),
         SandboxDefault,
         SandboxPolicyDefault,
         BashSandbox,
@@ -59,6 +59,7 @@ async function boot(appEnv: AppEnvFixture): Promise<Booted> {
         ToolExecutorNative,
         { provide: AgentLoopDefault, config: { agents: [] } },
         RemoteHandlersDefault,
+        ...provideRemoteGroups(),
       ],
       // client 装配：只持传输（`LocalRemote` 是两 ctx 之间唯一的桥）。
       createClient: (booted) => clientWithTransport(booted, []),
@@ -93,8 +94,7 @@ function permissionOf(app: App, sessionId: string): unknown {
   const projections = app.get(SessionProjectionStore);
   const session = app.get(SessionStore).get(SessionId(sessionId));
   if (session === undefined) throw new Error(`会话 "${sessionId}" 不在 store 里`);
-  return (projections.snapshot(session) as { values?: Record<string, { currentValue?: string }> })
-    .values?.permissions;
+  return projections.snapshot(session).values["permissions"];
 }
 
 describe("权限 chip 的宿主侧", () => {

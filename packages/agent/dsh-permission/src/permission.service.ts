@@ -1,5 +1,5 @@
 // 权限预设：上游 `PermissionPresetService` 经 `fromCordis` 接管。
-import PermissionPresetService from "@deepseek-ai/dsh-permission-presets";
+import { PermissionPresetService } from "@deepseek-ai/dsh-permission-presets";
 import { Injectable, inject, Logger, type Context } from "@morlay/zephyr";
 import { fromCordis } from "@morlay/zephyr/compat";
 import { SettingSchema } from "@morlay/zephyr-app";
@@ -7,8 +7,8 @@ import { AgentDirectory } from "@morlay/dsh-agent";
 import { SessionProjectionStore, SessionStore } from "@morlay/dsh-session";
 import { Setting } from "@morlay/dsh-setting";
 import { ShellExecutor } from "@morlay/dsh-shell";
-import { Approval } from "./contract/approval.contract.ts";
-import { Permission } from "./contract/permission.contract.ts";
+import { Approval } from "@morlay/dsh-permission/contract";
+import { Permission } from "@morlay/dsh-permission/contract";
 
 /**
  * 默认档位（新会话的初始权限）在设置文档里的命名空间。
@@ -53,7 +53,7 @@ export class PermissionDefault extends fromCordis(Permission, PermissionPresetSe
   /** 行配置（清单条目给的预设表与默认档位；基类接住构造参数，默认值由上游 schema 补）。 */
   private get rowOptions(): PermissionConfig {
     // `rowConfig` 是适配基类接住的装配值（`mount` 的缺省值），这里只做类型收窄。
-    return (this.rowConfig ?? {}) as PermissionConfig;
+    return (this.rowConfig ?? {});
   }
 
   override async onInit(ctx: Context): Promise<void> {

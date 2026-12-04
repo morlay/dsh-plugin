@@ -18,19 +18,19 @@ import { providePermissionFor } from "@morlay/dsh-permission/server";
 import { BashSandbox } from "@morlay/dsh-sandbox";
 import { SandboxDefault } from "@morlay/dsh-sandbox";
 import { SandboxPolicyDefault } from "@morlay/dsh-sandbox";
-import { SubprocessDefault } from "@morlay/dsh-shell";
+import { provideSubprocess } from "@morlay/dsh-subprocess/server";
 import { SessionStore } from "@morlay/dsh-session";
 import { provideSession, provideSessionProjection } from "@morlay/dsh-session/server";
 import { bootstrapApplication } from "@morlay/zephyr";
 import { AppEnv, RemoteHandlers } from "@morlay/zephyr-app";
-import { RemoteHandlersDefault } from "@morlay/zephyr-app";
+import { RemoteHandlersDefault, provideRemoteGroups } from "@morlay/zephyr-app";
 import { remoteDescriptorsOf } from "@morlay/zephyr-app/remote";
 import { LocalRemote } from "@morlay/zephyr-app/testing";
 import { describe, expect, test, type AppEnvFixture } from "@morlay/zephyr-app/testing";
 import { UserQuestionQueue } from "../contract/user-question-queue.contract.ts";
-import { UserQuestionsEndpoint } from "../endpoint/user-questions-endpoint.ts";
-import { PermissionPresetsEndpointClient } from "../ui/permission-presets-endpoint.client.ts";
-import { UserQuestionsEndpointClient } from "../ui/user-questions-endpoint.client.ts";
+import { UserQuestionsEndpoint } from "../endpoint/user-questions.endpoint.ts";
+import { PermissionPresetsEndpointClient } from "../ui/permission-presets.endpoint.client.ts";
+import { UserQuestionsEndpointClient } from "../ui/user-questions.endpoint.client.ts";
 
 /**
  * `userQuestions/attachWait` 的 wire 端点名：**从契约编译出来**（`remoteDescriptorsOf` 读
@@ -67,7 +67,7 @@ async function boot(appEnv: AppEnvFixture): Promise<{
       { provide: AppEnv, useValue: appEnv },
       ...provideAgent(),
       // 顺序即装配顺序：`shell` / `bash` 的适配面要先就位，权限行构造期就读 `ctx.shell.sandboxMode`。
-      SubprocessDefault,
+      ...provideSubprocess(),
       SandboxDefault,
       SandboxPolicyDefault,
       BashSandbox,
@@ -76,6 +76,8 @@ async function boot(appEnv: AppEnvFixture): Promise<{
       ToolExecutorNative,
       { provide: AgentLoopDefault, config: { agents: [] } },
       RemoteHandlersDefault,
+      // 两组端点的执行面由装载入口按端点行的声明注册。
+      ...provideRemoteGroups(),
       // 客户端半：spec 用契约的客户端形态调端点（`client.catalog()` / `client.answer(...)`），
       // 转发落回本进程的 handler 表——与线上同形，只是换了传输。
       LocalRemote,

@@ -16,15 +16,16 @@ import { providePermissionFor } from "@morlay/dsh-permission/server";
 import { BashSandbox, SandboxDefault, SandboxPolicyDefault } from "@morlay/dsh-sandbox";
 import { provideSession, provideSessionProjection } from "@morlay/dsh-session/server";
 import { provideSetting } from "@morlay/dsh-setting/server";
-import { SubprocessDefault } from "@morlay/dsh-shell";
+import { provideSubprocess } from "@morlay/dsh-subprocess/server";
 import { bootstrapApplication, type App } from "@morlay/zephyr";
 import { AppEnv, RemoteHandlers, parseToml } from "@morlay/zephyr-app";
-import { RemoteHandlersDefault } from "@morlay/zephyr-app";
+import { RemoteHandlersDefault, provideRemoteGroups } from "@morlay/zephyr-app";
 import { LocalRemote } from "@morlay/zephyr-app/testing";
 import { describe, expect, test } from "@morlay/zephyr/testing";
 import { onTestFinished } from "vitest";
 import type { PermissionMode } from "../permission-mode.ts";
-import { PermissionPresetsEndpointClient } from "../ui/permission-presets-endpoint.client.ts";
+import { PermissionPresetsEndpointClient } from "../ui/permission-presets.endpoint.client.ts";
+import { at } from "./support/wire.ts";
 
 /** 一次起栈的参数。 */
 interface BootOptions {
@@ -55,7 +56,7 @@ async function boot(
       { provide: AppEnv, useValue: createTestingAppEnv({ root: root }) },
       ...provideAgent(),
       // 顺序即装配顺序：`shell` / `bash` 的适配面要先就位，权限行构造期就读 `ctx.shell.sandboxMode`。
-      SubprocessDefault,
+      ...provideSubprocess(),
       SandboxDefault,
       SandboxPolicyDefault,
       BashSandbox,
@@ -63,6 +64,7 @@ async function boot(
       ...(options.setting === false ? [] : provideSetting()),
       ...providePermissionFor(options.mode ?? "workspace-write"),
       RemoteHandlersDefault,
+      ...provideRemoteGroups(),
       // 客户端半：目录走契约的客户端形态读（`client.catalog()`），不再拼 wire 名。
       LocalRemote,
     ],
@@ -149,11 +151,11 @@ describe("默认权限档位", () => {
       const { handlers } = await boot();
 
       // 裸值口径：`settings/describe` 直接回视图。双包时这里会是 `{ ok, value }`（`described.ok` 才存在）。
-      const described = (await handlers.invoke("settings/describe", {})) as {
-        namespaces?: readonly { ns: string; value?: unknown; user?: unknown; base?: unknown }[];
-      };
+      // `invoke` 交回没有类型的值：按判据要的那几层路径读。
+      const described: unknown = await handlers.invoke("settings/describe", {});
       expect(described).not.toHaveProperty("ok");
-      expect(described.namespaces).toEqual(
+      const namespaces = at(described, "namespaces");
+      expect(namespaces).toEqual(
         expect.arrayContaining([
           expect.objectContaining({
             ns: "permission",
@@ -162,7 +164,9 @@ describe("默认权限档位", () => {
           }),
         ]),
       );
-      const permission = described.namespaces?.find((entry) => entry.ns === "permission");
+      const permission = Array.isArray(namespaces)
+        ? namespaces.find((entry) => at(entry, "ns") === "permission")
+        : undefined;
       expect(permission, "用户没写过，用户层就不存在").not.toHaveProperty("user");
     },
   );
@@ -172,13 +176,13 @@ describe("默认权限档位", () => {
     { timeout: 30_000 },
     async () => {
       const first = await boot();
-      const written = (await first.handlers.invoke("settings/mutate", {
+      const written: unknown = await first.handlers.invoke("settings/mutate", {
         ns: "permission",
         ops: [{ op: "set", path: ["defaultPreset"], value: "danger-full-access" }],
-      })) as { ns?: string };
+      });
       // 裸值口径：`settings/mutate` 直接回该命名空间的视图。双包时这里会是 `{ ok, value }`（`written.ok` 才存在）。
       expect(written).not.toHaveProperty("ok");
-      expect(written.ns).toBe("permission");
+      expect(at(written, "ns")).toBe("permission");
 
       // 卸载时 `SettingLoader` 等写盘队列清空：此时文件里应已是新值。
       await first.app.dispose();

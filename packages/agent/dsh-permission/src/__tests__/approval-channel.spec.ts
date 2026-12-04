@@ -13,6 +13,7 @@ import { SessionId } from "@morlay/dsh-session/endpoint";
 import { provideSession, provideSessionProjection } from "@morlay/dsh-session/server";
 import { provideSessionPersistence } from "@morlay/dsh-session-persistence";
 import { SandboxPolicyDefault, provideFsTools, provideSandbox } from "@morlay/dsh-sandbox";
+import { provideSubprocess } from "@morlay/dsh-subprocess/server";
 import { provideShell } from "@morlay/dsh-shell/server";
 import { AppEnv, RemoteHandlersDefault } from "@morlay/zephyr-app";
 import { bootstrapApplication, configure, type App } from "@morlay/zephyr";
@@ -32,6 +33,7 @@ async function boot(appEnv: AppEnvFixture): Promise<App> {
       // 权限域的两个远端端点行要 `remote-handlers`（它们只注册组，不连 mux）。
       RemoteHandlersDefault,
       ...provideAgent(),
+      ...provideSubprocess(),
       ...provideShell(),
       ...provideSandbox(
         configure(SandboxPolicyDefault, {
@@ -46,7 +48,7 @@ async function boot(appEnv: AppEnvFixture): Promise<App> {
       ...providePermissionFor("workspace-write"),
     ],
     timeoutMs: 30_000,
-  } as never);
+  });
   // 卸载跟着 fixture 的清理链走（它跑在「删临时目录」之前；`onTestFinished` 更晚，见 `fixtures.ts`）。
   appEnv.onCleanup(() => app.dispose().catch(() => {}));
   return app;

@@ -14,6 +14,7 @@ import { provideFsTools, provideSandbox, SandboxPolicyDefault } from "@morlay/ds
 import { SessionId } from "@morlay/dsh-session/endpoint";
 import { provideSession, provideSessionProjection } from "@morlay/dsh-session/server";
 import { provideSessionPersistence } from "@morlay/dsh-session-persistence";
+import { provideSubprocess } from "@morlay/dsh-subprocess/server";
 import { provideShell } from "@morlay/dsh-shell/server";
 import {
   AppEnv,
@@ -29,11 +30,21 @@ const signal = new AbortController().signal;
 
 /**
  * 上游类型面的 ctx 收窄成本仓的 `Context`：运行期同一个对象，只是 vendor 的事件增强不进本 program。
+ * 判据是**本 spec 与相邻行用到的那几个方法**（cordis 的方法混入）。
  * @param ctx - 上游类型面的 ctx。
- * @returns 本仓的 ctx 类型（有 `on` / `waterfall` 这些声明）。
+ * @returns 本仓的 ctx 类型（`on` / `waterfall` 这些成员在）。
+ * @throws Error 缺成员时抛。
  */
-function asContext(ctx: unknown): Context {
-  return ctx as Context;
+function contextOf(ctx: unknown): Context {
+  if (isContext(ctx)) return ctx;
+  throw new Error("ask-user spec：ctx 缺 cordis 的方法面（get / provide / on / effect / extend / plugin）");
+}
+
+function isContext(value: unknown): value is Context {
+  if (typeof value !== "object" || value === null) return false;
+  return ["get", "provide", "on", "effect", "extend", "plugin"].every(
+    (name) => typeof Reflect.get(value, name) === "function",
+  );
 }
 
 /** 提问域 + 沙箱工具栈 + 一个真 agent（问题要路由到它的 scope）。 */
@@ -47,6 +58,7 @@ async function boot(appEnv: AppEnvFixture): Promise<App> {
       // 权限域的两个远端端点行要 `remote-handlers`（它们只注册组，不连 mux）。
       RemoteHandlersDefault,
       ...provideAgent(),
+      ...provideSubprocess(),
       ...provideShell(),
       ...provideSandbox(
         configure(SandboxPolicyDefault, {
@@ -62,7 +74,7 @@ async function boot(appEnv: AppEnvFixture): Promise<App> {
       ...provideAskUserTool(),
     ],
     timeoutMs: 30_000,
-  } as never);
+  });
   // 卸载跟着 fixture 的清理链走（它跑在「删临时目录」之前；`onTestFinished` 更晚，见 `fixtures.ts`）。
   appEnv.onCleanup(() => app.dispose().catch(() => {}));
   return app;
@@ -83,6 +95,7 @@ async function bootWithGateway(appEnv: AppEnvFixture): Promise<App> {
       ...provideTypert(),
       ...provideApiGateway(),
       ...provideAgent(),
+      ...provideSubprocess(),
       ...provideShell(),
       ...provideSandbox(
         configure(SandboxPolicyDefault, {
@@ -97,7 +110,7 @@ async function bootWithGateway(appEnv: AppEnvFixture): Promise<App> {
       ...provideAskUserTool(),
     ],
     timeoutMs: 30_000,
-  } as never);
+  });
   // 卸载跟着 fixture 的清理链走（它跑在「删临时目录」之前；`onTestFinished` 更晚，见 `fixtures.ts`）。
   appEnv.onCleanup(() => app.dispose().catch(() => {}));
   return app;
@@ -115,7 +128,7 @@ describe("ask_user_question 的提问闭环", () => {
       });
 
       // 浏览器的 `ui-user-questions` 就是这一行：接住 agent 的那条 waterfall，回一份结构化答案。
-      asContext(agent.ctx).on("user-questions/request", () => ({
+      contextOf(agent.ctx).on("user-questions/request", () => ({
         answers: [{ id: "q1", selected: ["先别发"], custom: "再等一轮" }],
       }));
 
@@ -185,7 +198,7 @@ describe("ask_user_question 的提问闭环", () => {
         arguments: { questions: [{ id: "q1", question: "要发布吗？" }] },
       }).then(
         (result) => result as unknown,
-        (error: unknown) => error as unknown,
+        (error: unknown) => error,
       );
 
       // 这一步断的是「不结束」：短窗口内它必须还没有结果。这是时间窗唯一正当的用法——

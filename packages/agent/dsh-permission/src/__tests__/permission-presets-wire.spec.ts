@@ -22,22 +22,12 @@ import { describe, expect, mountFullApp, provideAppEnv, test } from "@morlay/zep
 import { provideSession, provideSessionProjection } from "@morlay/dsh-session/server";
 // `ApprovalDefault` 读会话投影（权限档位按会话存在投影里）；预设表那行再要 shell / sandbox 三行。
 import { BashSandbox, SandboxDefault, SandboxPolicyDefault } from "@morlay/dsh-sandbox";
-import { SubprocessDefault } from "@morlay/dsh-shell";
+import { provideSubprocess } from "@morlay/dsh-subprocess/server";
 // `PermissionDefault`（预设表的读者）按会话判档位，构造期要 agent 目录。
 import { provideAgent } from "@morlay/dsh-agent";
 import { providePermission } from "../server/index.ts";
-import { PermissionPresetsEndpointDefault } from "../server/permission-presets-endpoint.service.ts";
-
-/** `permissionPresets/catalog` 的应答里本 spec 读到的那一层（**单层**：端点回裸值，拦截器包一层）。 */
-interface CatalogEnvelope {
-  readonly result?: {
-    readonly ok?: boolean;
-    readonly value?: {
-      readonly options?: readonly { readonly value?: string }[];
-      readonly defaultOptions?: readonly { readonly value?: string }[];
-    };
-  };
-}
+import { PermissionPresetsEndpointDefault } from "../server/permission-presets.endpoint.ts";
+import { at, stringsAt } from "./support/wire.ts";
 
 /** 一次 wire 读数：状态与**原文**（404 时上游回的是 `not found` 文本，不是 JSON）。 */
 interface WireReading {
@@ -65,7 +55,7 @@ async function mountHost(dataDir: string, permissionRows: readonly ProviderEntry
       // 权限域自身的依赖行：它们与「被测的那一行在不在」无关，三档装配都装同样的。
       ...provideSession(),
       ...provideSessionProjection(),
-      SubprocessDefault,
+      ...provideSubprocess(),
       SandboxDefault,
       SandboxPolicyDefault,
       BashSandbox,
@@ -105,17 +95,21 @@ describe("permissionPresets 组的 wire 载体", { timeout: 180_000 }, () => {
     const { status, text } = await postCatalog(host.origin);
     // 404 = 没人认领（装配缺行 / 桥没装）；200 才说明「注册 → 认领 → 分派」整条通。
     expect(status, "`/api/permissionPresets/catalog` 必须被认领（404 就是没认领）").toBe(200);
-    const body = JSON.parse(text) as CatalogEnvelope;
-    expect(body.result?.ok, "拦截器的结果面").toBe(true);
+    // `JSON.parse` 交回没有类型的值：按判据要的那几层路径读（**单层**：端点回裸值，拦截器包一层）。
+    const body: unknown = JSON.parse(text);
+    expect(at(body, "result", "ok"), "拦截器的结果面").toBe(true);
     // **单层**：端点回裸值，`{ ok, value }` 只由拦截器包一层（双包时这里会是 `value.value`）。
-    expect(body.result?.value, "端点直接回预设目录（不再自带 `ok`）").not.toHaveProperty("ok");
+    expect(at(body, "result", "value"), "端点直接回预设目录（不再自带 `ok`）").not.toHaveProperty(
+      "ok",
+    );
     expect(
-      body.result?.value?.options?.map((option) => option.value),
+      stringsAt(at(body, "result", "value", "options"), "value"),
       "预设目录的三个档位（来自 `providePermission` 的预设表）",
     ).toEqual(["read-only", "workspace-write", "danger-full-access"]);
-    expect(Array.isArray(body.result?.value?.defaultOptions), "目录里的 `defaultOptions`").toBe(
-      true,
-    );
+    expect(
+      Array.isArray(at(body, "result", "value", "defaultOptions")),
+      "目录里的 `defaultOptions`",
+    ).toBe(true);
   });
 
   test("只剔本包的端点行时仍被认领（上游实现接管），不是 404", async ({ appEnv }) => {
@@ -128,10 +122,10 @@ describe("permissionPresets 组的 wire 载体", { timeout: 180_000 }, () => {
     // 「缺这一行」的真实表现是 200 + 换人答，不是 404：所以这条判据必须把形状也钉住，
     // 否则换人答会被误判成「我们的端点通了」。
     expect(status, "只剔端点行时仍有人认领（上游 dsh-permission-presets 的宿主实现）").toBe(200);
-    const body = JSON.parse(text) as { readonly result?: { readonly value?: unknown } };
+    const body: unknown = JSON.parse(text);
     // 判据从「双层形状」改为**来源特征**：上游实现答的是它自己的目录形状（不含本包的 `defaultOptions`
     // 约定字段时也无从断言），所以这里只钉「有人答且能解出目录」——认领这件事本身就是本条要证的。
-    expect(body.result?.value, "换人答也必须回一份目录").toBeTruthy();
+    expect(at(body, "result", "value"), "换人答也必须回一份目录").toBeTruthy();
   });
 
   test("整个权限域都不装时同一条请求是 404", async ({ appEnv }) => {

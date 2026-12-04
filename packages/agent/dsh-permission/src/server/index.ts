@@ -2,8 +2,8 @@
 //
 // 浏览器侧（上游 `ui-user-questions` / `ui-permission-presets`）按 descriptor 调
 // `remote.<group>.<method>`；这里注册同名组，mux 才能把帧路由进来。
-export * from "./user-questions-endpoint.service.ts";
-export * from "./permission-presets-endpoint.service.ts";
+export * from "./user-questions.endpoint.ts";
+export * from "./permission-presets.endpoint.ts";
 export * from "./tool-ask-user.service.ts";
 export {
   provideAskUserTool,

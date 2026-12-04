@@ -49,11 +49,14 @@
     "@morlay/zephyr-app": "workspace:^"
   },
   "devDependencies": {
+    "@morlay/dsh-subprocess": "workspace:^",
     "@deepseek-ai/dsh-tool-testkit": "workspace:^",
+    "@deepseek-ai/dsh-user-questions": "workspace:^",
     "@morlay/dsh-agent-loop": "workspace:^",
     "@morlay/dsh-command": "workspace:^",
     "@morlay/dsh-sandbox": "workspace:^",
-    "@morlay/dsh-session-persistence": "workspace:^"
+    "@morlay/dsh-session-persistence": "workspace:^",
+    "vitest": "5.x"
   },
   "peerDependencies": {
     "@deepseek-ai/dsh-cua": "workspace:^",

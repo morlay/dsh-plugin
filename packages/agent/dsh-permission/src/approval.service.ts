@@ -3,7 +3,7 @@ import { ApprovalService } from "@deepseek-ai/dsh-user-approval";
 import { SessionProjectionStore } from "@morlay/dsh-session";
 import { inject, Injectable, type Context } from "@morlay/zephyr";
 import { fromCordis } from "@morlay/zephyr/compat";
-import { Approval } from "./contract/approval.contract.ts";
+import { Approval } from "@morlay/dsh-permission/contract";
 
 @Injectable()
 export class ApprovalDefault extends fromCordis(Approval, ApprovalService) {

@@ -8,35 +8,19 @@
 import type { AskUserQuestionAnswer } from "@deepseek-ai/dsh-user-questions/types";
 import { SessionId } from "@morlay/dsh-session/endpoint";
 import { AgentDirectory } from "@morlay/dsh-agent";
-import { inject, type OnDispose, type OnInit } from "@morlay/zephyr";
-import { RemoteHandlers } from "@morlay/zephyr-app";
-import { RemoteGroup, registerRemoteGroup } from "@morlay/zephyr-app/remote";
-import { UserQuestionQueue } from "../contract/user-question-queue.contract.ts";
+import { inject } from "@morlay/zephyr";
+import { RemoteGroup } from "@morlay/zephyr-app/remote";
+import { UserQuestionQueue } from "@morlay/dsh-permission/contract";
 import {
   UserQuestionsEndpoint,
   type UserQuestionsCallId,
-} from "../endpoint/user-questions-endpoint.ts";
+} from "@morlay/dsh-permission/endpoint";
 /** `userQuestions` 组的宿主实现。 */
 @RemoteGroup()
-export class UserQuestionsEndpointDefault
-  extends UserQuestionsEndpoint
-  implements OnInit, OnDispose
-{
-  private readonly handlers = inject(RemoteHandlers);
-
+export class UserQuestionsEndpointDefault extends UserQuestionsEndpoint {
   private readonly questions = inject(UserQuestionQueue);
 
   private readonly agents = inject(AgentDirectory);
-
-  private stop = (): void => {};
-
-  onInit(): void {
-    this.stop = registerRemoteGroup(this.handlers, this);
-  }
-
-  onDispose(): void {
-    this.stop();
-  }
 
   override async answer(
     agentId: SessionId,

@@ -1,11 +1,10 @@
 import { configure, provide, type ProviderList } from "@morlay/zephyr";
-import { remoteDescriptor } from "@morlay/zephyr-app";
-import { PERMISSION_PRESETS, type PermissionMode } from "../permission-mode.ts";
-import { ApprovalDefault } from "../approval.service.ts";
-import { PermissionDefault } from "../permission.service.ts";
-import { UserQuestionQueueDefault } from "../user-question-queue.service.ts";
-import { UserQuestionsEndpointDefault } from "./user-questions-endpoint.service.ts";
-import { PermissionPresetsEndpointDefault } from "./permission-presets-endpoint.service.ts";
+import { PERMISSION_PRESETS, type PermissionMode } from "@morlay/dsh-permission";
+import { ApprovalDefault } from "@morlay/dsh-permission";
+import { PermissionDefault } from "@morlay/dsh-permission";
+import { UserQuestionQueueDefault } from "@morlay/dsh-permission";
+import { UserQuestionsEndpointDefault } from "./user-questions.endpoint.ts";
+import { PermissionPresetsEndpointDefault } from "./permission-presets.endpoint.ts";
 import { ToolAskUser } from "./tool-ask-user.service.ts";
 
 /**
@@ -23,10 +22,10 @@ export const providePermission = provide([
   // 用户提问的队列：`userQuestions/*` 两条远端端点转发到它。
   UserQuestionQueueDefault,
   // 浏览器侧（`ui-user-questions` / `ui-permission-presets`）按 descriptor 调的两组：
-  // 没有这两个宿主实现，mux 会把调用报成「没有实现」。
+  // 没有这两个宿主实现，mux 会把调用报成「没有实现」。两组各自的 descriptor 与注册都写在
+  // 端点行的 `@RemoteGroup` 上（由装载入口统一读）。
   UserQuestionsEndpointDefault,
   PermissionPresetsEndpointDefault,
-  remoteDescriptor(() => import("@deepseek-ai/dsh-permission-presets/remote")),
 ]);
 
 /**
