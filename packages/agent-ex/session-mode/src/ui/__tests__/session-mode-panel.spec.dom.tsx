@@ -3,10 +3,10 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useEffect, useState } from "react";
 import { describe, expect, test } from "@morlay/session-mode/testing";
-import type { ModeConfig } from "../../endpoint/mode-config.ts";
-import type { SessionModeActiveState } from "../../endpoint/session-mode-shapes.ts";
+import type { ModeConfig } from "../../contract/mode-config.ts";
+import type { SessionModeActiveState } from "../../contract/session-mode-shapes.ts";
 import { SessionModePanelBody } from "../session-mode-panel.view.tsx";
-import type { SessionModeStore } from "../session-mode.store.ts";
+import type { SessionModeStoreFace } from "../view-props.ts";
 function config(extra: Partial<ModeConfig> = {}): ModeConfig {
   return {
     presetsOnly: [],
@@ -63,13 +63,13 @@ function state(overrides: Partial<SessionModeActiveState> = {}): SessionModeActi
     ...overrides,
   };
 }
-function fakeStore(value: SessionModeActiveState, applied: string[] = []): SessionModeStore {
+function fakeStore(value: SessionModeActiveState, applied: string[] = []): SessionModeStoreFace {
   return {
     loadActive: async () => value,
     loadRoster: async () => ({ default: "coding", modes: [] }),
-    applyConfig: async (_sessionId: string, config: unknown) => {
+    applyConfig: async (_sessionId, next) => {
       applied.push("apply");
-      return { ...value, config: config as SessionModeActiveState["config"] };
+      return { ...value, config: next };
     },
     saveConfig: async () => {
       applied.push("save");
@@ -77,9 +77,8 @@ function fakeStore(value: SessionModeActiveState, applied: string[] = []): Sessi
     },
     select: async () => "coding",
     patch: async () => value,
-    saveAs: async () => "new-mode",
     remove: async () => "coding",
-  } as unknown as SessionModeStore;
+  };
 }
 // 展开某个折叠组：标题按钮的文本就是组名（后面跟着 +/− 的状态符号）。
 function openSection(title: string): void {
@@ -89,9 +88,7 @@ describe("会话模式面板", () => {
   test("没有会话时给一句空态，不发请求", () => {
     let loads = 0;
     const store = fakeStore(state());
-    (
-      store as unknown as { loadActive: (id: string) => Promise<SessionModeActiveState> }
-    ).loadActive = async () => {
+    store.loadActive = async () => {
       loads += 1;
       return state();
     };
@@ -153,11 +150,7 @@ describe("会话模式面板", () => {
     const commits: ModeConfig[] = [];
     const value = state({ config: config({ persona: { prefix: "旧前缀", suffix: "旧后缀" } }) });
     const store = fakeStore(value);
-    (
-      store as unknown as {
-        applyConfig: (id: string, next: ModeConfig) => Promise<SessionModeActiveState>;
-      }
-    ).applyConfig = async (_id, next) => {
+    store.applyConfig = async (_id, next) => {
       commits.push(next);
       return { ...value, config: next };
     };
@@ -168,9 +161,9 @@ describe("会话模式面板", () => {
     // 段没展开时不该有输入框：persona 是**渲染出来**的，不是只存在数据里。
     expect(screen.queryByLabelText("前缀")).toBeNull();
     openSection("系统提示词");
-    const prefix = screen.getByLabelText("前缀");
-    const suffix = screen.getByLabelText("后缀");
-    expect((prefix as HTMLTextAreaElement).value).toBe("旧前缀");
+    const prefix = screen.getByLabelText<HTMLTextAreaElement>("前缀");
+    const suffix = screen.getByLabelText<HTMLTextAreaElement>("后缀");
+    expect(prefix.value).toBe("旧前缀");
     fireEvent.change(prefix, { target: { value: "先读后改。" } });
     fireEvent.change(suffix, { target: { value: "改完自测。" } });
     // 只改了草稿，还没提交。
@@ -188,14 +181,7 @@ describe("会话模式面板", () => {
       overriddenFields: ["persona"],
     });
     const store = fakeStore(value);
-    (
-      store as unknown as {
-        patch: (
-          id: string,
-          patch: Readonly<Record<string, unknown>>,
-        ) => Promise<SessionModeActiveState>;
-      }
-    ).patch = async (_id, patch) => {
+    store.patch = async (_id, patch) => {
       patches.push(patch);
       return { ...value, overriddenFields: [] };
     };
@@ -208,7 +194,10 @@ describe("会话模式面板", () => {
       expect(screen.getByLabelText("前缀")).toBeDefined();
     });
     // 两行各有一个入口，点哪个都清同一个字段。
-    fireEvent.click(screen.getAllByRole("button", { name: "恢复默认" })[1] as HTMLElement);
+    const restores = screen.getAllByRole("button", { name: "恢复默认" });
+    const suffixRestore = restores[1];
+    if (suffixRestore === undefined) throw new Error("persona 那两行都要有「恢复默认」");
+    fireEvent.click(suffixRestore);
     await waitFor(() => {
       expect(patches.length).toBe(1);
     });
@@ -230,11 +219,7 @@ describe("会话模式面板", () => {
     const commits: ModeConfig[] = [];
     const value = state();
     const store = fakeStore(value);
-    (
-      store as unknown as {
-        applyConfig: (id: string, next: ModeConfig) => Promise<SessionModeActiveState>;
-      }
-    ).applyConfig = async (_id, next) => {
+    store.applyConfig = async (_id, next) => {
       commits.push(next);
       return { ...value, config: next };
     };
@@ -264,14 +249,7 @@ describe("会话模式面板", () => {
       overriddenFields: [],
     };
     const store = fakeStore(value);
-    (
-      store as unknown as {
-        patch: (
-          id: string,
-          patch: Readonly<Record<string, unknown>>,
-        ) => Promise<SessionModeActiveState>;
-      }
-    ).patch = async (id, patch) => {
+    store.patch = async (id, patch) => {
       patches.push({ sessionId: id, patch });
       return cleared;
     };
@@ -328,9 +306,7 @@ describe("会话模式面板", () => {
   });
   test("读失败给整块错误态", async () => {
     const store = fakeStore(state());
-    (
-      store as unknown as { loadActive: (id: string) => Promise<SessionModeActiveState> }
-    ).loadActive = async () => {
+    store.loadActive = async () => {
       throw new Error("连接断了");
     };
     render(<SessionModePanelBody sessionId="s1" store={store} panelId="p" />);
@@ -346,11 +322,7 @@ describe("会话模式面板", () => {
   });
   test("写失败：notice 在、草稿还在", async () => {
     const store = fakeStore(state());
-    (
-      store as unknown as {
-        applyConfig: (id: string, next: ModeConfig) => Promise<SessionModeActiveState>;
-      }
-    ).applyConfig = async () => {
+    store.applyConfig = async () => {
       throw new Error("写入被拒");
     };
     render(<SessionModePanelBody sessionId="s1" store={store} panelId="p" />);
@@ -404,12 +376,11 @@ describe("会话模式面板", () => {
       mode: { id: "standard", name: "标准模式", description: "" },
     });
     const store = fakeStore(custom);
-    (store as unknown as { loadActive: () => Promise<SessionModeActiveState> }).loadActive =
-      async () => {
-        loads += 1;
-        return loads === 1 ? custom : fallback;
-      };
-    (store as unknown as { remove: (id: string) => Promise<string> }).remove = async (id) => {
+    store.loadActive = async () => {
+      loads += 1;
+      return loads === 1 ? custom : fallback;
+    };
+    store.remove = async (id) => {
       calls.push("remove:" + id);
       return "standard";
     };
@@ -436,9 +407,7 @@ describe("会话模式面板", () => {
     const loads: string[] = [];
     const value = state();
     const store = fakeStore(value);
-    (
-      store as unknown as { loadActive: (id: string) => Promise<SessionModeActiveState> }
-    ).loadActive = async (id: string) => {
+    store.loadActive = async (id) => {
       loads.push(id);
       return value;
     };
@@ -452,7 +421,7 @@ describe("会话模式面板", () => {
       byId: { s1: { projectionValues: projection } },
     });
     // 上游 `useSessions` 是快照 selector hook：这里按同样的语义实现（订阅 → 重新渲染）。
-    const useProjections = (selector: (state: Snapshot) => unknown): unknown => {
+    const useProjections = <Selected,>(selector: (state: Snapshot) => Selected): Selected => {
       const [, force] = useState(0);
       useEffect(() => {
         const listener = (): void => {
@@ -494,9 +463,7 @@ describe("会话模式面板", () => {
     // 会话切换是重拉的另一个来源：`sessionId` 变了就要拉那个会话的生效态。
     const loads: string[] = [];
     const store = fakeStore(state());
-    (
-      store as unknown as { loadActive: (id: string) => Promise<SessionModeActiveState> }
-    ).loadActive = async (id: string) => {
+    store.loadActive = async (id) => {
       loads.push(id);
       return state(
         id === "s2" ? { mode: { id: "chat", name: "对话模式", description: "" } } : undefined,

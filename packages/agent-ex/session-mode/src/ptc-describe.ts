@@ -1,5 +1,7 @@
 // `describe_tool`：PTC 程序里现取某组工具的 d.ts（不把全量签名塞进 system）。
-import { jsonSchemaToTs } from "@morlay/dsh-ptc/contract";
+// `jsonSchemaToTs` 是**值**（契约面只出类型）：从包根（宿主值面）取。
+import { jsonSchemaToTs } from "@morlay/dsh-ptc";
+import type { ToolDefinition } from "@morlay/dsh-agent/contract";
 import { SHORT_TOOL_DESCRIPTIONS, type GroupDescriptor } from "./guidance/groups.ts";
 import { toolGroupOf } from "./guidance/tool-groups.ts";
 import { renderTools, type PtcToolSchema } from "./ptc-sdk.ts";
@@ -96,19 +98,7 @@ export function describeToolDefinition(input: {
   readonly groupOf?: (group: string) => GroupDescriptor | undefined;
   // 取到某一组时把它放行（按需组默认不可见，「取签名」与「能调用」必须是同一件事）。
   readonly onDescribe?: (group: string) => void;
-}): {
-  readonly name: "describe_tool";
-  readonly description: string;
-  readonly parameters: Readonly<Record<string, unknown>>;
-  readonly output: {
-    readonly schema: Readonly<Record<string, unknown>>;
-    readonly render: (
-      args: unknown,
-      value: { readonly text: string },
-    ) => readonly { readonly type: "text"; readonly text: string }[];
-  };
-  readonly execute: (args: { readonly group?: unknown }) => Promise<{ readonly text: string }>;
-} {
+}): ToolDefinition {
   return {
     name: "describe_tool",
     description: "",
@@ -121,10 +111,10 @@ export function describeToolDefinition(input: {
         properties: { text: { type: "string" } },
         required: ["text"],
       },
-      render: (_args, value) => [{ type: "text", text: value.text }],
+      render: (_args, value) => [{ type: "text", text: textOf(value) }],
     },
     async execute(args) {
-      const group = typeof args.group === "string" ? args.group : undefined;
+      const group = groupArgumentOf(args);
       const entries = input.entries().map((entry) => ({
         ...entry,
         section: input.sectionOf(entry.name),
@@ -133,4 +123,18 @@ export function describeToolDefinition(input: {
       return { text: describeTools(entries, group, input.groupOf) };
     },
   };
+}
+
+// 执行体拿到的参数：模型给的原样 JSON，只认 `{ group?: string }` 这一条（其余一律当没给）。
+function groupArgumentOf(args: unknown): string | undefined {
+  if (typeof args !== "object" || args === null || !("group" in args)) return undefined;
+  return typeof args.group === "string" ? args.group : undefined;
+}
+
+// `output.render` 的值：schema 声明的就是 `{ text: string }`；读不到就给空串（渲染必须不抛）。
+function textOf(value: unknown): string {
+  if (typeof value !== "object" || value === null || Array.isArray(value) || !("text" in value))
+    return "";
+  const text = value.text;
+  return typeof text === "string" ? text : "";
 }

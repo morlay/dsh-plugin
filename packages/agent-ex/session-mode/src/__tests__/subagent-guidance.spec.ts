@@ -3,36 +3,49 @@
 // 判据落在两条真 cordis 瀑布的行为上：`agent/pre-step` 与 `system-prompt/assemble`。
 // 注：下面那个 `userMessage(content)` 是**本 spec 的局部构造器**（把内容块包成一条消息），
 // 不是会话域的 fixtures（`@morlay/dsh-session/testing` 的 `userMessage(seq, id, text)` 是造日志用的）。
-import type { Agent, ContentBlock, UserMessage } from "@morlay/dsh-agent/contract";
+import type { ContentBlock, UserMessage } from "@morlay/dsh-agent/contract";
+import { createUserMessage } from "@deepseek-ai/dsh-llm";
 import { SessionId } from "@morlay/dsh-session/endpoint";
+import type { SessionHeader } from "@morlay/dsh-session/contract";
+import { meta } from "@morlay/dsh-session/testing";
 import { bootstrapApplication, configure } from "@morlay/zephyr";
 import { describe, expect, test } from "@morlay/session-mode/testing";
 import { onTestFinished } from "vitest";
 import { SubagentGuidance } from "@morlay/session-mode";
 import { provideSubagentGuidance } from "@morlay/session-mode";
 import { DELEGATION_CONTEXT_NAME, DELEGATION_CONTEXT_TEXT } from "@morlay/session-mode";
+import { eventBusOf, type EventBus } from "./support/events.ts";
 
 const CHINESE = "你的父智能体 id 是";
 const ENGLISH = "Your parent agent id is";
 
-// 装配后的 App：派发要用到 cordis 的事件面（模块增强不在本 program 里，这里窄化一次）。
-interface Bus {
-  waterfall<R>(event: string, ...args: unknown[]): R;
-  reflect: { provide(name: string, value: unknown): void };
+// 派发面：cordis 的事件面（模块增强不在本 program 里，按用得着的成员校验一次）。
+type Bus = EventBus;
+
+/**
+ * 只被读会话头的 agent 替身：两条瀑布的判据是 `agent.session.header.origin`，别的一概不读。
+ *
+ * 派发面的参数是 `unknown`（水瀑的 payload 由监听者按自己的类型面读），所以这里不需要造一整个 Agent。
+ */
+interface AgentStub {
+  readonly id: string;
+  readonly session: { readonly header: SessionHeader };
+  /** 子代理自己那份 ctx（用例要证明判定不看它）。 */
+  readonly ctx: object;
 }
 
-// 只被读会话头的 Agent 替身：两条瀑布按 `agent.session.header.origin` 认子代理。
-function agentStub(parentSession?: string): Agent {
+function agentStub(parentSession?: string): AgentStub {
+  const id = parentSession === undefined ? "parent" : "child";
   return {
-    id: SessionId(parentSession === undefined ? "parent" : "child"),
+    id,
     session: {
       header:
         parentSession === undefined
-          ? {}
-          : { origin: "subagent" as const, parentSession: SessionId(parentSession) },
+          ? meta(id)
+          : { ...meta(id), origin: "subagent", parentSession: SessionId(parentSession) },
     },
     ctx: {},
-  } as unknown as Agent;
+  };
 }
 
 // 上游 `withContinuableReturnGuidance` 的原文（`vendor/.../subagent/subagent/src/continuation-messages.ts`）。
@@ -50,7 +63,7 @@ function upstreamGuidance(parentId: string): ContentBlock {
 }
 
 function userMessage(content: ContentBlock[]): UserMessage {
-  return { id: "m1", role: "user", content, source: { kind: "user" } } as unknown as UserMessage;
+  return createUserMessage({ content, source: { kind: "user" } });
 }
 
 interface Booted {
@@ -72,15 +85,15 @@ async function boot(
     providers:
       Object.keys(config).length === 0
         ? provideSubagentGuidance()
-        : provideSubagentGuidance(configure(SubagentGuidance as never, config as never)),
+        : provideSubagentGuidance(configure(SubagentGuidance, config)),
     timeoutMs: 20_000,
   });
   onTestFinished(() => app.dispose().catch(() => {}));
-  return { bus: app.ctx as unknown as Bus };
+  return { bus: eventBusOf(app.ctx) };
 }
 
 // 走一遍 `agent/pre-step`，返回这一步的消息表。
-async function preStep(bus: Bus, agent: Agent, messages: UserMessage[]): Promise<UserMessage[]> {
+async function preStep(bus: Bus, agent: AgentStub, messages: UserMessage[]): Promise<UserMessage[]> {
   const decision = await bus.waterfall<Promise<{ kind: "enter"; messages: UserMessage[] }>>(
     "agent/pre-step",
     { agent, messages, turn: 1, step: 1, signal: new AbortController().signal },
@@ -92,7 +105,7 @@ async function preStep(bus: Bus, agent: Agent, messages: UserMessage[]): Promise
 // 走一遍 `system-prompt/assemble`，返回这次装配的上下文表。
 async function assemble(
   bus: Bus,
-  agent: Agent,
+  agent: AgentStub,
   contexts: { readonly name: string; readonly text: string }[],
 ): Promise<{ readonly name: string; readonly text: string }[]> {
   const presentation = { sections: [], contexts, variables: {} };
@@ -146,8 +159,8 @@ describe("continuable 子代理的回报指引", () => {
     // 本部署的 preset 写死在 config 上（`preset`）：任何 agent 的 ctx 都不参与判定，
     // 判定只认部署那一个——所以这条用例的装配是「部署 preset 在名单里」。
     const { bus } = await boot({ presets: ["mode-switch"], preset: "mode-switch" });
+    // 子代理自己那份 ctx 是空的：判定只认部署的 preset，不看它。
     const child = agentStub("parent");
-    (child as unknown as { ctx: object }).ctx = {};
 
     const texts = textsOf(await preStep(bus, child, [userMessage([upstreamGuidance("parent")])]));
 

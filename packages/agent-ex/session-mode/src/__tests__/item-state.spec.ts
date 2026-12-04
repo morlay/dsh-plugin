@@ -4,7 +4,10 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseToml } from "@morlay/zephyr-app";
 import { SessionId } from "@morlay/dsh-session/contract";
-import { assembleContextFor, defineTool, type Agent } from "@morlay/dsh-agent/contract";
+import { defineTool } from "@morlay/dsh-agent";
+import { ToolCallId } from "@morlay/dsh-agent/server";
+import type { Agent } from "@morlay/dsh-agent/contract";
+import { assembleContextFor } from "@morlay/dsh-agent";
 import type { TestContext } from "./support/context.ts";
 import { describe, expect, test } from "@morlay/session-mode/testing";
 import { onTestFinished } from "vitest";
@@ -34,9 +37,8 @@ function modeOf(name: string, overrides: Partial<ModeConfig> = {}): ModeConfig {
     skills: true,
     dropSections: [],
     runtimeContext: true,
-    defaultModel: undefined,
     ...overrides,
-  } as ModeConfig;
+  };
 }
 
 function tool(name: string) {
@@ -74,7 +76,7 @@ function visibleTools(ctx: TestContext, agent: Agent): string[] {
   // `describe_tool` 是本插件在 PTC 下常驻的控制工具，不参与"模式收窄"的断言。
   return ctx.tools
     .getAll(agent)
-    .map((tool) => tool.name)
+    .map((entry) => entry.name)
     .filter((name) => name !== "describe_tool")
     .toSorted();
 }
@@ -84,13 +86,9 @@ describe("会话级三态改的是真实工具面", () => {
     const { ctx, agent } = await mount();
     expect(visibleTools(ctx, agent)).toEqual(["bash", "read"]);
 
-    await ctx.sessionModes.applyConfig(
-      agent.session.id,
-      asModeConfig(ctx.sessionModes.modeOfSession(agent.session), true) && {
-        ...asModeConfig(ctx.sessionModes.modeOfSession(agent.session), true),
-        denyTools: ["read"],
-      },
-    );
+    // `asModeConfig(...)` 恒是对象：原来那处 `&& { … }` 的左侧永远是 true，等价于「直接给这份配置」。
+    const config = asModeConfig(ctx.sessionModes.modeOfSession(agent.session), true);
+    await ctx.sessionModes.applyConfig(agent.session.id, { ...config, denyTools: ["read"] });
     expect(visibleTools(ctx, agent)).toEqual(["bash"]);
 
     await ctx.sessionModes.applyConfig(agent.session.id, {
@@ -163,7 +161,7 @@ describe("另存为写回的是完整定义（含系统提示词）", () => {
 
     const written = parseToml(
       await readFile(join(dataRoot, "modes", "custom.toml"), "utf8"),
-    ) as Record<string, unknown>;
+    );
     expect(written["name"]).toBe("自定义");
     expect(written["persona"]).toEqual({ prefix: "你是编码专家。", suffix: "结束语。" });
     expect(written["denyTools"]).toEqual(["read"]);
@@ -224,7 +222,7 @@ describe("保存为默认 / 删除（写 <AppEnv.dataDir>/modes/*.toml）", () =
 
     const written = parseToml(
       await readFile(join(dataRoot, "modes", "coding.toml"), "utf8"),
-    ) as Record<string, unknown>;
+    );
     expect(written["instructions"]).toBe(false);
     expect(written["persona"]).toEqual({ prefix: "原提示词。", suffix: "" });
     // 当前会话不能被立刻退回旧默认。
@@ -331,7 +329,7 @@ describe("tools_describe：PTC 程序里现取某组 d.ts", () => {
       calls: [
         {
           type: "tool-call",
-          id: "describe-1" as never,
+          id: ToolCallId("describe-1"),
           name: "describe_tool",
           arguments: JSON.stringify({ group: "fs" }),
         },
@@ -349,7 +347,7 @@ describe("tools_describe：PTC 程序里现取某组 d.ts", () => {
       calls: [
         {
           type: "tool-call",
-          id: "describe-mcp" as never,
+          id: ToolCallId("describe-mcp"),
           name: "describe_tool",
           arguments: JSON.stringify({ group: "mcp:agent-browser" }),
         },
@@ -371,7 +369,7 @@ describe("tools_describe：PTC 程序里现取某组 d.ts", () => {
       calls: [
         {
           type: "tool-call",
-          id: "describe-2" as never,
+          id: ToolCallId("describe-2"),
           name: "describe_tool",
           arguments: "{}",
         },

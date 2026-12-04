@@ -11,15 +11,20 @@ import {
 import { bootStorage, counting, memoryDomain, type MemoryDomain } from "./support/storage.ts";
 import { SessionId } from "@morlay/dsh-session/contract";
 import type { LlmCallConfig } from "@morlay/dsh-agent/contract";
-import { ToolCallId, assembleContextFor, type Agent } from "@morlay/dsh-agent/contract";
+import { ToolCallId } from "@morlay/dsh-agent/server";
+import type { Agent } from "@morlay/dsh-agent/contract";
+import { assembleContextFor } from "@morlay/dsh-agent";
 import {
   FsEditIntentEvent,
-  FsVersion,
   FsWriteIntentEvent,
   type FsWriteIntent,
 } from "@morlay/dsh-fs/contract";
-import { defineTool } from "@morlay/dsh-agent/contract";
+/** `FsVersion` 是铸造函数（值）：契约面只出类型，值在包根。 */
+import { FsVersion } from "@morlay/dsh-fs";
+import { defineTool } from "@morlay/dsh-agent";
 import type { TestContext } from "./support/context.ts";
+import { eventBusOf } from "./support/events.ts";
+import { isRecord } from "../record.ts";
 import { describe, expect, test } from "@morlay/session-mode/testing";
 import { onTestFinished } from "vitest";
 import { volatileForm } from "../../../../../vendor/deepseek-harness/packages/settings/settings/src/schema.ts";
@@ -32,6 +37,23 @@ import {
   type SessionModeProviderConfig,
   type SessionModeRole,
 } from "@morlay/session-mode";
+
+/** 行 config 里的模式表：本仓的**输入形状**（字段可省，归一化由实现做）。 */
+type ModeTable = NonNullable<SessionModeProviderConfig["modes"]>;
+
+/** 会话日志里本行落的选择事件（`session-mode/selected` 不在上游那张事件表里，按宽形状读一次）。 */
+function selectedModesOf(session: Agent["session"]): string[] {
+  const modes: string[] = [];
+  for (const event of session.ownEvents()) {
+    const logged: unknown = event;
+    if (!isRecord(logged) || logged["type"] !== "session-mode/selected") continue;
+    const data = logged["data"];
+    if (!isRecord(data)) continue;
+    const mode = data["sessionMode"];
+    if (typeof mode === "string") modes.push(mode);
+  }
+  return modes;
+}
 
 // 归一化之后的形状（schema 填好了每个字段）——`apply` 收到的就是它。
 const CONFIG = {
@@ -115,7 +137,7 @@ async function mount(
       personaPrefix: "部署级提示词。",
       ...options.systemPrompt,
     },
-    modes: config as unknown as Record<string, unknown>,
+    modes: config,
   });
   onTestFinished(() => app.dispose());
   await mountHostPlane(ctx, ["read", "web_search", "send_message"]);
@@ -161,9 +183,9 @@ async function expectRefused(config: SessionModeProviderConfig, reason: string):
   // 装配期校验：整份清单交给 `bootstrapApplication`，它拒绝就是"装载被拒"。
   await expect(
     bootstrapApplication({
-      providers: sessionModeTestProviders({ modes: config as unknown as Record<string, unknown> }),
+      providers: sessionModeTestProviders({ modes: config }),
       timeoutMs: 30_000,
-    } as never),
+    }),
   ).rejects.toThrow(reason);
 }
 
@@ -217,7 +239,7 @@ describe("会话模式的 persona", () => {
   test("allowTools 留空：这个会话用宿主平面的全部工具（不设收窄）", async () => {
     const { ctx, agent } = await mount({
       default: CONFIG.default,
-      modes: { ...CONFIG.modes, coding: { ...CONFIG.modes["coding"]!, allowTools: [] } },
+      modes: { ...CONFIG.modes, coding: { ...CONFIG.modes["coding"], allowTools: [] } },
     });
 
     // 宿主平面装了 `read` / `send_message` 这类常驻工具（`web` 是按需组，默认不放行），外加两个组控制工具。
@@ -293,20 +315,14 @@ describe("模式的读取与切换", () => {
 
     // 本部署的 preset 写死在 config 上（`preset: "ptc"`），没有 roster 可换：切模式只换会话收口。
     // 这一条只剩「同一个值不写第二条事实」那半句可判——原样留着。
-    // 本行的会话事件不在上游 `SessionEventMap` 里（那是本包自己落的事实）：读的时候按宽形状窄化一次。
-    const selected = (
-      agent.session.ownEvents() as readonly { readonly type: string; readonly data: unknown }[]
-    ).filter((event) => event.type === "session-mode/selected");
-    expect(
-      selected.map((event) => (event.data as { readonly sessionMode: string }).sessionMode),
-    ).toEqual(["chat"]);
+    expect(selectedModesOf(agent.session)).toEqual(["chat"]);
     expect(ctx.sessionModes.modeOf(agent.session)).toBe("chat");
   });
 
   test("模式不限 preset（空名单）时不碰官方 registry", async () => {
     const { ctx, agent } = await mount({
       default: CONFIG.default,
-      modes: { ...CONFIG.modes, chat: { ...CONFIG.modes["chat"]!, presetsOnly: [] } },
+      modes: { ...CONFIG.modes, chat: { ...CONFIG.modes["chat"], presetsOnly: [] } },
     });
     await ctx.sessionModes.select(agent.id, "chat");
 
@@ -327,10 +343,10 @@ describe("模式的读取与切换", () => {
     await expect(
       bootstrapApplication({
         providers: sessionModeTestProviders({
-          modes: { default: "absent", modes: CONFIG.modes } as unknown as Record<string, unknown>,
+          modes: { default: "absent", modes: CONFIG.modes },
         }),
         timeoutMs: 30_000,
-      } as never),
+      }),
     ).rejects.toThrow("default");
   });
 
@@ -340,7 +356,7 @@ describe("模式的读取与切换", () => {
         default: "coding",
         modes: {
           ...CONFIG.modes,
-          chat: { ...CONFIG.modes["chat"]!, preset: "minimal" },
+          chat: { ...CONFIG.modes["chat"], preset: "minimal" },
         },
       },
       "presetsOnly",
@@ -353,8 +369,8 @@ describe("模式的读取与切换", () => {
 const SHARED: SessionModeProviderConfig = {
   default: "coding",
   modes: {
-    coding: { ...CONFIG.modes["coding"]!, presetsOnly: ["mode-switch", "spare"] },
-    chat: { ...CONFIG.modes["chat"]!, presetsOnly: ["mode-switch", "spare"] },
+    coding: { ...CONFIG.modes["coding"], presetsOnly: ["mode-switch", "spare"] },
+    chat: { ...CONFIG.modes["chat"], presetsOnly: ["mode-switch", "spare"] },
   },
 };
 
@@ -364,7 +380,7 @@ describe("两个模式共享一份 preset 白名单", () => {
 
     expect(ctx.sessionModes.defaultId).toBe("coding");
     expect(ctx.sessionModes.roster().modes.map((mode) => mode.id)).toEqual(["coding", "chat"]);
-    const shared = SHARED.modes as Record<string, ModeConfig>;
+    const shared = SHARED.modes ?? {};
     expect(shared["coding"]?.presetsOnly).toEqual(shared["chat"]?.presetsOnly);
   });
 
@@ -398,11 +414,7 @@ describe("两个模式共享一份 preset 白名单", () => {
     await ctx.sessionModes.select(agent.id, "coding");
 
     // 第一次把"这个会话是 coding"落成事实（投影原本是空的），第二次同一个值不写第二条。
-    expect(
-      (agent.session.ownEvents() as readonly { readonly type: string; readonly data: unknown }[])
-        .filter((event) => event.type === "session-mode/selected")
-        .map((event) => (event.data as { readonly sessionMode: string }).sessionMode),
-    ).toEqual(["coding"]);
+    expect(selectedModesOf(agent.session)).toEqual(["coding"]);
     expect(ctx.sessionModes.modeOf(agent.session)).toBe("coding");
   });
 
@@ -416,11 +428,11 @@ const EXTENDED: SessionModeProviderConfig = {
   default: "coding",
   modes: {
     coding: {
-      ...CONFIG.modes["coding"]!,
+      ...CONFIG.modes["coding"],
       // 默认模型的 home 是**模式自己**：装配层写在这里，设置页编辑的也是这个路径。
       defaultModel: { provider: "ollama", model: "coding-model", reasoningEffort: "high" },
     },
-    chat: { ...CONFIG.modes["chat"]!, role: ["main"] },
+    chat: { ...CONFIG.modes["chat"], role: ["main"] },
     reviewer: {
       presetsOnly: [],
       name: "评审模式",
@@ -443,11 +455,17 @@ const EXTENDED: SessionModeProviderConfig = {
 const SEED: LlmCallConfig = { provider: "global", model: "global-model" };
 
 async function requestRoute(agent: Agent): Promise<LlmCallConfig> {
-  return (await (agent.ctx as unknown as TestContext).waterfall(
+  const resolved: unknown = await eventBusOf(agent.ctx).waterfall(
     "agent/request",
     { agent, turn: 1, step: 0, signal: new AbortController().signal },
     () => Promise.resolve(SEED),
-  )) as LlmCallConfig;
+  );
+  if (!isLlmCallConfig(resolved)) throw new Error("agent/request 的决定不是 LlmCallConfig");
+  return resolved;
+}
+
+function isLlmCallConfig(value: unknown): value is LlmCallConfig {
+  return isRecord(value) && typeof value["provider"] === "string" && typeof value["model"] === "string";
 }
 
 describe("模式的角色与默认模型", () => {
@@ -518,11 +536,11 @@ describe("模式的角色与默认模型", () => {
   });
 
   test("装配期校验：role 为空、default 不是 main 都拒绝装载", async () => {
-    const extended = EXTENDED.modes as unknown as Record<string, ModeConfig>;
-    const base = CONFIG.modes as unknown as Record<string, ModeConfig>;
-    const cases: readonly (readonly [Record<string, ModeConfig>, string])[] = [
+    const extended: ModeTable = EXTENDED.modes ?? {};
+    const base = CONFIG.modes;
+    const cases: readonly (readonly [ModeTable, string])[] = [
       [{ ...extended, chat: { ...extended["chat"]!, role: [] as SessionModeRole[] } }, "role"],
-      [{ ...extended, coding: { ...base["coding"]!, role: ["subagent"] } }, "main"],
+      [{ ...extended, coding: { ...base["coding"], role: ["subagent"] } }, "main"],
     ];
     for (const [modes, reason] of cases) {
       await expectRefused({ default: "coding", modes }, reason);
@@ -530,13 +548,14 @@ describe("模式的角色与默认模型", () => {
   });
 
   test("装配期校验：`defaultModel` 的 provider / model 缺一半就拒绝装载", async () => {
+    const extendedModes: ModeTable = EXTENDED.modes ?? {};
     await expectRefused(
       {
         default: "coding",
         modes: {
-          ...(EXTENDED.modes as Record<string, ModeConfig>),
+          ...extendedModes,
           coding: {
-            ...(EXTENDED.modes as Record<string, ModeConfig>)["coding"]!,
+            ...extendedModes["coding"]!,
             defaultModel: { provider: "ollama", model: "" },
           },
         },
@@ -549,7 +568,7 @@ describe("模式的角色与默认模型", () => {
     await expectRefused(
       {
         default: "coding",
-        modes: EXTENDED.modes as Record<string, ModeConfig>,
+        modes: EXTENDED.modes ?? {},
         models: { coding: { provider: "ollama", model: "m" } },
       },
       "has moved into each mode's `defaultModel`",
@@ -579,8 +598,8 @@ function withPolicies(
   return {
     default: CONFIG.default,
     modes: {
-      coding: { ...CONFIG.modes["coding"]!, ...policies },
-      chat: { ...CONFIG.modes["chat"]! },
+      coding: { ...CONFIG.modes["coding"], ...policies },
+      chat: { ...CONFIG.modes["chat"] },
     },
   };
 }
@@ -610,11 +629,12 @@ function installPolicyStub(ctx: TestContext): { asked: string[] } {
 async function editIntent(ctx: TestContext, actor: object): Promise<unknown> {
   const editIntent$ = new FsEditIntentEvent();
   editIntent$.onInit(ctx);
-  return await editIntent$.waterfall({} as never, actor, () => undefined);
+  // 派发落在 ctx 的水瀑口子上（与 `writeIntent` 同形）：target 只是被转发，用例不关心它的字段。
+  return await eventBusOf(ctx).waterfall("fs/edit-intent", {}, actor, () => undefined);
 }
 
 async function writeIntent(ctx: TestContext, actor: object): Promise<unknown> {
-  return await ctx.waterfall("fs/write-intent", {} as never, actor, () => undefined);
+  return await ctx.waterfall("fs/write-intent", {}, actor, () => undefined);
 }
 
 const UPSTREAM_WRITE_INTENT = { kind: "replaceIfVersion", version: "v1" };
@@ -685,11 +705,16 @@ describe("按模式的 policy 拦截", () => {
     installPolicyStub(ctx);
     // 数装配期的注册：那两条监听器是构造时注册的，`applyTo` / `select` / 子代理继承都不该再加一份。
     const registrations: string[] = [];
-    const on = ctx.on.bind(ctx) as (name: string, ...rest: unknown[]) => unknown;
-    ctx.on = ((name: string, ...rest: unknown[]) => {
+    const on = ctx.on.bind(ctx);
+    // 探针：形状照 `ctx.on` 自己的签名写（同一个泛型），于是不必断言。
+    ctx.on = <A extends unknown[], R>(
+      name: string,
+      listener: (...args: A) => R,
+      options?: boolean | { readonly prepend?: boolean },
+    ): (() => boolean) => {
       if (name.startsWith("fs/")) registrations.push(name);
-      return on(name, ...rest);
-    }) as typeof ctx.on;
+      return on(name, listener, options);
+    };
 
     ctx.sessionModes.applyTo(agent, "chat");
     ctx.sessionModes.applyTo(agent, "coding");
@@ -754,8 +779,8 @@ describe("模式与收口（工具名单）", () => {
     const { ctx, agent } = await mount({
       default: CONFIG.default,
       modes: {
-        coding: { ...CONFIG.modes["coding"]!, denyTools: ["web_search"] },
-        chat: { ...CONFIG.modes["chat"]! },
+        coding: { ...CONFIG.modes["coding"], denyTools: ["web_search"] },
+        chat: { ...CONFIG.modes["chat"] },
       },
     });
     await assembled(ctx, agent);
@@ -774,8 +799,8 @@ describe("模式与收口（工具名单）", () => {
       default: CONFIG.default,
       modes: {
         // 白名单留着 read / web_search，另外把 web_search 禁掉：同一份里 deny 优先。
-        coding: { ...CONFIG.modes["coding"]!, denyTools: ["web_search"] },
-        chat: { ...CONFIG.modes["chat"]! },
+        coding: { ...CONFIG.modes["coding"], denyTools: ["web_search"] },
+        chat: { ...CONFIG.modes["chat"] },
       },
     });
     await assembled(ctx, agent);

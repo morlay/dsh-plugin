@@ -3,7 +3,7 @@
 // 面板**不随会话自动打开**：右栏那一页只由用户自己从标签条的 guide 入口（`SessionModePanelTab`）打开。
 // 会话切换只让面板正文重拉（视图自己的 effect），不动右栏选中的是哪个 tab。
 import { provide } from "@morlay/zephyr";
-import { SessionModeEndpointClient } from "./session-mode-endpoint.client.ts";
+import { SessionModeEndpointClient } from "./session-mode.endpoint.client.ts";
 import { SessionModeStore } from "./session-mode.store.ts";
 import { SessionModeLocales } from "./session-mode-locales.contribution.ts";
 import { SessionModePanelTab } from "./session-mode-panel-tab.ts";

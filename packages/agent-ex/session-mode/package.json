@@ -3,6 +3,11 @@
   "version": "0.2.0-alpha.0",
   "private": false,
   "description": "会话模式、工具说明分组与提示词通道：模式是一份数据、按会话收口；PTC 由运行时事实（工具目录里有 run_code）触发。",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/morlay/zephyr.git",
+    "directory": "packages/agent-ex/session-mode"
+  },
   "files": [
     "dist",
     "src",
@@ -12,6 +17,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./testing": "./src/testing/index.ts",
+    "./contract": "./src/contract/index.ts",
     "./endpoint": "./src/endpoint/index.ts",
     "./server": "./src/server/index.ts",
     "./ui": "./src/ui/index.ts",
@@ -26,6 +32,10 @@
       "./testing": {
         "types": "./dist/testing.d.mts",
         "default": "./dist/testing.mjs"
+      },
+      "./contract": {
+        "types": "./dist/contract.d.mts",
+        "default": "./dist/contract.mjs"
       },
       "./endpoint": {
         "types": "./dist/endpoint.d.mts",
@@ -57,11 +67,14 @@
     "@morlay/zephyr-ui": "workspace:^"
   },
   "devDependencies": {
+    "@deepseek-ai/dsh-llm": "workspace:^",
     "@morlay/dsh-agent-loop": "workspace:^",
     "@morlay/dsh-compaction": "workspace:^",
     "@morlay/dsh-session-persistence": "workspace:^",
     "@morlay/session-rdb": "workspace:^",
-    "@testing-library/react": "^16.3.3"
+    "@testing-library/react": "^16.3.3",
+    "react": "catalog:",
+    "vitest": "5.x"
   },
   "peerDependencies": {
     "react": "catalog:",
@@ -69,10 +82,5 @@
   },
   "engines": {
     "dsh": ">= 0.2.3-alpha.3 < 0.2.4"
-  },
-  "repository": {
-    "type": "git",
-    "url": "https://github.com/morlay/zephyr.git",
-    "directory": "packages/agent-ex/session-mode"
   }
 }

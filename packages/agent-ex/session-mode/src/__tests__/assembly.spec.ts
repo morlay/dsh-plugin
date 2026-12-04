@@ -2,7 +2,8 @@
 // 工作区指令与技能目录走官方行，本包只做装配结果上的文本转换（丢 section / 换文案 / 降级送达）。
 import { bootstrapApplication, configure } from "@morlay/zephyr";
 import { SessionId } from "@morlay/dsh-session/contract";
-import { assembleContextFor, renderPrompt } from "@morlay/dsh-agent/contract";
+import { assembleContextFor } from "@morlay/dsh-agent";
+import { renderPrompt } from "@morlay/dsh-agent";
 import { AgentLoop } from "@morlay/dsh-agent-loop/contract";
 import { loopTestProviders } from "@morlay/dsh-agent-loop/testing";
 import { SystemPromptDefault } from "@morlay/dsh-agent";
@@ -28,7 +29,7 @@ async function mount(config: { readonly suppress?: readonly string[] } = {}) {
       ...provideSessionMode(configure(ContextChannel, config)),
     ],
     timeoutMs: 30_000,
-  } as never);
+  });
   onTestFinished(() => app.dispose());
   const agent = await app
     .get(AgentLoop)

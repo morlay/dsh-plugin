@@ -11,7 +11,8 @@ interface CatalogSnapshot {
 /** 一个把投影值直接喂给 selector 的 `useSessions` 替身。 */
 function sessionsWith(values: Record<string, unknown>) {
   const snapshot: CatalogSnapshot = { byId: { s1: { projectionValues: values } } };
-  return (selector: (state: CatalogSnapshot) => unknown): unknown => selector(snapshot);
+  return <Selected,>(selector: (state: CatalogSnapshot) => Selected): Selected =>
+    selector(snapshot);
 }
 // 清单一到就能渲染的两个模式。
 const ROSTER = {
@@ -31,7 +32,8 @@ function seatView(options: {
   Object.defineProperty(view, "locales", {
     value: { t: () => (key: keyof typeof zh) => zh[key] },
   });
-  (view as unknown as { viewProps: unknown }).viewProps = options.props ?? {};
+  // `viewProps` 在基类上是 protected：与上面两处注入一样按字段写进去，不做类型断言。
+  Object.defineProperty(view, "viewProps", { value: options.props ?? {} });
   return view;
 }
 describe("composer 的模式 chip", () => {
@@ -80,8 +82,8 @@ describe("composer 的模式 chip", () => {
     // 只读形态：一个点不动的座位，标题就是原因（没有菜单可开）。
     const locked = container.querySelector('[data-role="session-mode-seat"]');
     expect(locked?.getAttribute("data-locked")).toBe("true");
-    const button = screen.getByRole("button");
-    expect((button as HTMLButtonElement).disabled).toBe(true);
+    const button = screen.getByRole<HTMLButtonElement>("button");
+    expect(button.disabled).toBe(true);
     expect(button.getAttribute("title")).toBe("这个会话已经开始：换模式请新开一个会话");
     expect(button.getAttribute("aria-haspopup")).toBeNull();
     // 原因是字典里的那一句，不是硬编码。

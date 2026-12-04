@@ -25,13 +25,16 @@ import { ToolGuidance } from "../../tool-guidance.service.ts";
 import { SessionModeDefault } from "../../session-mode.service.ts";
 
 /** 测试装配的选项（都可省）。 */
+/** `configure` 的补丁类型：从它自己的签名取（`DeepPartial<ConfigOf<P>>`），不另抄一份。 */
+type PatchOf<C extends new (...args: never[]) => unknown> = Parameters<typeof configure<C>>[1];
+
 export interface SessionModeTestOptions {
   /** 通道配置（`keep` / `suppress` / `replace`）；`false` 表示不装通道那一行。 */
-  readonly channel?: Record<string, unknown> | false;
+  readonly channel?: PatchOf<typeof ContextChannel> | false;
   /** 工具说明的配置；`false` 表示不装那一行。 */
-  readonly guidance?: Record<string, unknown> | false;
+  readonly guidance?: PatchOf<typeof ToolGuidance> | false;
   /** 模式本体的配置；`false` 表示不装那一行。 */
-  readonly modes?: Record<string, unknown> | false;
+  readonly modes?: PatchOf<typeof SessionModeDefault> | false;
   /** 通道本体：`false` 表示不装，也可以给一个自己的实现类替掉默认那份（spec 用记录器时）。 */
   readonly assembler?: false | (new () => unknown);
   /** 提示词配置（透传给 `SystemPromptDefault`）。 */
@@ -103,13 +106,13 @@ export function sessionModeTestProviders(options: SessionModeTestOptions = {}): 
         : [without(ContextAssemblerDefault)]),
     options.channel === false
       ? without(ContextChannel)
-      : configure(ContextChannel, (options.channel ?? {}) as never),
+      : configure(ContextChannel, options.channel ?? {}),
     options.guidance === false
       ? without(ToolGuidance)
-      : configure(ToolGuidance, (options.guidance ?? {}) as never),
+      : configure(ToolGuidance, options.guidance ?? {}),
     options.modes === false
       ? without(SessionModeDefault)
-      : configure(SessionModeDefault, (options.modes ?? {}) as never),
+      : configure(SessionModeDefault, options.modes ?? {}),
   ];
   // `provideSessionMode` 本身就是 `provide(list, defaults)` 的产物：features 直接传给它，
   // 不要在外面再包一层 provide（否则服务会被注册两次）。

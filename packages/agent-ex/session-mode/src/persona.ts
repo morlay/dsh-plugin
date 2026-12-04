@@ -3,15 +3,15 @@
 import type { Agent } from "@morlay/dsh-agent/contract";
 import type { PromptSectionOrderName } from "@morlay/dsh-agent/contract";
 import { PERSONA_PREFIX_SECTION, PERSONA_SUFFIX_SECTION } from "@morlay/dsh-agent/contract";
-import type { SessionModePersona } from "./endpoint/mode-config.ts";
-import type { Context } from "@morlay/zephyr";
+import type { SessionModePersona } from "@morlay/session-mode/contract";
+import { agentScopeOf } from "./agent-scope.ts";
 
 const PREFIX_ORDER: PromptSectionOrderName = "DEPLOYMENT_PERSONA_PREFIX";
 const SUFFIX_ORDER: PromptSectionOrderName = "DEPLOYMENT_PERSONA_SUFFIX";
 
 // 把一段 persona 装到该 agent 的 scope 上；返回注销这两个 section 的 disposer（模式切换时先调它）。
 export function installPersona(agent: Agent, persona: SessionModePersona): () => void {
-  const prompt = (agent.ctx as unknown as Context).systemPrompt;
+  const prompt = agentScopeOf(agent).systemPrompt;
   const disposers = [
     prompt.section({
       name: PERSONA_PREFIX_SECTION,

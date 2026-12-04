@@ -1,6 +1,7 @@
 // 两处文案的纯函数面：中文正文的要点、按 preset 的判定、上游英文的识别与替换。
 import type { ContentBlock } from "@morlay/dsh-agent/contract";
 import { SessionId } from "@morlay/dsh-session/endpoint";
+import { meta } from "@morlay/dsh-session/testing";
 import { describe, expect, test } from "@morlay/session-mode/testing";
 import {
   DELEGATION_CONTEXT_NAME,
@@ -68,8 +69,10 @@ describe("上游英文指引的替换", () => {
 
     expect(reworded?.[0]).toBe(content[0]);
     expect(reworded).toBeDefined();
-    const guidance = reworded?.[1] as { text: string } | undefined;
-    expect(guidance?.text).toContain('你的父智能体 id 是 "parent-3"');
+    const guidance = reworded?.[1];
+    expect(guidance?.type === "text" ? guidance.text : "").toContain(
+      '你的父智能体 id 是 "parent-3"',
+    );
     // 没命中给 undefined：调用方据此判定"这条消息别动"。
     expect(rewordGuidanceContent([{ type: "text", text: "写一份简报" }])).toBeUndefined();
   });
@@ -94,8 +97,8 @@ describe("委派范围说明", () => {
   });
 
   test("子代理的判据是会话头的 origin", () => {
-    const delegated = { session: { header: { origin: "subagent" as const } } } as never;
-    const root = { session: { header: {} } } as never;
+    const delegated = { session: { header: { ...meta("child"), origin: "subagent" as const } } };
+    const root = { session: { header: meta("s1") } };
 
     expect(isDelegatedAgent(delegated)).toBe(true);
     expect(isDelegatedAgent(root)).toBe(false);
@@ -106,8 +109,8 @@ describe("委派范围说明", () => {
   // 只看 `parentSession` 的实现会把它们判成子代理（换成上游 fork 之前就是这样）。
   test("带 parentSession 但 origin 不是 subagent 的会话不是子代理", () => {
     const forked = {
-      session: { header: { parentSession: SessionId("p"), isSeeded: true } },
-    } as never;
+      session: { header: { ...meta("forked"), parentSession: SessionId("p"), isSeeded: true } },
+    };
 
     expect(isDelegatedAgent(forked)).toBe(false);
   });

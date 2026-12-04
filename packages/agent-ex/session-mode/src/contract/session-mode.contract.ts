@@ -1,20 +1,21 @@
 // 会话模式的契约：模式清单、按会话的选择、把一份模式定义落到这个会话上（收口）。
 // 只列**有调用方**的成员：wire 端点（`./server` 的 `SessionModeEndpointDefault`）、收口与子代理候选、
-// 以及 `tool-guidance` 的注入判据。内部用得到的读面（如默认模型）走实现类，不上契约。
-import type { Agent } from "@morlay/dsh-agent/contract";
-import type { Session } from "@morlay/dsh-session/contract";
+// 以及 `tool-guidance` 与按 agent 那两行的注入判据。**消费者注入的是这一份契约，不是实现类**——
+// 实现类只该出现在装配清单里（判据：`zephyr-agent/inject-contract`）。
+import type { Agent, LlmCallConfig } from "@morlay/dsh-agent/contract";
+import type { Session } from "@morlay/dsh-session";
 import type { SessionId } from "@morlay/dsh-session/endpoint";
 import { Injectable } from "@morlay/zephyr";
-import type { ModeConfig, SessionModeRole } from "../endpoint/mode-config.ts";
+import type { ModeConfig, SessionModeRole } from "./mode-config.ts";
 import type {
   SessionModeActiveState,
   SessionModePatch,
   SessionModeRoster,
   SessionModeRow,
-} from "../endpoint/session-mode-shapes.ts";
+} from "./session-mode-shapes.ts";
 
 // 两端共用的角色声明归 `./endpoint`，这里只转出（一处一个 home）。
-export type { SessionModeRole } from "../endpoint/mode-config.ts";
+export type { SessionModeRole } from "./mode-config.ts";
 
 // 三个注入开关的补丁：`null` = 清掉这一项的会话覆盖。
 export type SessionModeSwitchPatch = Readonly<
@@ -59,6 +60,9 @@ export abstract class SessionMode {
 
   // preset → 模式的反查：只在唯一时回答（模式声明了 `presetsOnly` 且本部署那个 preset 在其中时）。
   abstract modeForPreset(preset: string | undefined): string | undefined;
+
+  // 默认模型兜底：会话尚无任何模型事实时按模式配置接管这一请求的路由（按 agent 那一行读它）。
+  abstract applyDefaultModel(agent: Agent, resolved: LlmCallConfig): LlmCallConfig;
 
   // 把某个空白会话切到某个模式（wire 的 `sessionMode/select`）。
   abstract select(sessionId: SessionId, mode: string): Promise<string>;

@@ -7,8 +7,10 @@
 //
 // 两者都是同一条 user 消息形态，所以「读哪一条」必须按来源分开，否则会互相顶掉。
 import type { Agent } from "@morlay/dsh-agent/contract";
-import { createUserMessage, type MessageSource } from "@morlay/dsh-agent/contract";
+import type { MessageSource } from "@morlay/dsh-agent/contract";
 import type { UserMessage } from "@morlay/dsh-agent/contract";
+import { randomUUID } from "node:crypto";
+import { isRecord } from "./record.ts";
 
 const REMINDER_OPEN = "<system-reminder";
 const REMINDER_CLOSE = "</system-reminder>";
@@ -60,13 +62,41 @@ export function latestReminderText(agent: Agent, id: string): string | undefined
   return undefined;
 }
 
+// 一条本包造的 user 消息。
+//
+// 为什么不走 `createUserMessage`：它的类型只认上游 `MessageSourceMap` 里的 kind（那张表是"每个生产者
+// 声明自己的 kind"的合并接口），本包的两种来源上不了表——上表要 `declare module` 上游包，扩展层不引
+// 上游（`packages/agent-ex/AGENTS.md` 红线②）。所以照上游 `createMessage` 的做法造一条（新 id + 文本块），
+// 再用守卫把整条消息校验一遍：形状不对就抛，不把半条消息交给下游。
+function userMessageOf(source: Record<string, unknown>, text: string): UserMessage {
+  const message: unknown = {
+    id: randomUUID(),
+    role: "user",
+    content: [{ type: "text", text }],
+    source,
+  };
+  if (!isUserMessage(message)) {
+    throw new Error(`session-mode: 造不出一条合法的 user 消息（source=${JSON.stringify(source)}）`);
+  }
+  return message;
+}
+
+function isTextBlock(value: unknown): value is { readonly type: "text"; readonly text: string } {
+  return isRecord(value) && value["type"] === "text" && typeof value["text"] === "string";
+}
+
+function isUserMessage(value: unknown): value is UserMessage {
+  if (!isRecord(value)) return false;
+  if (value["role"] !== "user" || typeof value["id"] !== "string") return false;
+  const content = value["content"];
+  if (!Array.isArray(content) || !content.every(isTextBlock)) return false;
+  const source = value["source"];
+  return isRecord(source) && typeof source["kind"] === "string";
+}
+
 // 注入一条提醒：`text` 是已渲染好的正文（规则块），`key` 是它的幂等键。
 export function reminderMessage(key: string, text: string): UserMessage {
-  // 上游 `MessageSourceMap` 不认这个 kind（通道自己的条目），构造入参在这里断言一次。
-  return createUserMessage({
-    content: [{ type: "text", text }],
-    source: { kind: "context-assembler", form: "instructions", id: key } as never,
-  });
+  return userMessageOf({ kind: "context-assembler", form: "instructions", id: key }, text);
 }
 
 // 工具说明的常驻正文：身份是上游 `skill-invocation` + `name`（幂等键），信封不带 id。
@@ -82,8 +112,5 @@ export function latestConstantText(agent: Agent, name: string): string | undefin
 }
 
 export function constantMessage(name: string, text: string): UserMessage {
-  return createUserMessage({
-    content: [{ type: "text", text }],
-    source: { kind: "skill-invocation", name, form: "instructions" } as never,
-  });
+  return userMessageOf({ kind: "skill-invocation", name, form: "instructions" }, text);
 }

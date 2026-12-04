@@ -2,14 +2,14 @@
 //
 // 两端共用同一份声明：宿主侧实现它（`server/`），浏览器侧按消费它（`ui/` 的 `@RemoteClient()`）。
 // **不继承 `RemoteClientBase`**：那个基类带 `inject(Remote)`，而 `Remote` 只有浏览器侧有。
-import { RemoteGroup, RemoteMethod } from "@morlay/zephyr-app/client/remote";
-import type { ModeConfig } from "./mode-config.ts";
+import { RemoteGroup, RemoteMethod, remoteDescriptorsOf } from "@morlay/zephyr-app/client/remote";
+import type { ModeConfig } from "@morlay/session-mode/contract";
 import type {
   SessionModeActiveState,
   SessionModeCatalogValue,
   SessionModePatch,
   SessionModeRoster,
-} from "./session-mode-shapes.ts";
+} from "@morlay/session-mode/contract";
 
 // 某个会话的身份参数。
 export interface SessionModeOfRequest {
@@ -57,7 +57,10 @@ export interface SessionModeSaveAsValue {
 
 // `sessionMode` 组：清单 / 生效态 / 切换 / 面板写面 / 全局候选。
 // 每个方法的第一个形参就是请求对象（wire 上统一叫 `request`）。
-@RemoteGroup({ name: "sessionMode" })
+@RemoteGroup({
+  name: "sessionMode",
+  loadTypertRemote: async () => remoteDescriptorsOf(SessionModeEndpoint),
+})
 export class SessionModeEndpoint {
   // 模式清单 + 默认模式。
   @RemoteMethod()

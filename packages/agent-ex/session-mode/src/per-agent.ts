@@ -5,7 +5,16 @@
 // 撞上 `already registered`。
 import type { Agent } from "@morlay/dsh-agent/contract";
 import type { Context } from "@morlay/zephyr";
-import type { SessionScopeAccount } from "./contract/session-scope.contract.ts";
+import { agentScopeOf } from "./agent-scope.ts";
+import type { SessionScopeAccount } from "@morlay/session-mode/contract";
+
+// 撤销面 → 一个普通函数：`ctx.effect` 给的是"可等待、也可直接当函数调"的那一份，账上只记调用，
+// 不等它（等待属于卸载流程，不是记账这一步）。
+function stopperOf(disposable: () => unknown): () => void {
+  return () => {
+    void disposable();
+  };
+}
 
 export function perAgentAccount(ctx: Context, agent: Agent): SessionScopeAccount {
   const stoppers: (() => void)[] = [];
@@ -16,15 +25,13 @@ export function perAgentAccount(ctx: Context, agent: Agent): SessionScopeAccount
   const release = (): void => {
     if (released) return;
     released = true;
-    for (const stop of stoppers.splice(0).reverse()) stop();
+    for (const stop of stoppers.splice(0).toReversed()) stop();
     agentAccount();
     rowAccount();
   };
 
-  rowAccount = ctx.effect(() => () => release()) as unknown as () => void;
-  agentAccount = (agent.ctx as unknown as Context).effect(
-    () => () => release(),
-  ) as unknown as () => void;
+  rowAccount = stopperOf(ctx.effect(() => () => release()));
+  agentAccount = stopperOf(agentScopeOf(agent).effect(() => () => release()));
 
   return {
     add: (stop) => {

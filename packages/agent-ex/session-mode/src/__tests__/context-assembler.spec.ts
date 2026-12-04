@@ -1,7 +1,7 @@
 // 提示词通道：装配结果上的文本改写（`replace` / `suppress`）、降级 section 的按步条目、以及按会话的开关。
 import { SystemPrompt } from "@morlay/dsh-agent";
 import { AgentLoop } from "@morlay/dsh-agent-loop/contract";
-import { assembleContextFor } from "@morlay/dsh-agent/contract";
+import { assembleContextFor } from "@morlay/dsh-agent";
 import { provideAgent } from "@morlay/dsh-agent";
 import { AgentLoopDefault, ToolExecutorNative } from "@morlay/dsh-agent-loop";
 import { provideSession, provideSessionProjection } from "@morlay/dsh-session/server";

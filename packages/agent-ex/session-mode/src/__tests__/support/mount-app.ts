@@ -6,7 +6,7 @@
 // 因此能跑，不需要任何替身。
 import { bootstrapApplication, type App } from "@morlay/zephyr";
 import { sessionModeTestProviders, type SessionModeTestOptions } from "./session-mode-providers.ts";
-import type { TestContext } from "./context.ts";
+import { testContextOf, type TestContext } from "./context.ts";
 
 /** 一次测试装配：`app` 用来卸载，`ctx` 直接当 cordis 根 ctx 用。 */
 export interface SessionModeTestApp {
@@ -25,6 +25,6 @@ export async function mountSessionModeApp(
   const app = await bootstrapApplication({
     providers: sessionModeTestProviders(options),
     timeoutMs: 30_000,
-  } as never);
-  return { app, ctx: app.ctx as unknown as TestContext };
+  });
+  return { app, ctx: testContextOf(app.ctx, options) };
 }

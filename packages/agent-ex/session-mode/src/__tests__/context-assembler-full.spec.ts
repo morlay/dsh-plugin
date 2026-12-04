@@ -1,25 +1,28 @@
 import { BasicCompactionEngine } from "@morlay/dsh-compaction";
+import { createMessage, CONTEXT_WINDOW_EXCEEDED_CODE } from "@morlay/dsh-agent";
 import {
-  CONTEXT_WINDOW_EXCEEDED_CODE,
-  assembleContextFor,
-  createMessage,
-  createUserMessage,
   type ContentBlock,
   type GenerateOptions,
   type LlmResolvedModelInfo,
   type StreamChunk,
   type UserMessage,
 } from "@morlay/dsh-agent/contract";
+import { assembleContextFor } from "@morlay/dsh-agent";
+import { createUserMessage } from "@deepseek-ai/dsh-llm";
 import { LlmAdapter } from "@morlay/dsh-agent/server";
-import { bindScopeParent, createScope, scopeOf, type Agent } from "@morlay/dsh-agent/contract";
-import { Session, SessionId } from "@morlay/dsh-session/contract";
+import { bindScopeParent, createScope, scopeOf } from "@morlay/dsh-agent";
+import { Session } from "@morlay/dsh-session";
+import { SessionId } from "@morlay/dsh-session/contract";
 import type { SessionEvent } from "@morlay/dsh-session/contract";
-import { PERSONA_PREFIX_SECTION, renderPrompt } from "@morlay/dsh-agent/contract";
+import { PERSONA_PREFIX_SECTION } from "@morlay/dsh-agent/contract";
+import { renderPrompt } from "@morlay/dsh-agent";
 import { TokenMeter } from "@morlay/dsh-session/server";
 
 import { latestReminderText, renderReminder, RULES_TEXT } from "@morlay/session-mode";
 import { truncateLiveSession } from "@morlay/session-rdb";
-import type { TestContext } from "./support/context.ts";
+import type { Context } from "@morlay/zephyr";
+import { contextFaceOf, type TestContext } from "./support/context.ts";
+import { isRecord } from "../record.ts";
 import { describe, expect, test } from "@morlay/session-mode/testing";
 import { onTestFinished } from "vitest";
 import { mountSessionModeApp } from "./support/mount-app.ts";
@@ -30,7 +33,9 @@ import { dispatchPreStep } from "./support/pre-step.ts";
 
 // 通道注入的条目：幂等键在 source 的 `id` 上（kind 会随注入方声明而不同）。
 function entryIdOf(message: { readonly source: unknown }): string | undefined {
-  const id = (message.source as { readonly id?: unknown }).id;
+  const source = message.source;
+  if (!isRecord(source)) return undefined;
+  const id = source["id"];
   return typeof id === "string" ? id : undefined;
 }
 
@@ -50,25 +55,25 @@ async function mount(options: { keep?: string[] } = {}) {
   onTestFinished(() => app.dispose());
   const key = { preset: "standard" };
   const standing = createScope(ctx, key);
-  const agent = await (
-    ctx.get("agentLoop") as {
-      create: (id: unknown, options?: unknown, meta?: unknown) => Promise<Agent>;
-    }
-  ).create(SessionId(`context-assembler-${Date.now()}-${Math.random()}`), {}, { cwd: "/tmp" });
+  const agent = await ctx.agentLoop.create(
+    SessionId(`context-assembler-${Date.now()}-${Math.random()}`),
+    {},
+    { cwd: "/tmp" },
+  );
 
   bindScopeParent(scopeOf(agent.ctx)!, key);
   return { ctx, standing, agent };
 }
 
 async function toolSection(
-  scope: { ctx: unknown },
+  scope: { readonly ctx: unknown },
   name: string,
   order: number,
   text: string | (() => string),
 ): Promise<void> {
-  await (scope.ctx as TestContext).plugin(
+  await contextFaceOf(scope.ctx).plugin(
     Object.assign(
-      (inner: TestContext) => {
+      (inner: Context) => {
         inner.systemPrompt.section({ name, order, text });
       },
       { inject: ["systemPrompt"] },
@@ -173,13 +178,13 @@ describe("系统提示词裁剪", () => {
   test("agent scope 上的 persona（子 agent 形态）按同名保留", async () => {
     const { ctx, agent } = await mount();
     await toolSection(
-      { ctx: agent.ctx as unknown as TestContext },
+      { ctx: agent.ctx },
       PERSONA_PREFIX_SECTION,
       ctx.systemPrompt.getSectionOrder("DEPLOYMENT_PERSONA_PREFIX"),
       "You are a subagent.",
     );
     await toolSection(
-      { ctx: agent.ctx as unknown as TestContext },
+      { ctx: agent.ctx },
       "tool:bash",
       1000,
       "Check the [exit code: N] marker.",
@@ -395,27 +400,24 @@ describe("压缩后的首次请求", () => {
     onTestFinished(() => app.dispose());
     const adapter = new OverflowAdapter(options.failures);
     await ctx.plugin(TokenMeter);
-    const bus = ctx as unknown as {
-      llm: { registerAdapter(providers: readonly string[], value: unknown): void };
-      on(event: string, listener: (...args: never[]) => unknown): () => unknown;
-    };
+    const bus = contextFaceOf(ctx);
     bus.llm.registerAdapter(["mock"], adapter);
-    bus.on("agent/request", async (_payload: unknown, next: () => Promise<unknown>) => ({
-      ...((await next()) as Record<string, unknown>),
-      provider: "mock",
-      model: "mock",
-    }));
+    bus.on("agent/request", async (_payload: unknown, next: () => Promise<unknown>) => {
+      const resolved = await next();
+      if (!isRecord(resolved)) throw new Error("agent/request 的默认值不是对象");
+      return { ...resolved, provider: "mock", model: "mock" };
+    });
 
     // 上游 `BasicCompactionEngine` 是 cordis 插件：走 `ctx.plugin`（手工 `new` 不会进服务表）。
     await ctx.plugin(
-      StubCompaction as never,
+      StubCompaction,
       {
         thresholdRatio: 1,
         retainTokens: 100,
         maxTokens: 64,
         compactionRetries: 0,
         maxOverflowRetries: options.maxOverflowRetries ?? 1,
-      } as never,
+      },
     );
 
     ctx.systemPrompt.section({

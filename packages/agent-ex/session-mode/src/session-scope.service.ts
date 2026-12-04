@@ -8,13 +8,13 @@ import { ToolRegistrations, ToolRegistry } from "@morlay/dsh-agent";
 import type { MessageSource, UserMessage } from "@morlay/dsh-agent/contract";
 import { Skill } from "@morlay/dsh-skill";
 import { inject, Injectable, type Context, type OnInit } from "@morlay/zephyr";
-import { ContextAssembler } from "./contract/context-assembler.contract.ts";
+import { ContextAssembler } from "@morlay/session-mode/contract";
 import {
   SessionScope,
   type ScopedToolEntry,
   type SessionScopeAccount,
   type SessionScopeDefinition,
-} from "./contract/session-scope.contract.ts";
+} from "@morlay/session-mode/contract";
 import {
   AgentPreStep,
   SystemPromptAssemble,
@@ -22,16 +22,16 @@ import {
   sourceKindOf,
 } from "./events.ts";
 import { groupDescriptorOf } from "./guidance/groups.ts";
+import { groupRef, refGroup } from "@morlay/session-mode/contract";
 import {
   PTC_ONLY_SECTION,
-  groupRef,
   groupTools,
   isProtectedTool,
-  refGroup,
   toolGroupOf,
 } from "./guidance/tool-groups.ts";
 import { perAgentAccount } from "./per-agent.ts";
-import { projectToolSchema } from "@morlay/dsh-agent/contract";
+import { agentScopeOf, type AgentScope } from "./agent-scope.ts";
+import { projectToolSchema } from "@morlay/dsh-agent";
 import { describeToolDefinition, type DescribeEntry } from "./ptc-describe.ts";
 import { ptcSections } from "./ptc-sdk.ts";
 
@@ -76,19 +76,29 @@ const CATALOG_LINE = /^- `([^`]+)`: /u;
 
 // 按技能名单收窄一条 `skill-catalog` 正文：删掉被拒技能那几行，`source.entries` 不动
 // （官方按那份结构化名单的 digest 判目录要不要重发，改了它会每一步都重发一条目录）。
+//
+// `entries` 是**上游其它行**写在 source 上的字段（不在本仓的 `MessageSource` 联合里），按宽形状读一次：
+// 只取每条的 `name`，读不到就当作没有这份名单。
+function catalogNamesOf(source: MessageSource): readonly string[] | undefined {
+  if (typeof source !== "object" || source === null || !("entries" in source)) return undefined;
+  const entries = source.entries;
+  if (!Array.isArray(entries)) return undefined;
+  const names: string[] = [];
+  for (const entry of entries) {
+    if (typeof entry !== "object" || entry === null || !("name" in entry)) return undefined;
+    if (typeof entry.name !== "string") return undefined;
+    names.push(entry.name);
+  }
+  return names;
+}
+
 function narrowCatalog(
   message: UserMessage,
   gate: NameGate,
   warn: (line: string) => void,
 ): UserMessage | undefined {
-  const source = message.source as {
-    readonly entries?: readonly { readonly name: string }[];
-  };
-  const denied = new Set(
-    (source.entries ?? [])
-      .map((entry) => entry.name)
-      .filter((name) => denialOf(gate, name) !== undefined),
-  );
+  const entries = catalogNamesOf(message.source);
+  const denied = new Set((entries ?? []).filter((name) => denialOf(gate, name) !== undefined));
   if (denied.size === 0) return undefined;
   const [block, ...rest] = message.content;
   if (block?.type !== "text" || rest.length > 0) {
@@ -130,7 +140,7 @@ interface Applied {
   readonly skillGate: NameGate | undefined;
   readonly definition: SessionScopeDefinition;
   // 这个会话的 agent 作用域：放行一组时要在同一层重算收窄（不再二次做边界 cast）。
-  readonly scope: Context;
+  readonly scope: AgentScope;
   readonly known: readonly string[];
   readonly dispose: () => void;
 }
@@ -171,7 +181,7 @@ export class SessionScopeDefault extends SessionScope implements OnInit {
     this.row = ctx;
     // 装配期过滤：只认已经 `apply` 过的会话（没装模式那层的部署一律放行）。
     this.assemble$.onWaterfall(async (assembly, context, next) => {
-      const agent = context.agent as Agent | undefined;
+      const agent = context.agent;
       const applied = agent === undefined ? undefined : this.applied.get(agent);
       if (agent === undefined || applied === undefined) return next();
       // PTC 的判据是**运行时事实**：这一刻选中的执行器是 PTC 执行器。
@@ -201,7 +211,7 @@ export class SessionScopeDefault extends SessionScope implements OnInit {
     if (previous !== undefined) previous.dispose();
     const gate = gateOfNames(definition.allowTools, definition.denyTools);
     const skillGate = gateOfNames(definition.allowSkills, definition.denySkills);
-    const scope = agent.ctx as unknown as Context;
+    const scope = agentScopeOf(agent);
     const account = this.account(agent);
     if (!definition.runtimeContext) {
       account.add(scope.systemPrompt.suppressRuntimeContext());
@@ -238,12 +248,12 @@ export class SessionScopeDefault extends SessionScope implements OnInit {
           sectionOf: (name) => this.sectionTextOf(agent, name),
           // 组正文按**这个会话此刻可见的工具**过滤：组里写了没装的行（上游已改名/已移除的工具）不注入。
           groupOf: (key) =>
-            groupDescriptorOf(key, (tool) => this.tools.get(tool, agent as never) !== undefined),
+            groupDescriptorOf(key, (tool) => this.tools.get(tool, agent) !== undefined),
           onDescribe: (group) => {
             this.activateGroup(agent, group);
           },
-        }) as never,
-      ) as unknown as () => void,
+        }),
+      ),
     );
     this.restrict(scope, gate, face, activated);
     if (skillGate !== undefined) {
@@ -256,7 +266,7 @@ export class SessionScopeDefault extends SessionScope implements OnInit {
           return skillDenial === undefined
             ? undefined
             : SKILL_REFUSAL(skillName, definition.name, skillDenial);
-        }) as unknown as () => void,
+        }),
       );
     }
     this.channel.setInstructions(agent, definition.instructions);
@@ -275,7 +285,7 @@ export class SessionScopeDefault extends SessionScope implements OnInit {
           return kept === undefined ? decision : { ...decision, messages: kept };
         },
         { prepend: true },
-      ) as unknown as () => void,
+      ),
     );
     // 装配期过滤用的 gate 要**含按需组**：那些组的工具不进目录，它们的说明 section 也不该留在提示词里。
     // `restrict` 那一侧按同一份 `face.groups` 判，两处同源。
@@ -323,12 +333,7 @@ export class SessionScopeDefault extends SessionScope implements OnInit {
 
   // 某个工具的说明 section 正文（`tool:<name>`）：随 describe 一起返回，不占 system。
   private sectionTextOf(agent: Agent, name: string): string | undefined {
-    const prompt = (
-      agent.ctx as unknown as {
-        systemPrompt?: { sections?: { get(key: string): { text?: unknown } | undefined } };
-      }
-    ).systemPrompt;
-    const section = prompt?.sections?.get(`tool:${name}`);
+    const section = agentScopeOf(agent).systemPrompt.sections?.get(`tool:${name}`);
     return typeof section?.text === "string" ? section.text : undefined;
   }
 
@@ -336,9 +341,8 @@ export class SessionScopeDefault extends SessionScope implements OnInit {
     const applied = this.applied.get(agent);
     if (applied === undefined) return [];
     const names = this.registrations.getAll(agent).map((tool) => tool.name);
-    return applied.gate === undefined
-      ? names
-      : names.filter((tool) => denialOf(applied.gate as NameGate, tool) === undefined);
+    const gate = applied.gate;
+    return gate === undefined ? names : names.filter((tool) => denialOf(gate, tool) === undefined);
   }
 
   catalogOf(agent: Agent): readonly ScopedToolEntry[] {
@@ -409,7 +413,7 @@ export class SessionScopeDefault extends SessionScope implements OnInit {
   // 行级的 tools 是全局作用域，调用会抛 `requires a scoped context` ——被下面的降级 catch 吞掉之后表现为
   // 「名单写了但工具面没变」。
   private restrict(
-    scope: Context,
+    scope: AgentScope,
     gate: NameGate | undefined,
     face: ToolFace,
     activated: ReadonlySet<string>,
@@ -446,7 +450,7 @@ export class SessionScopeDefault extends SessionScope implements OnInit {
 
   // `tools.restrict` 只认**全局**工具名；名单里出现 agent 自己注册的名字时降级成"只按全局视图里有的名字"再试。
   private installRestriction(
-    scope: Context,
+    scope: AgentScope,
     allow: readonly string[] | undefined,
     deny: readonly string[],
   ): (() => void) | undefined {
@@ -479,7 +483,7 @@ export class SessionScopeDefault extends SessionScope implements OnInit {
     let changed = false;
     const kept: UserMessage[] = [];
     for (const message of messages) {
-      const kind = sourceKindOf(message.source as MessageSource);
+      const kind = sourceKindOf(message.source);
       if (kind === "agent-instructions") {
         if (applied.definition.instructions) kept.push(message);
         else changed = true;

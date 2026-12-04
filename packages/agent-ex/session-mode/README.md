@@ -10,7 +10,8 @@ preset 平面与模式收口的设计见 [preset 平面与模式收口](./.agent
 - 宿主半：`provideSessionMode(configure(SessionModeDefault, { default, modes, preset }))`（`@morlay/session-mode/server`）。
   它的默认清单是收口、提示词通道、子代理文案接管与模式服务——子代理那一行
   也在这里装，`configure(SubagentGuidance, { … })` 可覆盖它的 Config；`sessionMode` 的 wire 端点单独装
-  （`provideSessionModeEndpoints()`，从包根出）。
+  （`provideSessionModeEndpoints()`，从包根出）。端点行只声明这一组（`@RemoteGroup` 上的 descriptor 与方法面），
+  落到 wire 上要靠装配清单里的 `provideRemoteGroups()`（`@morlay/zephyr-app` 的装载入口）。
 - 浏览器半：`provideSessionModeUi()`（`@morlay/session-mode/ui`）——composer 的模式 chip 与右栏模式面板。
 - 两端共用形状：`@morlay/session-mode/endpoint`（模式配置、清单、生效态与 `sessionMode` 组契约）。
 - 工具分组表从**包根**取（`TOOL_GROUPS` / `SHORT_TOOL_DESCRIPTIONS` / `groupOfTool` / `groupSkillBody` …）：

@@ -6,6 +6,8 @@ import { join } from "node:path";
 import { StorageDomain } from "@morlay/dsh-storage/contract";
 import { StorageJsonDefault, provideStorage, provideStorageJson } from "@morlay/dsh-storage";
 import { bootstrapApplication, configure, type App } from "@morlay/zephyr";
+import { SessionId } from "@morlay/dsh-session/endpoint";
+import { SESSION_MODE_TABLE, sessionModeDomainSpec } from "../../session-mode-store.ts";
 
 /** 一套真存储栈：`app` 用来卸载，`storage` 就是域令牌的实现。 */
 export interface StorageStack {
@@ -65,25 +67,30 @@ export function counting(storage: StorageDomain): Counting {
   const reads: string[] = [];
   const tables: TableHandle[] = [];
   const domain: object = {
-    async open(spec: Parameters<StorageDomain["open"]>[0]): Promise<OpenedDomain> {
-      const domainRef = (await storage.open(spec)) as unknown as OpenedDomain;
+    async open(spec: typeof sessionModeDomainSpec): Promise<OpenedDomain> {
+      // 真域句柄按它的**真类型**接住：外面这层只转发那几个方法（键按 `SessionId` 造一次）。
+      const domainRef = await storage.open(spec);
       return {
         name: domainRef.name,
         close: () => domainRef.close(),
         table(name: string): TableHandle {
-          const table = domainRef.table(name);
-          tables.push(table);
-          return {
+          if (name !== SESSION_MODE_TABLE) {
+            throw new Error(`counting：只包装 ${SESSION_MODE_TABLE} 这张表，拿到的是 ${name}`);
+          }
+          const table = domainRef.table(SESSION_MODE_TABLE);
+          const handle: TableHandle = {
             get(key: string) {
               reads.push(key);
-              return table.get(key);
+              return table.get(SessionId(key));
             },
-            put: (key: string, value: unknown) => table.put(key, value),
-            delete: (key: string) => table.delete(key),
+            put: (key: string, value: unknown) => table.put(SessionId(key), value),
+            delete: (key: string) => table.delete(SessionId(key)),
             get size() {
               return table.size;
             },
           };
+          tables.push(handle);
+          return handle;
         },
       };
     },

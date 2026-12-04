@@ -3,8 +3,8 @@
 // 上游把它注册在**子代理自己的 agent 作用域**上，同层重复注册同名 context 会抛错
 // （`NamedEntries.insert`），所以改的是装配结果：`system-prompt/assemble` 瀑布里换文本，
 // 只对子代理的装配动手，且在该次装配内生效。
-import type { Agent } from "@morlay/dsh-agent/contract";
 import type { AssembledContext } from "@morlay/dsh-agent/contract";
+import type { SessionHeader } from "@morlay/dsh-session/contract";
 
 // 上游注册的上下文名：同名才叫接管。
 export const DELEGATION_CONTEXT_NAME = "subagent:delegation";
@@ -18,7 +18,11 @@ export const DELEGATION_CONTEXT_TEXT =
 //
 // 不用 `parentSession`：它记的是「谁创建了这个会话」，普通 fork 也可能带着它（历史 fork 就带着），
 // 拿它分类会把 fork 出来的会话当成派发的子代理。上游的判据是 `origin === 'subagent'`。
-export function isDelegatedAgent(agent: Agent | undefined): boolean {
+//
+// 签名只收**会话头**（判定只用它）：调用方拿到的 agent 天然满足，而用例不必为一条判定造一整个 agent。
+export function isDelegatedAgent(
+  agent: { readonly session: { readonly header: SessionHeader } } | undefined,
+): boolean {
   return agent?.session.header.origin === "subagent";
 }
 

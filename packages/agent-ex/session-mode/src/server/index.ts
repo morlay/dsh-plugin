@@ -4,4 +4,4 @@
 // 依赖的纯函数/纯数据在包根（与 `dsh-workspace` / `dsh-skill` 同形）；浏览器半在 `./ui`。
 
 // `../endpoint/` 契约的宿主实现（注册到 wire）。
-export { SessionModeEndpointDefault } from "./session-mode-endpoint.service.ts";
+export { SessionModeEndpointDefault } from "./session-mode.endpoint.ts";

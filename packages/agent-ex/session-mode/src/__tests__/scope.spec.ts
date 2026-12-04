@@ -3,9 +3,11 @@
 // 的 `applyTo`）——与部署里的那条路同一个入口。
 
 // 真 cordis ctx 的宽形状由 support/mount 提供（vendor 的类型增强不在本仓 TS program 里）。
-import { ToolCallId, assembleContextFor, type Agent } from "@morlay/dsh-agent/contract";
+import { ToolCallId } from "@morlay/dsh-agent/server";
+import type { Agent } from "@morlay/dsh-agent/contract";
+import { assembleContextFor } from "@morlay/dsh-agent";
 import { SessionId } from "@morlay/dsh-session/contract";
-import { defineTool } from "@morlay/dsh-agent/contract";
+import { defineTool } from "@morlay/dsh-agent";
 import type { TestContext } from "./support/context.ts";
 import { describe, expect, test } from "@morlay/session-mode/testing";
 import { onTestFinished } from "vitest";
@@ -36,9 +38,8 @@ function modeOf(name: string, overrides: Partial<ModeConfig> = {}): ModeConfig {
     skills: true,
     dropSections: [],
     runtimeContext: true,
-    defaultModel: undefined,
     ...overrides,
-  } as ModeConfig;
+  };
 }
 
 const THREE = ["ask_user_question", "web_search", "web_fetch"] as const;
@@ -171,7 +172,7 @@ async function mount(options: MountOptions = {}) {
     assembler: RecordingAssembler,
     channel: false,
     guidance: false,
-    ...(withModes ? { modes: CONFIG as unknown as Record<string, unknown> } : {}),
+    ...(withModes ? { modes: CONFIG } : {}),
   });
   onTestFinished(() => app.dispose());
 
@@ -207,7 +208,7 @@ async function mount(options: MountOptions = {}) {
         assembler: RecordingAssembler,
         channel: false,
         guidance: false,
-        modes: CONFIG as unknown as Record<string, unknown>,
+        modes: CONFIG,
       });
       onTestFinished(() => lateApp.dispose());
       lateCtx.sessionModes.applyTo(
@@ -488,7 +489,7 @@ describe("收口的归属：行重挂之后重装不撞名", () => {
         systemPrompt: { includeHarnessIdentity: false },
         channel: false,
         guidance: false,
-        modes: CONFIG as unknown as Record<string, unknown>,
+        modes: CONFIG,
       });
       // 用例可能手工卸载（验"行重挂"）：重复只有第一次生效，自动清理不会再来一次。
       let disposed = false;

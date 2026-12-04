@@ -13,8 +13,8 @@ import { inject, Injectable, type Context, type OnInit } from "@morlay/zephyr";
 import { ToolRegistrations } from "@morlay/dsh-agent";
 import { SHORT_TOOL_DESCRIPTIONS } from "./guidance/groups.ts";
 import { constantMessage, latestConstantText, renderConstantReminder } from "./reminder.ts";
-import { SessionMode } from "./contract/session-mode.contract.ts";
-import { ContextAssembler } from "./contract/context-assembler.contract.ts";
+import { SessionMode } from "@morlay/session-mode/contract";
+import { ContextAssembler } from "@morlay/session-mode/contract";
 import { AgentCreated, AgentPreStep, SystemPromptAssemble, ToolsChanged } from "./events.ts";
 import {
   TOOL_GROUPS,
@@ -23,8 +23,9 @@ import {
   type ToolGroup,
 } from "./guidance/groups.ts";
 import { PTC_ONLY_SECTION, RUN_CODE_NAME } from "./guidance/tool-groups.ts";
-import { jsonSchemaToTs } from "@morlay/dsh-ptc/contract";
-import { projectToolSchema } from "@morlay/dsh-agent/contract";
+import { isRecord } from "./record.ts";
+import { jsonSchemaToTs } from "@morlay/dsh-ptc";
+import { projectToolSchema } from "@morlay/dsh-agent";
 
 // 常驻正文的幂等键：所有 `init` 组合并成这一条。
 const BASELINE_KEY = "tool-group-baseline";
@@ -43,16 +44,19 @@ function groupTypeDeclaration(
 ): string {
   const signatures = group.tools
     .map((entry) => entry.tool)
-    .filter((name) => visible(name) && definitions.has(name))
-    .map((name) => {
-      const definition = definitions.get(name) as ToolDefinition;
+    .filter((name) => visible(name))
+    .flatMap((name) => {
+      const definition = definitions.get(name);
+      if (definition === undefined) return [];
       const short = SHORT_TOOL_DESCRIPTIONS[name];
-      return {
-        name,
-        args: jsonSchemaToTs(projectToolSchema(definition, false).parameters),
-        output: jsonSchemaToTs(definition.output?.schema ?? {}),
-        ...(short === undefined ? {} : { doc: short }),
-      };
+      return [
+        {
+          name,
+          args: jsonSchemaToTs(projectToolSchema(definition, false).parameters),
+          output: jsonSchemaToTs(definition.output?.schema ?? {}),
+          ...(short === undefined ? {} : { doc: short }),
+        },
+      ];
     });
   return renderToolsDeclaration(signatures);
 }
@@ -66,16 +70,13 @@ const PROSE_KEYS = ["description", "title", "examples"] as const;
 /** 剥掉说明性字段，保留约束。 */
 export function slimSchema(schema: unknown): unknown {
   if (Array.isArray(schema)) return schema.map(slimSchema);
-  if (typeof schema !== "object" || schema === null) return schema;
-  const rest = { ...(schema as Record<string, unknown>) };
+  if (!isRecord(schema)) return schema;
+  const rest: Record<string, unknown> = { ...schema };
   for (const key of PROSE_KEYS) delete rest[key];
   const properties = rest["properties"];
-  if (typeof properties === "object" && properties !== null) {
+  if (isRecord(properties)) {
     rest["properties"] = Object.fromEntries(
-      Object.entries(properties as Record<string, unknown>).map(([key, value]) => [
-        key,
-        slimSchema(value),
-      ]),
+      Object.entries(properties).map(([key, value]) => [key, slimSchema(value)]),
     );
   }
   for (const key of ["items", "additionalProperties"]) {

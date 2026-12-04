@@ -19,14 +19,14 @@ import {
   Switch,
   Text,
 } from "@morlay/zephyr-ui";
-import { applyDraft, type ModeDraft } from "../endpoint/mode-config-rules.ts";
-import type { ModeConfig } from "../endpoint/mode-config.ts";
+import { applyDraft, type ModeDraft } from "@morlay/session-mode/contract";
+import type { ModeConfig } from "@morlay/session-mode/contract";
 import type {
   SessionModeActiveState,
   SessionModeDirectoryEntry,
   SessionModeTriState,
-} from "../endpoint/session-mode-shapes.ts";
-import { groupRef } from "../endpoint/tool-group-ref.ts";
+} from "@morlay/session-mode/contract";
+import { groupRef } from "@morlay/session-mode/contract";
 import { zh, type SessionModeLocaleKey } from "./locales.ts";
 import {
   SessionModeLocales,
@@ -34,7 +34,13 @@ import {
 } from "./session-mode-locales.contribution.ts";
 import { PANEL_ID, SidebarRightPaneTabSlot } from "./session-mode-slots.ts";
 import { SessionModeStore } from "./session-mode.store.ts";
-import { viewPropsOf, type SessionModeViewProps } from "./view-props.ts";
+import type { SessionModeStoreFace } from "./view-props.ts";
+import {
+  NO_SESSIONS,
+  projectionTextOf,
+  viewPropsOf,
+  type SessionModeViewProps,
+} from "./view-props.ts";
 
 // 名单字段按「工具 / 技能 / policy」三对归拢：条目的「恢复默认」要清的是它所在的那一份名单。
 const LIST_FIELDS = {
@@ -98,28 +104,16 @@ export class SessionModePanelView extends SidebarRightPaneTabSlot {
 }
 
 interface PanelProps extends SessionModeViewProps {
-  readonly store: SessionModeStore;
+  readonly store: SessionModeStoreFace;
   readonly panelId: string;
   // 翻译座：容器（`SessionModePanelView`）从装配里取，纯展示组件只按它出文案。
   readonly t?: SessionModeTranslate | undefined;
 }
 
-// 没有会话状态读面时（测试、没装会话行的宿主）：两路投影读不到，面板只按 `sessionId` 重拉。
-const NO_SESSIONS: NonNullable<SessionModeViewProps["useSessions"]> = () => undefined;
-
-// 从会话目录快照里读一条投影值（上游 `useSessions` 的 selector 入参）。
-function projectionOf(
-  snapshot: { byId: Record<string, { projectionValues?: Record<string, unknown> }> },
-  sessionId: string | undefined,
-  key: string,
-): unknown {
-  return sessionId === undefined ? undefined : snapshot.byId[sessionId]?.projectionValues?.[key];
-}
-
 export function SessionModePanelBody({
   sessionId,
   store,
-  useSessions,
+  useSessions: readSessions = NO_SESSIONS,
   panelId,
   t = fallbackTranslate,
 }: PanelProps): ReactNode {
@@ -141,45 +135,48 @@ export function SessionModePanelBody({
 
   // 两路会话投影：别处切了模式（`sessionMode`）或换了 preset（`agentPreset`），面板显示旧态就是误导。
   // 与 chip 读的是同一份事实，所以两边不会分叉。
-  const sessions = useSessions ?? NO_SESSIONS;
-  const sessionMode = sessions((snapshot) => projectionOf(snapshot, sessionId, "sessionMode")) as
-    | string
-    | null
-    | undefined;
-  const agentPreset = sessions((snapshot) => projectionOf(snapshot, sessionId, "agentPreset")) as
-    | string
-    | null
-    | undefined;
-  // 上一份生效态属于哪个会话：换了会话就先丢掉它（见下面 effect 里的第一段）。
-  const loadedFor = useRef<string | undefined>(undefined);
+  const sessionMode = readSessions((snapshot) =>
+    projectionTextOf(snapshot, sessionId, "sessionMode"),
+  );
+  const agentPreset = readSessions((snapshot) =>
+    projectionTextOf(snapshot, sessionId, "agentPreset"),
+  );
+  // 两路投影合成一个重拉信号：它们都只决定「要不要重拉」，所以进依赖的是这个值而不是两个投影本身。
+  const reloadSignal = `${sessionMode ?? ""}\u0000${agentPreset ?? ""}`;
+  // 上一份生效态对应的是哪份事实（会话 + 重拉信号）：会话换了就先丢掉它（见下面 effect 里的第一段）。
+  const loadedFor = useRef<{ readonly sessionId: string; readonly signal: string } | undefined>(
+    undefined,
+  );
 
-  // `t` 与 `sessions` 不在依赖里：容器每次 render 都会 `bind` 出一个新函数，进依赖会把 effect 变成每次
+  // `t` 与 `readSessions` 不在依赖里：容器每次 render 都会 `bind` 出一个新函数，进依赖会把 effect 变成每次
   // 渲染都重拉（`useSessions` 是快照 selector hook，不是数据本身）。
   useEffect(() => {
-    if (sessionId === undefined) return;
+    // 显式回 `undefined`：这条 effect 的另一支回的是清理函数，返回值口径要一致。
+    if (sessionId === undefined) return undefined;
     let alive = true;
     // 会话切换：上一份生效态与草稿都属于**那个**会话，留着会让面板显示别的会话的模式、甚至把上一个
-    // 会话的草稿提交到新会话上。同一个会话内的投影变化只重拉，不清屏。
-    if (loadedFor.current !== sessionId) {
-      loadedFor.current = sessionId;
+    // 会话的草稿提交到新会话上。同一个会话内的投影变化只重拉（`reloadSignal` 变而 `sessionId` 没变），不清屏。
+    const previous = loadedFor.current;
+    loadedFor.current = { sessionId, signal: reloadSignal };
+    if (previous?.sessionId !== sessionId) {
       setActive(undefined);
       setDraft(EMPTY_DRAFT);
     }
-    store.loadActive(sessionId).then(
-      (value) => {
+    void (async () => {
+      try {
+        const value = await store.loadActive(sessionId);
         if (!alive) return;
         // 读到就是没失败：错误的重置是**加载的产物**，不在 effect 的同步阶段做。
         setErrorOf(undefined);
         setActive(value);
-      },
-      (cause: unknown) => {
+      } catch (cause: unknown) {
         if (alive) setErrorOf({ sessionId, message: messageOf(cause) });
-      },
-    );
+      }
+    })();
     return () => {
       alive = false;
     };
-  }, [sessionId, store, sessionMode, agentPreset]);
+  }, [sessionId, store, reloadSignal]);
 
   // 三种「还没读到」的态各占整块：没有会话 / 读失败 / 正在读。读失败不能伪装成空列表或一直转圈。
   if (sessionId === undefined) {
@@ -228,9 +225,9 @@ export function SessionModePanelBody({
     if (sessionId === undefined) return;
     const patch: Record<string, null> = {};
     for (const field of fields) patch[field] = null;
-    void store
-      .patch(sessionId, patch)
-      .then((value) => {
+    void (async () => {
+      try {
+        const value = await store.patch(sessionId, patch);
         setActive(value);
         // 这些字段上的本地草稿跟着作废：它们不再是「待提交的改动」，而是回到了模式默认。
         setDraft((prev) => {
@@ -252,10 +249,10 @@ export function SessionModePanelBody({
           // 不展开 `prev`：它的 `persona` 正是要清掉的那一项，展开会把旧值又盖回来。
           return { switches, items, ...(persona === undefined ? {} : { persona }) };
         });
-      })
-      .catch((cause: unknown) => {
+      } catch (cause: unknown) {
         setNotice(`${t("saveFailed")}: ${messageOf(cause)}`);
-      });
+      }
+    })();
   };
 
   const draftOf = (): ModeDraft => ({
@@ -278,32 +275,33 @@ export function SessionModePanelBody({
       target === "session"
         ? store.applyConfig(sessionId, config)
         : store.saveConfig(sessionId, config);
-    void request
-      .then((value) => {
+    void (async () => {
+      try {
+        const value = await request;
         setActive(value);
         setDraft(EMPTY_DRAFT);
         setNotice(t(target === "session" ? "applied" : "saved"));
-      })
-      .catch((cause: unknown) => {
+      } catch (cause: unknown) {
         // 写失败**不清草稿**：用户可以原样重试，改到一半的内容不该被一个网络错误吃掉。
         setNotice(`${t("saveFailed")}: ${messageOf(cause)}`);
-      });
+      }
+    })();
   };
 
   // 删掉会话上当前模式的自定义：服务端会把会话落回内置默认，所以删完再拉一次生效态。
   const removeCurrent = (): void => {
     if (sessionId === undefined) return;
     setConfirmingDelete(false);
-    void store
-      .remove(sessionId)
-      .then(async (mode) => {
+    void (async () => {
+      try {
+        const mode = await store.remove(sessionId);
         setNotice(`${t("deleted")} ${mode}`);
         setActive(await store.loadActive(sessionId));
         setDraft(EMPTY_DRAFT);
-      })
-      .catch((cause: unknown) => {
+      } catch (cause: unknown) {
         setNotice(`${t("deleteFailed")}: ${messageOf(cause)}`);
-      });
+      }
+    })();
   };
 
   const section = (key: SectionKey, title: string, children: ReactNode): ReactNode => (

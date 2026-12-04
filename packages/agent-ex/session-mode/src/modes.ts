@@ -1,8 +1,8 @@
 // 模式的归一化与装配期校验：一个模式就是"一段提示词 + 一组能力开关"，`modes.<id>` 声明它们。
 // 装配期 fail loud：写错的名单、缺字段的默认模型、退役的写法都在启动时拒绝，而不是等到某个会话装配提示词。
-import type { ModeConfig, SessionModeModel } from "./endpoint/mode-config.ts";
-import { derivedSkills } from "./endpoint/mode-config.ts";
-import { POLICY_NAMES, type PolicyName } from "./endpoint/session-mode-shapes.ts";
+import type { ModeConfig, SessionModeModel } from "@morlay/session-mode/contract";
+import { derivedSkills } from "@morlay/session-mode/contract";
+import { POLICY_NAMES, type PolicyName } from "@morlay/session-mode/contract";
 
 // 一个模式的源形状：配置里能省略哪些字段看 `normalizeMode` 的补默认。
 export interface ModeInput {

@@ -9,7 +9,7 @@
 import { inject } from "@morlay/zephyr";
 import { RemoteTransport } from "@morlay/zephyr-app/client";
 import { RemoteClient } from "@morlay/zephyr-app/remote";
-import { SessionModeEndpoint } from "../endpoint/session-mode-endpoint.ts";
+import { SessionModeEndpoint } from "@morlay/session-mode/endpoint";
 
 /** `sessionMode` 组的客户端契约实例。 */
 @RemoteClient()

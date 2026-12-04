@@ -8,8 +8,9 @@
 // 不换 `per-record` 还有第二个理由：那个布局把记录键当路径段，要求匹配 `/^[a-zA-Z0-9_-]+$/`，
 // 而 `SessionId` 的形状不是本包定的——今天恰好安全，明天会话 id 带个别的字符就写不进去。
 import { StorageDomainPlugin } from "@morlay/dsh-storage";
+import { z } from "zod";
 import type { SessionId } from "@morlay/dsh-session/endpoint";
-import type { ModeConfig } from "./endpoint/mode-config.ts";
+import type { ModeConfig } from "@morlay/session-mode/contract";
 
 /** 域的名字：存储介质的 unit 名，也是 `defineDomain` 的 identity。 */
 const SESSION_MODE_DOMAIN = "session_mode";
@@ -42,6 +43,18 @@ const FIELD_SHAPES: Readonly<
 /** 一串字符串。 */
 function isStrings(value: unknown): boolean {
   return Array.isArray(value) && value.every((item) => typeof item === "string");
+}
+
+/**
+ * 这个键是不是 `ModeConfig` 的字段名。
+ *
+ * `FIELD_SHAPES` 是编译期的穷尽表（`Record<keyof ModeConfig, …>`，漏一个字段就编译错），所以它同时是
+ * 运行期的字段名单：覆盖记录里的键按它判，别处再把键当字段用就不必断言。
+ * @param key - 记录里的键。
+ * @returns 是字段名为 `true`。
+ */
+export function isModeField(key: string): key is keyof ModeConfig {
+  return Object.hasOwn(FIELD_SHAPES, key);
 }
 
 /**
@@ -80,6 +93,9 @@ function fitsShape(
       );
     }
   }
+  // 形状档已穷尽（`FIELD_SHAPES` 的 `Record<…>` 保证不漏）：到这里说明档值来源变了，fail loud。
+  const exhausted: never = shape;
+  throw new Error(`session-mode: 未知的字段形状档 ${String(exhausted)}`);
 }
 
 /**
@@ -100,19 +116,16 @@ function parseOverride(stored: unknown): SessionModeOverride | undefined {
     if (shape === undefined || !fitsShape(shape, value)) return undefined;
     record[key] = value;
   }
-  return Object.keys(record).length === 0 ? undefined : (record as SessionModeOverride);
+  return Object.keys(record).length === 0 ? undefined : record;
 }
 
 /**
  * 域层对记录的唯一判据：**照单全收**。
  *
- * 存储域要求的 `valueSchema` 是 zod 的 `ZodType`；这里给一个同形的直通对象——域层只在 `open` 时
- * 拿它对每条记录跑一次 `parse`，本包一个字段都不判（判据在读面，见文件头）。于是这个域既不跟
- * 上游的 zod 版本绑死，也不需要多一次「宽泛 schema 怎么转 `ZodType`」的断言。
+ * 存储域要求的 `valueSchema` 是 zod 的 `ZodType`；这里用 `z.unknown()`——域层只在 `open` 时拿它对每条
+ * 记录跑一次 `parse`，本包一个字段都不判（判据在读面，见文件头）。它的 `parse` 原样返回入参，正是要的。
  */
-const anyRecord: StorageDomainPlugin.DomainTableSpec<SessionId, unknown>["valueSchema"] = {
-  parse: (value: unknown) => value,
-} as StorageDomainPlugin.DomainTableSpec<SessionId, unknown>["valueSchema"];
+const anyRecord: StorageDomainPlugin.DomainTableSpec<SessionId>["valueSchema"] = z.unknown();
 
 /** `session_mode` 的域声明：一个 `overrides` 表，键是会话，值是这条会话的覆盖记录。 */
 export const sessionModeDomainSpec = StorageDomainPlugin.defineDomain({

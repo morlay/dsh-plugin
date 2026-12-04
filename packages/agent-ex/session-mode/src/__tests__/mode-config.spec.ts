@@ -28,9 +28,8 @@ function base(overrides: Partial<SessionMode> = {}): SessionMode {
     skills: true,
     dropSections: [],
     runtimeContext: true,
-    defaultModel: undefined,
     ...overrides,
-  } as ModeConfig;
+  };
 }
 
 const CONFIG: ModeConfig = asModeConfig(base(), true);

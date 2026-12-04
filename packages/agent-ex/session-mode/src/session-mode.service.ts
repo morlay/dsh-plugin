@@ -1,18 +1,18 @@
 // 会话模式的默认实现：模式清单（config 的纯数据 + `<AppEnv.dataDir>/modes/*.toml` 覆盖）、按会话的选择、
 // 把一份模式定义落到该会话上（persona + 收口 + 默认模型兜底）。
 import type { Agent, LlmCallConfig } from "@morlay/dsh-agent/contract";
-import { modelSelectionProjectionDefinition } from "@morlay/dsh-agent/contract";
+import { modelSelectionProjectionDefinition } from "@morlay/dsh-agent";
 import { StorageDomain } from "@morlay/dsh-storage/contract";
-import type { Session } from "@morlay/dsh-session/contract";
+import type { Session } from "@morlay/dsh-session";
 import type { ProjectionHandle } from "@morlay/dsh-session/contract";
 import { AgentDirectory } from "@morlay/dsh-agent";
 import { SessionProjectionStore, SessionStore } from "@morlay/dsh-session";
 import { SessionId } from "@morlay/dsh-session/endpoint";
 import { AppEnv } from "@morlay/zephyr-app";
 import { inject, Injectable, Logger, type Context, type OnInit } from "@morlay/zephyr";
-import { SessionMode } from "./contract/session-mode.contract.ts";
-import { SessionScope } from "./contract/session-scope.contract.ts";
-import type { ModeConfig } from "./endpoint/mode-config.ts";
+import { SessionMode } from "@morlay/session-mode/contract";
+import { SessionScope } from "@morlay/session-mode/contract";
+import type { ModeConfig } from "@morlay/session-mode/contract";
 import {
   POLICY_DESCRIPTIONS,
   POLICY_NAMES,
@@ -24,7 +24,7 @@ import {
   type SessionModeRoster,
   type SessionModeRow,
   type SessionModeTriState,
-} from "./endpoint/session-mode-shapes.ts";
+} from "@morlay/session-mode/contract";
 import {
   FsDeleteIntentEvent,
   FsEditIntentEvent,
@@ -37,13 +37,18 @@ import { DEFAULT_MODE, MODE_SOURCES, NOOP_MODE_ID } from "./mode-sources.ts";
 import { configProblem, normalizeMode, policyInForce, type ModeInput } from "./modes.ts";
 import { installPersona } from "./persona.ts";
 import { loadModeOverrides, removeMode, writeMode } from "./mode-store.ts";
-import { SessionModeOverrides, type SessionModeOverride } from "./session-mode-store.ts";
+import {
+  SessionModeOverrides,
+  isModeField,
+  type SessionModeOverride,
+} from "./session-mode-store.ts";
 import {
   agentPresetProjection,
   appendSelected,
   sessionModeEditableProjection,
   sessionModeProjection,
 } from "./session-mode.projection.ts";
+import { unitRegistryOf } from "./session-projection-port.ts";
 
 // 装配输入：`default` 与 `modes` 就是这条行的 config。
 // `models` 是退役的顶层形状，留着只为装配期报错（见 `configProblem`）。
@@ -181,25 +186,17 @@ export class SessionModeDefault extends SessionMode implements OnInit {
     for (const [id, value] of Object.entries(await loadModeOverrides(this.dataRoot()))) {
       if (id === "noop") continue;
       const base = this.config.modes[id] ?? {};
-      this.definitions.set(id, normalizeMode({ ...base, ...value } as ModeInput));
+      this.definitions.set(id, normalizeMode({ ...base, ...value }));
     }
     // 两份都用 `wire` 注册：客户端按投影读会话事实（`projectionValues.sessionMode`）。
-    // 上游的 `SessionProjectionMap` 是可合并的，但本仓规范禁止给上游类型加成员——键的类型在注册这一处
-    // 断言一次，运行期只读 `wire.view` / `wire.viewSchema`。
-    this.stateHandle = (await this.registrations.register(
-      sessionModeProjection as never,
-    )) as unknown as ProjectionHandle<string | null>;
-    this.editableHandle = (await this.registrations.register(
-      sessionModeEditableProjection as never,
-    )) as unknown as ProjectionHandle<boolean>;
+    // 注册走 `unitRegistryOf` 那个窄面（键是自有的、上不了上游那张投影表，理由见那个文件）。
+    const units = unitRegistryOf(this.registrations);
+    this.stateHandle = await units.register(sessionModeProjection);
+    this.editableHandle = await units.register(sessionModeEditableProjection);
     // `agentPreset` 归官方 roster：同样只借它的定义读会话事实（registry 没装时 header 里的值照旧可读）。
-    this.presetHandle = (await this.registrations.register(
-      agentPresetProjection(this.config.preset) as never,
-    )) as unknown as ProjectionHandle<string | null>;
+    this.presetHandle = await units.register(agentPresetProjection(this.config.preset));
     // 上游那份 `modelSelection` 由 agent-loop 注册：这里拿同一个定义再注册一次只是要一个读句柄。
-    this.pendingModel = (await this.registrations.register(
-      modelSelectionProjectionDefinition,
-    )) as unknown as ProjectionHandle<{ readonly pending: unknown }>;
+    this.pendingModel = await units.register(modelSelectionProjectionDefinition);
 
     // 会话一建立就装上（同 `tool-guidance` 的范本：订阅走 `AgentCreated` 令牌，不写事件名字符串）。
     this.created$.on(({ agent }) => {
@@ -323,12 +320,7 @@ export class SessionModeDefault extends SessionMode implements OnInit {
       // `config` 是**当下生效**的那一份（模式默认 + 会话覆盖）；`session` 只记覆盖了哪些字段。
       config: effective,
       session: override === undefined ? undefined : structuredClone(override),
-      overriddenFields:
-        override === undefined
-          ? []
-          : (Object.keys(override) as (keyof ModeConfig)[]).filter(
-              (key) => JSON.stringify(override[key]) !== JSON.stringify(base[key]),
-            ),
+      overriddenFields: override === undefined ? [] : changedFieldsOf(override, base),
       catalog: await this.buildCatalog(agent, base, effective),
       editable: this.editableOf(session),
       // 保留 id（`noop`）与部署默认都不可删：前者删了要重启才恢复，后者删了这条行就没有默认可落。
@@ -360,7 +352,7 @@ export class SessionModeDefault extends SessionMode implements OnInit {
     sessionId: SessionId,
     patch: Readonly<Partial<Record<"instructions" | "skills" | "runtimeContext", boolean | null>>>,
   ): Promise<SessionModeActiveState | undefined> {
-    return this.setModePatch(sessionId, patch as SessionModePatch);
+    return this.setModePatch(sessionId, patch);
   }
 
   async applyConfig(
@@ -383,7 +375,7 @@ export class SessionModeDefault extends SessionMode implements OnInit {
     const agent = this.agents.get(sessionId);
     if (agent === undefined) return undefined;
     const modeId = this.modeOf(agent.session);
-    const next = normalizeMode(config as unknown as ModeInput);
+    const next = normalizeMode(config);
     this.definitions.set(modeId, next);
     await writeMode(this.dataRoot(), modeId, plainMode(next));
     // 覆盖已经等于新的默认了：整条记录与内存那份一起删。
@@ -416,7 +408,12 @@ export class SessionModeDefault extends SessionMode implements OnInit {
       throw new Error("模式 code 只能包含字母、数字、下划线与连字符。");
     if (this.definitions.has(id)) throw new Error(`模式 ${id} 已存在。`);
     const merged = this.effectiveOf(agent, this.modeOf(agent.session));
-    const next = normalizeMode({ ...merged, name: name?.trim() || id } as ModeInput);
+    // 名字留空就用 code（`trim()` 之后空串与「没给」同一口径）。
+    const trimmed = name?.trim();
+    const next = normalizeMode({
+      ...merged,
+      name: trimmed !== undefined && trimmed !== "" ? trimmed : id,
+    });
     this.definitions.set(id, next);
     await writeMode(this.dataRoot(), id, plainMode(next));
     return id;
@@ -451,9 +448,9 @@ export class SessionModeDefault extends SessionMode implements OnInit {
       await pending;
       return;
     }
-    const reading = store
-      .read(sessionId)
-      .then((record) => {
+    const reading = (async () => {
+      try {
+        const record = await store.read(sessionId);
         // 读与写并发时以后写的为准：hydrate 落地前已经写进去的那份不被磁盘上的旧值盖掉。
         if (record !== undefined && !this.overrides.has(sessionId)) {
           this.overrides.set(sessionId, record);
@@ -462,10 +459,10 @@ export class SessionModeDefault extends SessionMode implements OnInit {
           if (agent !== undefined) this.installFor(agent);
         }
         this.hydrated.add(sessionId);
-      })
-      .finally(() => {
+      } finally {
         this.hydrating.delete(sessionId);
-      });
+      }
+    })();
     this.hydrating.set(sessionId, reading);
     await reading;
   }
@@ -495,7 +492,7 @@ export class SessionModeDefault extends SessionMode implements OnInit {
     if (override === undefined) return structuredClone(base);
     // 字段级的覆盖：记录里没有的字段跟模式默认。`defaultModel` 是可省略字段，展开时是"没有"而不是 `undefined`，
     // 所以这里按 `ModeConfig` 收一次口——它只在内部当"完整的一份"用。
-    return { ...structuredClone(base), ...override } as ModeConfig;
+    return { ...structuredClone(base), ...override };
   }
 
   // 装配或换掉该 agent 的那一份（同一模式重复 applyTo 会重装一次，收口本身是幂等的）。
@@ -563,29 +560,24 @@ export class SessionModeDefault extends SessionMode implements OnInit {
    * @param resolved - 上游（其他监听者）给出的配置。
    * @returns 最终配置。
    */
-  applyDefaultModel(agent: Agent, resolved: LlmCallConfig): LlmCallConfig {
+  override applyDefaultModel(agent: Agent, resolved: LlmCallConfig): LlmCallConfig {
     const model = this.effectiveOf(agent, this.resolveModeId(agent)).defaultModel;
     if (model === undefined) return resolved;
     const pending = this.pendingModel?.stateOf(agent.session).pending;
     if (pending !== undefined && pending !== null) return resolved;
     if (agent.session.requestHeader() !== undefined) return resolved;
+    const effort = effortOf(model.reasoningEffort);
     return {
       ...resolved,
       provider: model.provider,
       model: model.model,
-      // `LlmCallConfig` 的 `reasoningEffort` 是品牌类型（`ReasoningEffortId`），而模式配置里存的是裸
-      // `string`——`exactOptionalPropertyTypes` 下两者不兼容，这里按目标类型断言一次（值本来就是那个字符串）。
-      ...(model.reasoningEffort === undefined
-        ? {}
-        : {
-            reasoningEffort: model.reasoningEffort as NonNullable<LlmCallConfig["reasoningEffort"]>,
-          }),
+      ...(effort === undefined ? {} : { reasoningEffort: effort }),
     };
   }
 
   // 一条 policy 规则在**这次调用**里还生效吗（`true` = 交给上游）。认不出 agent 时一律按"没配"读。
   private policyOf(policy: PolicyName, actor: unknown): boolean {
-    const agent = (actor as { readonly agent?: Agent } | undefined)?.agent;
+    const agent = agentOfActor(actor);
     if (agent === undefined) return true;
     const modeId = this.modeOf(agent.session);
     if (!this.definitions.has(modeId)) return true;
@@ -662,6 +654,52 @@ export class SessionModeDefault extends SessionMode implements OnInit {
       ),
     };
   }
+}
+
+// 覆盖里**与模式默认不同**的那些字段（面板按它标"来自会话"）：键先按字段名单判一次，再逐字段比。
+function changedFieldsOf(override: SessionModeOverride, base: ModeConfig): (keyof ModeConfig)[] {
+  const changed: (keyof ModeConfig)[] = [];
+  for (const [key, value] of Object.entries(override)) {
+    if (!isModeField(key)) continue;
+    if (JSON.stringify(value) !== JSON.stringify(base[key])) changed.push(key);
+  }
+  return changed;
+}
+
+/**
+ * 模式配置里的推理强度 → `LlmCallConfig` 要的那一份。
+ *
+ * `LlmCallConfig.reasoningEffort` 是上游的品牌类型（`ReasoningEffortId`），值就是同一个字符串；品牌在这里
+ * 只意味着"适配器认得的一个名字"。配置里唯一能写错的是空串，校验它，其余交给适配器（认不认由它裁决）。
+ * @param value - 模式配置里的推理强度（TOML 上的裸字符串）。
+ * @returns 能交给上游的那一份；没写或写空给 `undefined`。
+ */
+function effortOf(
+  value: string | undefined,
+): NonNullable<LlmCallConfig["reasoningEffort"]> | undefined {
+  return value !== undefined && isReasoningEffort(value) ? value : undefined;
+}
+
+function isReasoningEffort(value: string): value is NonNullable<LlmCallConfig["reasoningEffort"]> {
+  return value.trim().length > 0;
+}
+
+/**
+ * 瀑布 actor 上带的那个 agent：上游按 `{ agent }` 派发，本包只认带得动会话的那一个。
+ * @param actor - 派发方给的 actor（形状不归我们定，读之前收窄）。
+ * @returns 认得出就是它，否则 `undefined`。
+ */
+function agentOfActor(actor: unknown): Agent | undefined {
+  if (typeof actor !== "object" || actor === null || !("agent" in actor)) return undefined;
+  return isAgent(actor.agent) ? actor.agent : undefined;
+}
+
+function isAgent(value: unknown): value is Agent {
+  if (typeof value !== "object" || value === null) return false;
+  if (!("session" in value)) return false;
+  const session = value.session;
+  if (typeof session !== "object" || session === null || !("id" in session)) return false;
+  return typeof session.id === "string";
 }
 
 // TOML 不能表示 undefined：写盘前把空值字段剔掉。

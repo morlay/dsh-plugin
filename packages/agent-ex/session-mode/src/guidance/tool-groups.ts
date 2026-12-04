@@ -1,9 +1,10 @@
 // 工具的组归属与组引用：收口与面板读同一套（组表的 home 是 `./packs`）。
-import { groupRef, refGroup } from "../endpoint/tool-group-ref.ts";
+//
+// 组引用（`groupRef` / `refGroup`）**不在这里转出**：它们的 home 是契约面
+// （`@morlay/session-mode/contract` 的 `tool-group-ref.ts`），两端都从那个出口取。在这里再转一次就是
+// 同一批符号的第二个 home，包根出口会报 namespace 冲突。这里只 import 自己用。
+import { groupRef, refGroup } from "@morlay/session-mode/contract";
 import { TOOL_GROUPS } from "./packs/index.ts";
-
-// 组引用的两种写法是**两端共用**的值：定义在 `./endpoint`，这里转出给宿主半的消费方。
-export { groupRef, refGroup };
 
 const BY_KEY = new Map(TOOL_GROUPS.map((group) => [group.key, group]));
 const BY_TOOL = new Map(

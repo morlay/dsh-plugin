@@ -20,7 +20,14 @@ import {
 import { ConversationInputLeftSlot } from "./session-mode-slots.ts";
 import { SessionModeStore } from "./session-mode.store.ts";
 import { useRoster } from "./use-roster.ts";
-import { viewPropsOf, type SessionModeViewProps } from "./view-props.ts";
+import {
+  NO_SESSIONS,
+  projectionFlagOf,
+  projectionTextOf,
+  viewPropsOf,
+  type SessionModeStoreFace,
+  type SessionModeViewProps,
+} from "./view-props.ts";
 
 // chip 与它下面那条错误：竖排、宽度跟着按钮走（composer 工具行里不撑开）。
 const SEAT_STYLE = {
@@ -33,16 +40,9 @@ const SEAT_STYLE = {
 // 纯展示组件在测试里也是直接渲染的（不经容器），所以翻译座缺省取中文那份字典。
 const fallbackTranslate: SessionModeTranslate = (key: SessionModeLocaleKey) => zh[key];
 
-// 没有会话状态读面时（测试、没装会话行的宿主）：两路投影读不到，chip 按空白会话的缺省形态渲染。
-const NO_SESSIONS: NonNullable<SessionModeViewProps["useSessions"]> = () => undefined;
-
-// 从会话目录快照里读一条投影值（上游 `useSessions` 的 selector 入参）。
-function projectionOf(
-  snapshot: { byId: Record<string, { projectionValues?: Record<string, unknown> }> },
-  sessionId: string | undefined,
-  key: string,
-): unknown {
-  return sessionId === undefined ? undefined : snapshot.byId[sessionId]?.projectionValues?.[key];
+// 失败原因：`Error` 取 message，其它（wire 上常是字符串）直接转。
+function messageOf(cause: unknown): string {
+  return cause instanceof Error ? cause.message : String(cause);
 }
 
 /** composer 里的模式选择器。 */
@@ -69,11 +69,11 @@ export class SessionModeSeatView extends ConversationInputLeftSlot {
 export function SessionModeSeat({
   sessionId,
   store,
-  useSessions,
+  useSessions: readSessions = NO_SESSIONS,
   t = fallbackTranslate,
 }: {
   readonly sessionId: string | undefined;
-  readonly store: SessionModeStore;
+  readonly store: SessionModeStoreFace;
   readonly useSessions?: SessionModeViewProps["useSessions"];
   readonly t?: SessionModeTranslate | undefined;
 }): ReactNode {
@@ -83,13 +83,12 @@ export function SessionModeSeat({
   const [error, setError] = useState<string | null>(null);
 
   // 两个会话事实都读投影（与服务端拒绝切换读同一份事实）：现在选的是哪个模式、还能不能换。
-  const sessions = useSessions ?? NO_SESSIONS;
-  const selected = sessions((snapshot) => projectionOf(snapshot, sessionId, "sessionMode")) as
-    | string
-    | undefined;
-  const editable = sessions((snapshot) =>
-    projectionOf(snapshot, sessionId, "sessionModeEditable"),
-  ) as boolean | undefined;
+  const selected = readSessions((snapshot) =>
+    projectionTextOf(snapshot, sessionId, "sessionMode"),
+  );
+  const editable = readSessions((snapshot) =>
+    projectionFlagOf(snapshot, sessionId, "sessionModeEditable"),
+  );
 
   if (roster === undefined) return null;
 
@@ -135,14 +134,15 @@ export function SessionModeSeat({
           if (sessionId === undefined || id === current) return;
           setBusy(true);
           setError(null);
-          void store
-            .select(sessionId, id)
-            .catch((cause: unknown) => {
-              setError(cause instanceof Error ? cause.message : String(cause));
-            })
-            .finally(() => {
+          void (async () => {
+            try {
+              await store.select(sessionId, id);
+            } catch (cause: unknown) {
+              setError(messageOf(cause));
+            } finally {
               setBusy(false);
-            });
+            }
+          })();
         }}
         align="start"
         portal

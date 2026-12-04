@@ -7,17 +7,13 @@
 import { ToolRegistrations, ToolRegistry } from "@morlay/dsh-agent";
 import { AgentLoop } from "@morlay/dsh-agent-loop/contract";
 import { SessionId } from "@morlay/dsh-session/endpoint";
-import { defineTool } from "@morlay/dsh-agent/contract";
+import { defineTool } from "@morlay/dsh-agent";
 import { bootstrapApplication } from "@morlay/zephyr";
 import { sessionModeTestProviders } from "./support/session-mode-providers.ts";
+import { eventBusOf } from "./support/events.ts";
 import { describe, expect, test } from "@morlay/session-mode/testing";
 import { onTestFinished } from "vitest";
 import type { UserMessage } from "@morlay/dsh-agent/contract";
-
-/** cordis 的瀑布面（`TestContext` 的类型面不含它，那是模块增强）。 */
-interface CordisBus {
-  waterfall<R>(name: string, ...args: unknown[]): R;
-}
 
 /** 一条带英文描述与参数说明的工具：汉化之后这两处都不该留原样。 */
 function readTool() {
@@ -82,7 +78,7 @@ describe("工具说明的汉化", () => {
 
     // 走一步：`agent/pre-step` 的瀑布把 `init` 组的正文作为一条 user 消息追加。
     // 瀑布的最后一参是 `next`（本行之外没有别的监听者，原样放行）。
-    const decision = await (agent.ctx as unknown as CordisBus).waterfall<
+    const decision = await eventBusOf(agent.ctx).waterfall<
       Promise<{ kind: "enter"; messages: readonly UserMessage[] }>
     >(
       "agent/pre-step",

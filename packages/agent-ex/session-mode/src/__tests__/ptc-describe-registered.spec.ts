@@ -3,12 +3,13 @@
 import { ToolRegistrations, ToolRegistry } from "@morlay/dsh-agent";
 import { AgentLoop } from "@morlay/dsh-agent-loop/contract";
 import { SessionId } from "@morlay/dsh-session/endpoint";
-import { defineTool } from "@morlay/dsh-agent/contract";
+import { defineTool } from "@morlay/dsh-agent";
 import { bootstrapApplication } from "@morlay/zephyr";
 import { SessionMode } from "@morlay/session-mode";
 import { sessionModeTestProviders } from "./support/session-mode-providers.ts";
 import { describe, expect, test } from "@morlay/session-mode/testing";
-import { installPtcRoot, type PtcScope } from "./support/fake-ptc-root.ts";
+import { agentScopeOf } from "../agent-scope.ts";
+import { installPtcRoot } from "./support/fake-ptc-root.ts";
 import { onTestFinished } from "vitest";
 
 /** 一条只为占位的工具：`describe_tool` 的 entries 从注册表现取。 */
@@ -39,7 +40,7 @@ describe("PTC：describe_tool 是常驻工具", () => {
         model: "deepseek-flash",
       });
     // PTC 的判据是"根注册表在场"：装一个最小的（条目只有 `run_code`，并写下 `tools:ptc-only`）。
-    installPtcRoot(agent.ctx as unknown as PtcScope);
+    installPtcRoot(agentScopeOf(agent));
     app.get(SessionMode).applyTo(agent, "coding", { record: false });
 
     expect(

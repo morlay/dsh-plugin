@@ -2,14 +2,16 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  createUserMessage,
   type GenerateOptions,
   type StreamChunk,
 } from "@morlay/dsh-agent/contract";
+import { createUserMessage } from "@deepseek-ai/dsh-llm";
 import { LlmAdapter } from "@morlay/dsh-agent/server";
-import { SessionId, type Session } from "@morlay/dsh-session/contract";
+import { SessionId } from "@morlay/dsh-session/contract";
+import type { Session } from "@morlay/dsh-session";
 import { JsonlSessionPersistence } from "@morlay/dsh-session-persistence";
-import type { TestContext } from "./support/context.ts";
+import { contextFaceOf, type TestContext } from "./support/context.ts";
+import { isRecord } from "../record.ts";
 import { describe, expect, test } from "@morlay/session-mode/testing";
 import { onTestFinished } from "vitest";
 import { mountSessionModeApp } from "./support/mount-app.ts";
@@ -43,17 +45,14 @@ async function mountRuntime(root: string): Promise<Runtime> {
     guidance: false,
   });
   onTestFinished(() => app.dispose());
-  await ctx.plugin(JsonlSessionPersistence as never, { root, compression: "none" } as never);
-  const bus = ctx as unknown as {
-    llm: { registerAdapter(providers: readonly string[], value: unknown): void };
-    on(event: string, listener: (...args: never[]) => unknown): () => unknown;
-  };
+  await ctx.plugin(JsonlSessionPersistence, { root, compression: "none" });
+  const bus = contextFaceOf(ctx);
   bus.llm.registerAdapter(["mock"], adapter);
-  bus.on("agent/request", async (_payload: unknown, next: () => Promise<unknown>) => ({
-    ...((await next()) as Record<string, unknown>),
-    provider: "mock",
-    model: "mock",
-  }));
+  bus.on("agent/request", async (_payload: unknown, next: () => Promise<unknown>) => {
+    const resolved = await next();
+    if (!isRecord(resolved)) throw new Error("agent/request 的默认值不是对象");
+    return { ...resolved, provider: "mock", model: "mock" };
+  });
   // 一条非 keep section：降级成 `section:tool:bash` 规则块，用来数注入次数。
   ctx.systemPrompt.section({
     name: "tool:bash",

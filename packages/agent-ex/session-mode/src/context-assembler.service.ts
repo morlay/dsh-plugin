@@ -1,7 +1,7 @@
 // 提示词通道：装配结果上的文本改写，与降级 section 的按步送达。
 import type { Agent } from "@morlay/dsh-agent/contract";
 import { Injectable } from "@morlay/zephyr";
-import { ContextAssembler, type AssemblerEntries } from "./contract/context-assembler.contract.ts";
+import { ContextAssembler, type AssemblerEntries } from "@morlay/session-mode/contract";
 import { renderReminder } from "./reminder.ts";
 
 interface AgentState {

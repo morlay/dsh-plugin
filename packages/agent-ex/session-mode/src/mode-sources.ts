@@ -1,6 +1,6 @@
 // 模式定义的真源：内置三个模式（`<AppEnv.dataDir>/modes/*.toml` 覆盖同 id 的那份）。
 // 行清单不由本包持有：会话挂着的 agent preset 提供工具，`allowTools` 只在这之上收窄——留空就是不收窄。
-import type { PolicyName } from "./endpoint/session-mode-shapes.ts";
+import type { PolicyName } from "@morlay/session-mode/contract";
 
 // 一个模式的源定义：`modes.<id>` 里的一项（省略的字段由 `normalizeMode` 补默认）。
 export interface ModeSource {

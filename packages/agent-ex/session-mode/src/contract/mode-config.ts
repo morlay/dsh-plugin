@@ -48,7 +48,7 @@ export function asModeConfig(
   mode: Omit<ModeConfig, "skills"> & { readonly skills?: boolean },
   skills: boolean,
 ): ModeConfig {
-  return { ...mode, skills } as ModeConfig;
+  return { ...mode, skills };
 }
 
 // `skills` 不写时的推导：起点是白名单（留空 = 全部工具，含 `skill`），减去黑名单，还留着 `skill` 就要目录。

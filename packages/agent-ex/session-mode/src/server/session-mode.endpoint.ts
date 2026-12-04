@@ -1,12 +1,14 @@
-// `sessionMode` 组的宿主实现：把契约方法转发到 `SessionMode` 服务，并注册到 wire。
+// `sessionMode` 组的宿主实现：把契约方法转发到 `SessionMode` 服务，并声明这一组的 descriptor。
+//
+// 注册到 wire 的事不在这里：`@RemoteGroup` 的声明就是这一组的全部声明，装载入口（zephyr-app 的
+// `RemoteGroupsDefault`）读它并统一注册执行面。
 import type { Agent } from "@morlay/dsh-agent/contract";
 import { AgentDirectory } from "@morlay/dsh-agent";
 import { SessionId } from "@morlay/dsh-session/endpoint";
-import { inject, type OnInit } from "@morlay/zephyr";
-import { RemoteHandlers } from "@morlay/zephyr-app";
-import { RemoteGroup, registerRemoteGroup } from "@morlay/zephyr-app/remote";
-import { SessionMode } from "../contract/session-mode.contract.ts";
-import { SessionScope } from "../contract/session-scope.contract.ts";
+import { inject } from "@morlay/zephyr";
+import { RemoteGroup } from "@morlay/zephyr-app/remote";
+import { SessionMode } from "@morlay/session-mode/contract";
+import { SessionScope } from "@morlay/session-mode/contract";
 import {
   SessionModeEndpoint,
   type SessionModeApplyConfigRequest,
@@ -17,12 +19,12 @@ import {
   type SessionModeSaveConfigRequest,
   type SessionModeSelectRequest,
   type SessionModeSelectValue,
-} from "../endpoint/session-mode-endpoint.ts";
+} from "@morlay/session-mode/endpoint";
 import type {
   SessionModeActiveState,
   SessionModeCatalogValue,
   SessionModeRoster,
-} from "../endpoint/session-mode-shapes.ts";
+} from "@morlay/session-mode/contract";
 
 // 会话不在场时 wire 回的失败：形状固定，客户端按 message 显示。
 function missing(sessionId: string): Error {
@@ -30,18 +32,12 @@ function missing(sessionId: string): Error {
 }
 
 @RemoteGroup()
-export class SessionModeEndpointDefault extends SessionModeEndpoint implements OnInit {
-  private readonly handlers = inject(RemoteHandlers);
-
+export class SessionModeEndpointDefault extends SessionModeEndpoint {
   private readonly modes = inject(SessionMode);
 
   private readonly scope = inject(SessionScope);
 
   private readonly directory = inject(AgentDirectory);
-
-  onInit(): void {
-    registerRemoteGroup(this.handlers, this);
-  }
 
   override async roster(): Promise<SessionModeRoster> {
     return this.modes.roster();

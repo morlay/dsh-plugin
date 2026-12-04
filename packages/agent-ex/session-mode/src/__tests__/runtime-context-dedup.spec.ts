@@ -11,16 +11,17 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  createUserMessage,
   type GenerateOptions,
   type StreamChunk,
 } from "@morlay/dsh-agent/contract";
+import { createUserMessage } from "@deepseek-ai/dsh-llm";
 import { LlmAdapter } from "@morlay/dsh-agent/server";
 import { SessionId } from "@morlay/dsh-session/contract";
 import { JsonlSessionPersistence } from "@morlay/dsh-session-persistence";
 import { describe, expect, test } from "@morlay/session-mode/testing";
 import { onTestFinished } from "vitest";
-import type { TestContext } from "./support/context.ts";
+import { contextFaceOf, type TestContext } from "./support/context.ts";
+import { isRecord } from "../record.ts";
 import { mountSessionModeApp } from "./support/mount-app.ts";
 
 class RecordingAdapter extends LlmAdapter {
@@ -61,15 +62,22 @@ function snapshotCounts(adapter: RecordingAdapter): number[] {
   );
 }
 
+/** 一条日志事件来源的 `kind`（读之前按普通对象收窄一次）。 */
+function sourceKindOf(data: unknown): string | undefined {
+  if (!isRecord(data)) return undefined;
+  const source = data["source"];
+  if (!isRecord(source)) return undefined;
+  const kind = source["kind"];
+  return typeof kind === "string" ? kind : undefined;
+}
+
 /** 会话日志里落库的运行时上下文条数。 */
 function appended(runtime: Runtime): number {
   return runtime.agent.session
     .snapshotEvents()
     .filter(
       (event) =>
-        event.type === "user/message" &&
-        (event.data as { source?: { kind?: string } } | undefined)?.source?.kind ===
-          "runtime-context",
+        event.type === "user/message" && sourceKindOf(event.data) === "runtime-context",
     ).length;
 }
 
@@ -80,18 +88,16 @@ async function mountRuntime(): Promise<Runtime> {
   const adapter = new RecordingAdapter();
   const { app, ctx } = await mountSessionModeApp({ modes: false, guidance: false });
   onTestFinished(() => app.dispose());
-  await ctx.plugin(JsonlSessionPersistence as never, { root, compression: "none" } as never);
-  const llm = ctx.get("llm") as {
-    registerAdapter(providers: readonly string[], value: unknown): void;
-  };
+  await ctx.plugin(JsonlSessionPersistence, { root, compression: "none" });
+  const { llm } = contextFaceOf(ctx);
   llm.registerAdapter(["mock"], adapter);
-  ctx.on("agent/request", async (_payload: unknown, next: () => Promise<unknown>) => ({
-    ...((await next()) as Record<string, unknown>),
-    provider: "mock",
-    model: "mock",
-  }));
+  ctx.on("agent/request", async (_payload: unknown, next: () => Promise<unknown>) => {
+    const resolved = await next();
+    if (!isRecord(resolved)) throw new Error("agent/request 的默认值不是对象");
+    return { ...resolved, provider: "mock", model: "mock" };
+  });
   let policy = "Mode: workspace-write.";
-  (ctx as TestContext).systemPrompt.context({
+  (ctx).systemPrompt.context({
     name: "sandbox:policy",
     order: 10,
     text: () => policy,
@@ -102,7 +108,7 @@ async function mountRuntime(): Promise<Runtime> {
   });
   return {
     adapter,
-    ctx: ctx as TestContext,
+    ctx: ctx,
     agent: created.agent,
     setPolicy: (text) => {
       policy = text;

@@ -20,21 +20,33 @@ export interface ModeDraft {
   readonly switches?: Readonly<Record<string, boolean | null>>;
 }
 
+// 面板的三个开关项：`ModeConfig` 里的三个布尔字段（面板"注入面"一节的三行就是它们）。
+const SWITCH_KEYS = ["instructions", "skills", "runtimeContext"] as const;
+
+type SwitchKey = (typeof SWITCH_KEYS)[number];
+
+function isSwitchKey(key: string): key is SwitchKey {
+  return (SWITCH_KEYS as readonly string[]).includes(key);
+}
+
+// 一份**可写**的 `ModeConfig`：字段本身是 readonly，改的方式是整份换值（不是改字段里的条目）。
+type MutableModeConfig = { -readonly [K in keyof ModeConfig]: ModeConfig[K] };
+
 // ViewModel 的修改 → 符合预期的 `ModeConfig`（`defaults` 是"回到默认"时的取值基座）。
 export function applyDraft(
   config: ModeConfig,
   draft: ModeDraft,
   defaults?: ModeConfig,
 ): ModeConfig {
-  const view: Record<string, unknown> = { ...structuredClone(config) };
+  const view: MutableModeConfig = structuredClone(config);
   const lists = [
     ["tools", "allowTools", "denyTools"],
     ["skills", "allowSkills", "denySkills"],
     ["policies", "allowPolicies", "denyPolicies"],
   ] as const;
   for (const [kind, allowKey, denyKey] of lists) {
-    const allow = new Set(view[allowKey] as string[]);
-    const deny = new Set(view[denyKey] as string[]);
+    const allow = new Set<string>(view[allowKey]);
+    const deny = new Set<string>(view[denyKey]);
     for (const [id, value] of Object.entries(draft.lists?.[kind] ?? {})) {
       if (value === "deny") deny.add(id);
       else if (value === "allow") {
@@ -49,11 +61,11 @@ export function applyDraft(
     view[allowKey] = [...allow];
     view[denyKey] = [...deny];
   }
-  if (draft.persona !== undefined && draft.persona !== null) view["persona"] = draft.persona;
+  if (draft.persona !== undefined && draft.persona !== null) view.persona = draft.persona;
   for (const [key, value] of Object.entries(draft.switches ?? {})) {
+    if (!isSwitchKey(key)) continue;
     if (value !== null) view[key] = value;
-    else if (defaults !== undefined)
-      view[key] = (defaults as unknown as Record<string, unknown>)[key];
+    else if (defaults !== undefined) view[key] = defaults[key];
   }
-  return view as unknown as ModeConfig;
+  return view;
 }

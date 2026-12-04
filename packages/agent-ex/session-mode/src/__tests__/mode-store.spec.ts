@@ -13,6 +13,17 @@ import { parseToml } from "@morlay/zephyr-app";
 import { describe, expect, test } from "@morlay/session-mode/testing";
 import { onTestFinished } from "vitest";
 import { loadModeOverrides, removeMode, writeMode } from "@morlay/session-mode";
+import { isRecord } from "../record.ts";
+
+/**
+ * 读回 TOML 里的 persona 前缀（`parseToml` 给的是运行期形状，按路径取一次）。
+ * @param value - `parseToml` 的结果。
+ * @returns 前缀；那几层不在就是 `undefined`。
+ */
+function personaPrefixOf(value: unknown): unknown {
+  const persona = isRecord(value) ? value["persona"] : undefined;
+  return isRecord(persona) ? persona["prefix"] : undefined;
+}
 
 /** 一个空的数据根（`AppEnv.dataDir` 的替身），用例跑完连目录一起删。 */
 async function dataRoot(): Promise<string> {
@@ -32,8 +43,7 @@ describe("模式配置的 TOML 持久化", () => {
 
     const text = await readFile(join(root, "modes", "coding.toml"), "utf8");
     expect(text).toContain('"""');
-    const parsed = parseToml(text) as { persona: { prefix: string } };
-    expect(parsed.persona.prefix).toBe("第一行\n第二行");
+    expect(personaPrefixOf(parseToml(text))).toBe("第一行\n第二行");
   });
 
   test("反斜杠 / 三引号 / 换行的值往返逐字不变", async () => {
@@ -49,8 +59,7 @@ describe("模式配置的 TOML 持久化", () => {
     const text = await readFile(join(root, "modes", "escaping.toml"), "utf8");
     // 判据是**往返逐字相同**，不是「一律写成多行」：含反斜杠的值留在单行转义形
     //（那一形本来就无损，框架层的多行改写对这类值主动让路）。
-    const parsed = parseToml(text) as { persona: { prefix: string } };
-    expect(parsed.persona.prefix).toBe(prefix);
+    expect(personaPrefixOf(parseToml(text))).toBe(prefix);
     // 再走一遍真正的读路径：坏文件在那边是静默消失的，所以这条比上面更接近用户看到的结果。
     expect((await loadModeOverrides(root))["escaping"]).toMatchObject({ persona: { prefix } });
   });

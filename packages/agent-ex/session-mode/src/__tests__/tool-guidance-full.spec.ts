@@ -1,20 +1,19 @@
 import { bootstrapApplication } from "@morlay/zephyr";
 import { sessionModeTestProviders } from "./support/session-mode-providers.ts";
-import {
-  ToolCallId,
-  assembleContextFor,
-  createUserMessage,
-  type Agent,
-  type UserMessage,
-} from "@morlay/dsh-agent/contract";
-import { bindScopeParent, createScope, scopeOf } from "@morlay/dsh-agent/contract";
+import { ToolCallId } from "@morlay/dsh-agent/server";
+import type { Agent, UserMessage } from "@morlay/dsh-agent/contract";
+import { assembleContextFor } from "@morlay/dsh-agent";
+import { createUserMessage } from "@deepseek-ai/dsh-llm";
+import { bindScopeParent, createScope, scopeOf } from "@morlay/dsh-agent";
 import { SessionId } from "@morlay/dsh-session/contract";
 import { SkillRegistry } from "@morlay/dsh-skill";
-import { renderPrompt } from "@morlay/dsh-agent/contract";
-import { defineTool } from "@morlay/dsh-agent/contract";
-import { projectToolSchema } from "@morlay/dsh-agent/contract";
+import { renderPrompt } from "@morlay/dsh-agent";
+import { defineTool } from "@morlay/dsh-agent";
+import { projectToolSchema } from "@morlay/dsh-agent";
 
-import type { TestContext } from "./support/context.ts";
+import type { Context } from "@morlay/zephyr";
+import { contextFaceOf, testContextOf, type TestContext } from "./support/context.ts";
+import { isRecord } from "../record.ts";
 import { installPtcRoot } from "./support/fake-ptc-root.ts";
 import { dispatchPreStep } from "./support/pre-step.ts";
 import { describe, expect, test } from "@morlay/session-mode/testing";
@@ -29,7 +28,10 @@ import type { ToolGuidanceConfig } from "../tool-guidance.service.ts";
 const BASE_SKILL = "tool-group-baseline";
 
 function injectedNameOf(message: { readonly source: unknown }): string | undefined {
-  const { kind, name } = message.source as { readonly kind?: unknown; readonly name?: unknown };
+  const source = message.source;
+  if (!isRecord(source)) return undefined;
+  const kind = source["kind"];
+  const name = source["name"];
   return kind === "skill-invocation" && typeof name === "string" ? name : undefined;
 }
 
@@ -82,10 +84,10 @@ const EXPLANATIONS: readonly (readonly [string, string])[] = [
 ];
 
 // 在某个 scope 上装载「工具行 + 工具说明 section」，形状与上游 preset 装配一致。
-async function mountToolRows(scope: TestContext, toolNames: readonly string[]): Promise<void> {
-  await (scope as unknown as TestContext).plugin(
+async function mountToolRows(scope: Context, toolNames: readonly string[]): Promise<void> {
+  await scope.plugin(
     Object.assign(
-      (inner: TestContext) => {
+      (inner: Context) => {
         for (const toolName of toolNames) inner.tools.register(fixtureTool(toolName));
         for (const [name, text] of EXPLANATIONS) {
           inner.systemPrompt.section({
@@ -108,23 +110,17 @@ async function mountStanding(
   ptc = false,
 ): Promise<Agent> {
   const key = { preset };
-  const standing = createScope(ctx, key) as unknown as { ctx: TestContext };
-  await mountToolRows(standing.ctx, toolNames);
+  const standing = createScope(ctx, key);
+  const scope = contextFaceOf(standing.ctx);
+  await mountToolRows(scope, toolNames);
   // PTC 换的是这一层的根注册表（root 那份由 testkit 装着原生的，同层不能有两个）。
-  if (ptc) installPtcRoot(standing.ctx);
+  if (ptc) installPtcRoot(scope);
   // 工具说明那一行由装配清单按 `options.config` 装好了。
   void config;
-  const handle = await (
-    ctx.agents as unknown as {
-      create(options: {
-        sessionId: ReturnType<typeof SessionId>;
-        setup: (agentCtx: TestContext) => Promise<void>;
-      }): Promise<{ agent: Agent }>;
-    }
-  ).create({
+  const handle = await ctx.agents.create({
     sessionId: SessionId(`tool-guidance-${preset}-${Date.now()}-${Math.random()}`),
-    setup: async (agentCtx: TestContext) => {
-      bindScopeParent(scopeOf(agentCtx as never)!, key);
+    setup: async (agentCtx) => {
+      bindScopeParent(scopeOf(agentCtx)!, key);
     },
   });
   return handle.agent;
@@ -145,12 +141,13 @@ async function mount(
       systemPrompt: { includeHarnessIdentity: false, personaPrefix: "你是一个编码专家。" },
       // 本 spec 用替身换掉真实的 session-mode（判据只读"收窄后的工具名"），所以不装模式行。
       modes: false,
-      ...(options.config === undefined ? {} : { guidance: options.config as never }),
+      ...(options.config === undefined ? {} : { guidance: options.config }),
     }),
     timeoutMs: 30_000,
-  } as never);
+  });
   onTestFinished(() => app.dispose());
-  const ctx = app.ctx as unknown as TestContext;
+  // `modes: false`：模式行不装，`sessionModes` 由本 spec 用一个最小替身发下去（见下）。
+  const ctx = testContextOf(app.ctx, { modes: false });
   await ctx.plugin(SkillRegistry);
   // 通道与收口由装配清单装（`provideSessionMode` 里的那两行）：它们已在 providers 里，这里不再手工挂。
   // 注入判据只读"模式收窄后的工具名"：用一个最小服务替掉真实的 session-mode（避免包间循环依赖）。
@@ -158,7 +155,7 @@ async function mount(
   ctx.provide("sessionModes", {
     knownToolsOf: (scope: Agent) =>
       ctx.tools.registrations.getAll(scope).map((entry) => entry.name),
-  } as never);
+  });
   return {
     ctx,
     agent: await mountStanding(

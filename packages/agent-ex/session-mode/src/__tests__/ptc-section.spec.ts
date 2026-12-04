@@ -2,9 +2,11 @@
 // 这条用例在真实装配里走：tool-executor-ptc + 一个最小 ptcRuntime + 本插件（ptc: true）。
 // 真 cordis ctx 的宽形状由 support/mount 提供（vendor 的类型增强不在本仓 TS program 里）。
 import { SessionId } from "@morlay/dsh-session/contract";
-import { assembleContextFor, defineTool } from "@morlay/dsh-agent/contract";
+import { defineTool } from "@morlay/dsh-agent";
+import { assembleContextFor } from "@morlay/dsh-agent";
 import { apply as applyPtcExecutor } from "@morlay/dsh-ptc";
 import type { TestContext } from "./support/context.ts";
+import { contextFaceOf } from "./support/context.ts";
 import { describe, expect, test } from "@morlay/session-mode/testing";
 import { onTestFinished } from "vitest";
 import { mountSessionModeApp } from "./support/mount-app.ts";
@@ -50,20 +52,16 @@ describe("PTC 装配：tools:sdk 换成稳定骨架", () => {
 
     const { agent } = await ctx.agents.create({ sessionId: SessionId("ptc-section") });
     // testkit 已有一个 native executor；PTC 执行器注册在 **agent scope** 上，两者不冲突。
-    await (agent.ctx as unknown as TestContext).plugin(
-      Object.assign(applyPtcExecutor, { inject: ["tools", "systemPrompt"] }) as unknown as never,
-      {} as never,
+    await contextFaceOf(agent.ctx).plugin(
+      Object.assign(applyPtcExecutor, { inject: ["tools", "systemPrompt"] }),
+      {},
     );
     // 收口（`applyTo`）要在 PTC 执行器装好之后再来一次：`describe_tool` 的注册与工具的可见面都按那一刻定。
     // 契约的服务名是上游名 `sessionModes`（不是派生名 `session-mode`）。
-    (
-      (ctx as unknown as Record<string, unknown>)["sessionModes"] as {
-        applyTo(a: unknown, m: string, o?: unknown): void;
-      }
-    ).applyTo(agent, "coding", { record: false });
+    ctx.sessionModes.applyTo(agent, "coding", { record: false });
 
     const assembly = await ctx.systemPrompt.assemble(assembleContextFor(agent));
-    const text = String(assembly.sections.find((row) => row.name === "tools:sdk")?.text ?? "");
+    const text = assembly.sections.find((row) => row.name === "tools:sdk")?.text ?? "";
     expect(text).toContain("describe_tool(args: { group?:");
     expect(text).not.toContain("interface ToolArgsMap");
   });

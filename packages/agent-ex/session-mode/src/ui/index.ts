@@ -1,5 +1,5 @@
 // session-mode 的浏览器半（`@morlay/session-mode/ui`）：RPC 客户端、读面 store、两个视图与装配函数。
-export { SessionModeEndpointClient } from "./session-mode-endpoint.client.ts";
+export { SessionModeEndpointClient } from "./session-mode.endpoint.client.ts";
 export { SessionModeStore } from "./session-mode.store.ts";
 export {
   ConversationInputLeftSlot,

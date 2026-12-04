@@ -1,7 +1,8 @@
 // session-mode 的**包根**：契约 + 默认实现 + 它们依赖的纯函数与数据表。
 //
 // 规范：root 出「契约聚合 + 默认实现」（`dsh-workspace` / `dsh-skill` 同形）；装配函数在 `./server`
-// （宿主半，只出服务相关的）与 `./ui`（浏览器半）；两端共用的形状与纯函数在 `./endpoint`。
+// （宿主半，只出服务相关的）与 `./ui`（浏览器半）；两端共用的形状与纯函数在 `./contract`（`./endpoint`
+// 再把它们转出一次，因为出口是对外契约）。
 export * from "./contract/index.ts";
 
 // 默认实现：四个同进程端口。
@@ -12,10 +13,10 @@ export * from "./tool-guidance.service.ts";
 export * from "./subagent/subagent-guidance.service.ts";
 
 // 默认实现依赖的纯函数与数据表：模式归一化、清单来源、persona、PTC 骨架、按步送达、覆盖规则文本。
-export * from "./endpoint/mode-config.ts";
-export * from "./endpoint/mode-config-rules.ts";
-export * from "./endpoint/session-mode-shapes.ts";
-export * from "./endpoint/tool-group-ref.ts";
+export * from "./contract/mode-config.ts";
+export * from "./contract/mode-config-rules.ts";
+export * from "./contract/session-mode-shapes.ts";
+export * from "./contract/tool-group-ref.ts";
 export * from "./modes.ts";
 export * from "./mode-sources.ts";
 export * from "./mode-store.ts";

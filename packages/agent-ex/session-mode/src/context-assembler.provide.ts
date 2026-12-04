@@ -4,7 +4,7 @@ import type { Agent } from "@morlay/dsh-agent/contract";
 import type { AssembledSection } from "@morlay/dsh-agent/contract";
 import { SystemPrompt } from "@morlay/dsh-agent";
 import { inject, Injectable, provide, type Context, type OnInit } from "@morlay/zephyr";
-import { ContextAssembler } from "./contract/context-assembler.contract.ts";
+import { ContextAssembler } from "@morlay/session-mode/contract";
 import { ContextAssemblerDefault } from "./context-assembler.service.ts";
 import { DEFAULT_KEEP, DEFAULT_REPLACE, DEFAULT_SUPPRESS } from "./defaults.ts";
 import { AgentPreStep, AgentRequestError, SystemPromptAssemble } from "./events.ts";
@@ -72,7 +72,7 @@ export class ContextChannel implements OnInit {
 
     this.assemble$.onWaterfall(async (_assembly, context, next) => {
       const result = await next();
-      const agent = context.agent as Agent | undefined;
+      const agent = context.agent;
       const demoted = new Map<string, string>();
       const sections: AssembledSection[] = [];
       let changed = false;

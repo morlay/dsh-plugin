@@ -4,7 +4,9 @@
 // 上游 alpha.3 之后「执行器」这个概念没有了：PTC 是一个**根注册表**，装法是 `ctx.tools.setRoot(registry)`
 // 而不是 `setExecutor({ describe(), execute(), sections })`；根不 include 注册项，所以 `ctx.tools.getAll()`
 // 在这层只有 `run_code`，而要枚举注册项得读 `ctx.tools.registrations`（见 `support/context.ts`）。
-import { defineTool, type ToolDefinition } from "@morlay/dsh-agent/contract";
+import { defineTool } from "@morlay/dsh-agent";
+import type { ToolDefinition } from "@morlay/dsh-agent/contract";
+import type { AgentScope } from "../../agent-scope.ts";
 
 /** 上游 PTC 的保留入口名。 */
 export const RUN_CODE_NAME = "run_code";
@@ -31,13 +33,8 @@ function runCodeEntry(): ToolDefinition {
   });
 }
 
-/** 装 PTC 根的那一层要的面（`ctx.tools` 与 `ctx.systemPrompt`）。 */
-export type PtcScope = {
-  readonly tools: { setRoot(registry: unknown): () => void };
-  readonly systemPrompt: {
-    section(value: { name: string; order: number; text: unknown }): () => void;
-  };
-};
+/** 装 PTC 根的那一层要的面（`ctx.tools` 与 `ctx.systemPrompt`）：就是校验过的 agent 作用域里那两面。 */
+export type PtcScope = Pick<AgentScope, "tools" | "systemPrompt">;
 
 /**
  * 在这一层装一个最小的 PTC 根注册表：条目只有 `run_code`，并写下 `tools:ptc-only`。

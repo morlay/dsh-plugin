@@ -10,22 +10,11 @@ import { LOCALE_NS, en, zh, type SessionModeLocaleKey } from "./locales.ts";
 /** 本包字典的翻译座：`t` 的键集合就是字典的键集合。 */
 export type SessionModeTranslate = (key: SessionModeLocaleKey) => string;
 
-/**
- * 字典面按结构使用：字典名只在本包注册，不扩张上游的 namespace 类型表。
- *
- * `register` 的返回值**必须**是上游那个 disposer（`:390-441`）：行卸载时上游注册表里不许留这一份。
- */
-interface Dictionaries {
-  register(
-    ns: string,
-    dicts: Readonly<Record<string, Readonly<Record<string, string>>>>,
-  ): () => void;
-  bind(ns: string): (key: string) => string;
-}
-
 @Injectable()
 export class SessionModeLocales implements OnInit, OnDispose {
-  private readonly locale = inject(Locale) as unknown as Dictionaries;
+  // 字典面直接用契约类：字典名只在本包注册，不扩张上游的 namespace 类型表。
+  // `register` 的返回值**必须**是上游那个 disposer（`:390-441`）：行卸载时上游注册表里不许留这一份。
+  private readonly locale = inject(Locale);
 
   /**
    * 字典的撤销面。归本行自己的 fiber：我们不 provide 字典，上游注册表才持有它。
@@ -46,6 +35,6 @@ export class SessionModeLocales implements OnInit, OnDispose {
 
   /** 本包字典绑定后的翻译座。 */
   t(): SessionModeTranslate {
-    return this.locale.bind(LOCALE_NS) as SessionModeTranslate;
+    return this.locale.bind(LOCALE_NS);
   }
 }
