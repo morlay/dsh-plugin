@@ -8,6 +8,10 @@ import { vi } from "vitest";
 
 export { describe, expect } from "@morlay/zephyr/testing";
 
+// 造数据的夹具与 wire 结果的判据都从 `test` 同一个出口出：spec 只 import 这一行就够。
+export * from "./log.ts";
+export * from "./wire.ts";
+
 /**
  * 挂了本包 `test` 的 spec 自动得到：
  *

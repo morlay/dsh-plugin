@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import { SessionId } from "@morlay/dsh-session/contract";
 import { StorageHub as Storage } from "@morlay/dsh-storage";
-import type { StorageBackend } from "@morlay/dsh-storage";
+import { RdbStorageBackend } from "../../storage/storage-backend.ts";
 import { StorageDomainPlugin as StorageDomain } from "@morlay/dsh-storage";
 import { WorkspacePlugin as Workspace } from "@morlay/dsh-workspace";
 import { WorkspaceId } from "@morlay/dsh-workspace/contract";
@@ -19,6 +19,9 @@ import {
   mountOnto,
   type MountedContext as Context,
 } from "../../__tests__/support/base.ts";
+import { implOf } from "../../__tests__/support/impl.ts";
+import { numberOf, textOf } from "../../__tests__/support/sqlite.ts";
+import { recordView } from "../../data/record.ts";
 
 async function tempDir(prefix: string): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), prefix));
@@ -49,19 +52,26 @@ describe("workspace domain on the rdb storage backend", () => {
     const fiber = await mountOnto(ctx, { config: { type: "sqlite", path: dbPath } });
     await ctx.plugin(Workspace);
     try {
-      const registry = await waitFor(
-        () =>
-          ctx.get("workspaceRegistry") as
-            | {
-                create(path: string): Promise<{ path: string; title: string }>;
-                archiveSession(sessionId: SessionId): Promise<void>;
-              }
-            | undefined,
-      );
-      const workspace = await registry.create(project);
+      // 注册表面按**方法在不在**判：那条实现不一定 extend 抽象类（先 `rg` 它怎么被 provide——
+      // `instanceof` 在这类令牌上会永远为假，`waitFor` 就一路等到超时），所以核这一处真正调的两个方法。
+      const registry = await waitFor(() => {
+        const view = recordView(ctx.get("workspaceRegistry"));
+        if (view === undefined) return undefined;
+        const create = view["create"];
+        const archiveSession = view["archiveSession"];
+        if (typeof create !== "function" || typeof archiveSession !== "function") return undefined;
+        // 方法从面上取出来后按原绑定调用（Proxy 回落面是 `this` 敏感的）。
+        return {
+          create: (path: string): unknown => Reflect.apply(create, view, [path]),
+          archiveSession: (sessionId: SessionId): unknown =>
+            Reflect.apply(archiveSession, view, [sessionId]),
+        };
+      });
+      const created: unknown = await registry.create(project);
+      const workspace = recordView(created);
 
       const canonical = await realpath(project);
-      expect(workspace.path).toBe(canonical);
+      expect(workspace?.["path"]).toBe(canonical);
 
       const db = new DatabaseSync(dbPath);
       try {
@@ -69,19 +79,19 @@ describe("workspace domain on the rdb storage backend", () => {
           .prepare(
             "SELECT f_key, f_value FROM t_storage_records WHERE f_domain = 'workspace' AND f_table = 'workspaces'",
           )
-          .all() as Array<{ f_key: string; f_value: string }>;
+          .all();
         expect(records).toHaveLength(1);
-        const record = JSON.parse(records[0]!.f_value) as { path: string; sessionIds: string[] };
-        expect(record.path).toBe(canonical);
-        expect(record.sessionIds).toEqual([]);
+        const record = recordView(JSON.parse(textOf(records[0], "f_value")));
+        expect(record?.["path"]).toBe(canonical);
+        expect(record?.["sessionIds"]).toEqual([]);
         const globalRow = db
           .prepare(
             "SELECT f_value FROM t_storage_records WHERE f_domain = 'workspace' AND f_table = ''",
           )
-          .get() as { f_value: string };
-        expect(JSON.parse(globalRow.f_value)).toMatchObject({
+          .get();
+        expect(JSON.parse(textOf(globalRow, "f_value"))).toMatchObject({
           initialized: true,
-          workspaceIds: [records[0]!.f_key],
+          workspaceIds: [textOf(records[0], "f_key")],
         });
 
         const sessionId = SessionId("archive-me");
@@ -90,13 +100,13 @@ describe("workspace domain on the rdb storage backend", () => {
         await registry.archiveSession(sessionId);
         const archived = db
           .prepare("SELECT f_session_id FROM t_sessions WHERE f_archived_at IS NOT NULL")
-          .all() as Array<{ f_session_id: string }>;
-        expect(archived.map((row) => row.f_session_id)).toEqual(["archive-me"]);
+          .all();
+        expect(archived.map((row) => textOf(row, "f_session_id"))).toEqual(["archive-me"]);
 
         const unit = db
           .prepare("SELECT f_version FROM t_storage_units WHERE f_name = 'workspace'")
-          .get() as { f_version: number };
-        expect(unit.f_version).toBe(2);
+          .get();
+        expect(numberOf(unit, "f_version")).toBe(2);
       } finally {
         db.close();
       }
@@ -115,9 +125,10 @@ describe("workspace domain table on the rdb storage backend", () => {
     const ctx = createCtx();
     await ctx.plugin(Storage);
     await ctx.plugin(StorageDomain, { backend: "rdb" });
-    await mountOnto(ctx, { config: { type: "sqlite", path: dbPath } });
+    const fiber = await mountOnto(ctx, { config: { type: "sqlite", path: dbPath } });
     await ctx.plugin(Workspace);
-    return ctx;
+    // 装配点返回的那份 ctx：服务的类型面在装配之后才成立。
+    return fiber.ctx;
   }
 
   test("stores a workspace record in the session database and reads it back after a reopen", async () => {
@@ -152,9 +163,9 @@ describe("workspace domain table on the rdb storage backend", () => {
           .prepare(
             "SELECT f_key, f_value FROM t_storage_records WHERE f_domain = 'workspace' AND f_table = 'workspaces'",
           )
-          .all() as Array<{ f_key: string; f_value: string }>;
-        expect(rows.map((row) => row.f_key)).toEqual(["ws-domain-table"]);
-        expect(JSON.parse(rows[0]!.f_value)).toMatchObject({
+          .all();
+        expect(rows.map((row) => textOf(row, "f_key"))).toEqual(["ws-domain-table"]);
+        expect(JSON.parse(textOf(rows[0], "f_value"))).toMatchObject({
           path: record.path,
           title: record.title,
           sessionIds: [],
@@ -206,8 +217,9 @@ describe("global-only domains on the rdb storage backend", () => {
     const ctx = createCtx();
     await ctx.plugin(Storage);
     await ctx.plugin(StorageDomain, { backend: "rdb" });
-    await mountOnto(ctx, { config: { type: "sqlite", path: dbPath } });
-    return ctx;
+    const fiber = await mountOnto(ctx, { config: { type: "sqlite", path: dbPath } });
+    // 装配点返回的那份 ctx：服务的类型面在装配之后才成立。
+    return fiber.ctx;
   }
 
   test("按域名分行：一份域一行整值文档，重开后读回", async () => {
@@ -233,14 +245,16 @@ describe("global-only domains on the rdb storage backend", () => {
           .prepare(
             "SELECT f_domain, f_value FROM t_storage_records WHERE f_table = '' ORDER BY f_domain",
           )
-          .all() as Array<{ f_domain: string; f_value: string }>;
-        expect(rows.map((row) => row.f_domain)).toEqual([name, "goal"]);
-        expect(JSON.parse(rows[0]!.f_value)).toEqual(state);
+          .all();
+        expect(rows.map((row) => textOf(row, "f_domain"))).toEqual([name, "goal"]);
+        expect(JSON.parse(textOf(rows[0], "f_value"))).toEqual(state);
 
         const versions = db
           .prepare("SELECT f_name, f_version FROM t_storage_units ORDER BY f_name")
-          .all() as Array<{ f_name: string; f_version: number }>;
-        expect(versions).toEqual([
+          .all();
+        expect(
+          versions.map((row) => ({ f_name: textOf(row, "f_name"), f_version: numberOf(row, "f_version") })),
+        ).toEqual([
           { f_name: name, f_version: 1 },
           { f_name: "goal", f_version: 1 },
         ]);
@@ -414,7 +428,8 @@ describe("rdb KV backend contract", () => {
   } as const;
 
   async function harness(): Promise<{
-    backend: StorageBackend;
+    // 用例读的是 RDB 那一份实现（`storage` / `kv` / `putRecord` 在它上面）：按类声明。
+    backend: RdbStorageBackend;
     dbPath: string;
     dispose: () => Promise<void>;
   }> {
@@ -425,7 +440,10 @@ describe("rdb KV backend contract", () => {
     await ctx.plugin(StorageDomain, { backend: "rdb" });
     const fiber = await mountOnto(ctx, { config: { type: "sqlite", path: dbPath } });
     const backend = await waitFor(
-      () => ctx.storage.backend.get("rdb") as StorageBackend | undefined,
+      () => {
+        const service = ctx.storage.backend.get("rdb");
+        return service === undefined ? undefined : implOf(RdbStorageBackend, service, "storage.backend rdb");
+      },
     );
     return { backend, dbPath, dispose: () => fiber.dispose() };
   }
@@ -433,13 +451,13 @@ describe("rdb KV backend contract", () => {
   test("rejects a concurrent double-open before the medium read", async () => {
     const { backend, dispose } = await harness();
     try {
-      const first = backend.kv!.open({ ...descriptor });
-      const second = backend.kv!.open({ ...descriptor });
+      const first = backend.kv.open({ ...descriptor });
+      const second = backend.kv.open({ ...descriptor });
       await expect(second).rejects.toThrow(/already open/);
       const unit = await first;
       await unit.close();
 
-      const reopened = await backend.kv!.open({ ...descriptor });
+      const reopened = await backend.kv.open({ ...descriptor });
       await reopened.close();
     } finally {
       await dispose();
@@ -449,7 +467,7 @@ describe("rdb KV backend contract", () => {
   test("drains accepted writes before closing and refuses later writes", async () => {
     const { backend, dbPath, dispose } = await harness();
     try {
-      const unit = await backend.kv!.open({ ...descriptor });
+      const unit = await backend.kv.open({ ...descriptor });
       const record = {
         path: "/tmp/kv-drain",
         title: "kv-drain",
@@ -467,14 +485,14 @@ describe("rdb KV backend contract", () => {
           .prepare(
             "SELECT f_key FROM t_storage_records WHERE f_domain = 'workspace' AND f_table = 'workspaces'",
           )
-          .all() as Array<{ f_key: string }>;
-        expect(rows.map((row) => row.f_key)).toEqual(["w-drain"]);
+          .all();
+        expect(rows.map((row) => textOf(row, "f_key"))).toEqual(["w-drain"]);
       } finally {
         db.close();
       }
 
       await expect(unit.putRecord("workspaces", "w-late", record)).rejects.toThrow(/closed/);
-      await expect(backend.kv!.open({ ...descriptor })).rejects.toThrow(/closed/);
+      await expect(backend.kv.open({ ...descriptor })).rejects.toThrow(/closed/);
     } finally {
       await dispose();
     }
@@ -483,7 +501,7 @@ describe("rdb KV backend contract", () => {
   test("行存储对 per-record 布局同构：照样一条记录一行", async () => {
     const { backend, dispose } = await harness();
     try {
-      const unit = await backend.kv!.open({ ...descriptor, layout: "per-record" });
+      const unit = await backend.kv.open({ ...descriptor, layout: "per-record" });
       await unit.putRecord("workspaces", "w-per-record", {
         path: "/tmp/kv-per-record",
         title: "kv-per-record",
@@ -503,7 +521,7 @@ describe("rdb KV backend contract", () => {
   test("任何域都按 (域, 表, 键) 落行，不再按名字白名单拒收", async () => {
     const { backend, dispose } = await harness();
     try {
-      const unit = await backend.kv!.open({
+      const unit = await backend.kv.open({
         name: "goal",
         version: 1,
         tables: ["goals"],
@@ -593,14 +611,11 @@ describe("legacy storages import", () => {
       const records = await backend.storage.listDomainRecords("workspace");
       const listed = records
         .filter((entry) => entry.table === "workspaces")
-        .map((entry) => ({
-          id: entry.key,
-          record: entry.value as { title: string; sessionIds: string[] },
-        }));
+        .map((entry) => ({ id: entry.key, record: recordView(entry.value) }));
       expect(listed.map((entry) => entry.id)).toEqual(["w1"]);
-      expect(listed[0]!.record.title).toBe("w1");
+      expect(listed[0]!.record?.["title"]).toBe("w1");
 
-      expect(listed[0]!.record.sessionIds).toEqual(["s1"]);
+      expect(listed[0]!.record?.["sessionIds"]).toEqual(["s1"]);
       expect(await backend.storage.readDomainGlobal("workspace")).toMatchObject({
         initialized: true,
         workspaceIds: ["w1"],

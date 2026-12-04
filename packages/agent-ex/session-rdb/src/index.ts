@@ -25,7 +25,7 @@ export {
   syncMeteringRanges,
 } from "./data/store/read-view/index.ts";
 export { scanRows, titleOfEventData, toJsonlArtifact } from "./data/store/log/export.ts";
-export { rowToEvent, rowToMeta } from "./data/store/log/rows.ts";
+export { isStoredEvent, rowToEvent, rowToMeta } from "./data/store/log/rows.ts";
 export { eventDimensions } from "./data/event-shape.ts";
 export { SESSION_PERSISTENCE_SQLITE_APPLICATION_ID } from "./data/version.ts";
 export type { StorageRepository } from "./contract/storage-repository.contract.ts";
@@ -43,9 +43,16 @@ export {
   dbErrorOf,
   failureCodeOf,
   sessionStoreError,
+  throwIfCancelled,
   type SessionStoreFailure,
 } from "./data/errors.ts";
-export { parseJsonlArtifact, parseImportZip } from "./admin/import-export/parse.ts";
+export { isRecord, recordOf, recordView } from "./data/record.ts";
+export { parseUsageRange, resolveUsageSince, type UsageRangeKey } from "./data/usage.ts";
+export {
+  MAX_IMPORT_ZIP_BYTES,
+  parseJsonlArtifact,
+  parseImportZip,
+} from "./admin/import-export/parse.ts";
 export { StorageTakeoverDefault } from "./storage/storage-takeover.service.ts";
 export {
   importStorages,

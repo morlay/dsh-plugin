@@ -18,8 +18,6 @@ export class SessionListMetadataProjection implements OnInit {
   onInit(): void {
     const projections = this.projections;
     if (projections === undefined) return;
-    void (projections as unknown as { register(spec: unknown): Promise<unknown> }).register(
-      sessionListMetadataDefinition,
-    );
+    void projections.register(sessionListMetadataDefinition);
   }
 }

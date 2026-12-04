@@ -3,6 +3,7 @@
 //
 // 只装本面 + 最小的槽位宿主（`provideRenderer`），不引上游 client 行：那批产物是浏览器模块工厂，
 // node 侧加载不了。
+import type { ReactNode } from "react";
 import { bootstrapApplication } from "@morlay/zephyr";
 import { provideRenderer, Slots } from "@morlay/zephyr-app/client";
 import { SessionController } from "@morlay/dsh-conversation/contract";
@@ -54,6 +55,42 @@ const localeStub = {
   subscribe: () => () => {},
 };
 
+// 三个子槽的声明表与 root 宿主的注入面：形状照生产（`ui-chat` / `ui-layout` 给的就是这几格）。
+// chat-node 那一格带 `inject`（上游 `ChatNodeInjected`：三个 hook 工厂）——声明里不写它，宿主就编不过。
+const ROOT_CHILDREN = {
+  "conversation.chat.node": {
+    kind: "keyed",
+    scope: "session",
+    inject: {
+      hooks: {
+        turnData: () => unreadFixture("turnData"),
+        disclosure: () => unreadFixture("disclosure"),
+        groupAction: () => unreadFixture("groupAction"),
+      },
+    },
+  },
+  main: { kind: "keyed", scope: "root" },
+  "sidebar.panellist": { kind: "list", scope: "root" },
+} as const;
+
+// root 宿主的注入面：本用例不断言它，给了也不会被调用。
+const rootInjected = (): Record<string, never> => unreadFixture("root 的注入面");
+
+/**
+ * 用例里不该被调用的一处（声明面只要求「在场」，不要求被调用）。
+ * @param what - 哪一处。
+ * @returns 从不返回。
+ * @throws 总是抛：它被调用就是用例写错了。
+ */
+function unreadFixture(what: string): never {
+  throw new Error(`[spec] ${what} 不该被调用`);
+}
+
+/** root 宿主：把声明的子槽渲染出来（声明即授权，不渲染就等于没声明）。 */
+function RootHost(props: { renderSlot(key: string, owner?: unknown): ReactNode }): ReactNode {
+  return props.renderSlot("main");
+}
+
 /** 在场字典：namespace → 已注册的 locale（上游的 ns map 建了就不删，所以摘空之后仍以空集合在场）。 */
 function liveDictionaries(): Record<string, string[]> {
   return Object.fromEntries([...dicts].map(([ns, locales]) => [ns, [...locales].sort()]));
@@ -77,17 +114,9 @@ describe("浏览器半的装配面", () => {
     const slots = app.get(Slots);
     try {
       // 位置由上游声明：这里按生产的 children 表形状先声明出来（`ui-chat` / `ui-layout` 在生产里给）。
-      slots.register(
-        {
-          name: "root",
-          children: {
-            "conversation.chat.node": { kind: "keyed", scope: "session" },
-            main: { kind: "keyed", scope: "root" },
-            "sidebar.panellist": { kind: "list", scope: "root" },
-          },
-        } as never,
-        (() => null) as never,
-      );
+      // 表是按 `SlotMap` 逐格校验的（`kind` / `scope` / 该位置共用的 `inject` 面都在内），
+      // 所以这份替身要真的把那三格写对——`as never` 只是把「哪里不对」这件事藏到运行期。
+      slots.register({ name: "root", inject: rootInjected, children: ROOT_CHILDREN }, RootHost);
       await Promise.resolve();
 
       // 覆盖官方那两条：priority -1（lowest renders，我们这份生效）、locale 与行一致、inject 面在场。

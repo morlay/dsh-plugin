@@ -11,7 +11,7 @@ import { onTestFinished } from "vitest";
 import { asRdbStore } from "@morlay/session-rdb";
 import { checkConsistency, repairDerivations } from "../consistency.ts";
 import { startHarness, type Harness } from "../../__tests__/support/host.ts";
-import { openInitializedSqlite } from "../../__tests__/support/sqlite.ts";
+import { numberOf, openInitializedSqlite } from "../../__tests__/support/sqlite.ts";
 
 const closers: Array<() => Promise<void> | void> = [];
 
@@ -25,11 +25,11 @@ async function start(): Promise<Harness> {
 function withUsage(events: readonly SessionEvent[], totalTokens: number): SessionEvent[] {
   return events.map((event) => {
     if (event.type !== "assistant/message") return event;
-    const raw = event as unknown as { data: Record<string, unknown> };
+    // 判别式收窄之后 `data` 就是它自己的形状：补 `usage` 直接写，不借 `Record` 中转。
     return {
-      ...raw,
+      ...event,
       data: {
-        ...raw.data,
+        ...event.data,
         usage: {
           inputTokens: totalTokens - 1,
           outputTokens: 1,
@@ -38,7 +38,7 @@ function withUsage(events: readonly SessionEvent[], totalTokens: number): Sessio
           totalTokens,
         },
       },
-    } as unknown as SessionEvent;
+    };
   });
 }
 
@@ -74,8 +74,7 @@ async function openBench(harness: Harness): Promise<Bench> {
 }
 
 function scalar(sqlite: DatabaseSync, sql: string): number {
-  const row = sqlite.prepare(sql).get() as { n: number };
-  return Number(row.n);
+  return numberOf(sqlite.prepare(sql).get(), "n");
 }
 
 function kindsOf(report: { issues: ReadonlyArray<{ kind: string }> }): string[] {

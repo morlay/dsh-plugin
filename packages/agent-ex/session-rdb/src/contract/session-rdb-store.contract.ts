@@ -14,8 +14,9 @@ import type {
   SessionRepairValue,
   SessionRowsItem,
   SessionRowsSearchStage,
-} from "../endpoint/session-admin-endpoint.ts";
+} from "./session-admin.contract.ts";
 import type { ConsistencyReport } from "./consistency.contract.ts";
+import type { SessionUsageValue } from "./session-usage.contract.ts";
 import type { SessionRowsFilterArgs } from "./data-shapes.contract.ts";
 
 // 整理数据的三项计数。
@@ -25,14 +26,8 @@ export interface SessionOrganizeReport {
   readonly rebuiltSessions: number;
 }
 
-// 一次用量聚合的原始结果（按天 × 模型分桶 + 按会话行）。
-export interface SessionUsageAggregate {
-  readonly totals: Record<string, number>;
-  readonly subagent: Record<string, number>;
-  readonly human: Record<string, number>;
-  readonly buckets: readonly Record<string, unknown>[];
-  readonly sessions: readonly Record<string, unknown>[];
-}
+// 一次用量聚合的结果——与 wire 面报的是**同一份**数值形状（`SessionUsageValue`），不再各写一份。
+export type SessionUsageAggregate = SessionUsageValue;
 
 // 会话行列表的查询条件：搜索、结构化过滤与分页（与端点请求一一对应）。
 export interface SessionRowsQuery extends SessionRowsFilterArgs {
@@ -198,11 +193,16 @@ export interface SessionRdbStore {
 
 // 能力探测：`sessionPersistence` 的实现不是 RDB 后端时给出**指名**的失败，而不是让调用方读到 `undefined`。
 export function asRdbStore(persistence: unknown): SessionRdbStore {
-  const candidate = persistence as Partial<SessionRdbStore> | undefined;
-  if (candidate === undefined || typeof candidate.readModel !== "function") {
+  if (!hasReadModel(persistence)) {
     throw new Error(
       "本装配的 sessionPersistence 不是 RDB 后端：管理面与行级读需要 @morlay/session-rdb 的存储实现",
     );
   }
-  return candidate as SessionRdbStore;
+  return persistence;
+}
+
+// RDB 后端唯一必需的辨识点：读模型（管理面与行级读都从它取）。用 `in` 收窄，不声明一个形状再断言。
+function hasReadModel(value: unknown): value is SessionRdbStore {
+  if (typeof value !== "object" || value === null) return false;
+  return "readModel" in value && typeof value.readModel === "function";
 }

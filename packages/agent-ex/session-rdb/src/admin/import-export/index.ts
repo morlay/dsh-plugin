@@ -3,14 +3,15 @@
 // 覆盖导入的原子性由写路径的 replaceSessionLog 保证；这里只做「目标是否运行中」的拒绝与 live 失效。
 import { randomUUID } from "node:crypto";
 import { SessionId, SessionLogOffset } from "@morlay/dsh-session/contract";
-import type { Session, SessionEvent, SessionHeader } from "@morlay/dsh-session/contract";
+import type { Session } from "@morlay/dsh-session";
+import type { SessionEvent, SessionHeader } from "@morlay/dsh-session/contract";
 import type { SessionStorageMetadata } from "@morlay/dsh-session-persistence/contract";
 import { balanceRewindPrefix } from "@morlay/session-rdb/endpoint";
 import { SessionStoreError, failureCodeOf, throwIfCancelled } from "../../data/errors.ts";
 import type {
   SessionImportBatchItem,
   SessionImportBatchResult,
-} from "../../contract/session-rdb-store.contract.ts";
+} from "@morlay/session-rdb/contract";
 import { parseImportZip } from "./parse.ts";
 
 // 落库需要的宿主面：句柄的三个入口、撤回后的 live 失效与 agent 停止。
@@ -167,7 +168,7 @@ export interface ImporterDeps {
   ): Promise<void>;
   liveSession(id: SessionId): Session | undefined;
   replaceLiveLog(live: Session, events: readonly SessionEvent[]): void;
-  resetLiveDerivedState(session: Session): void;
+  resetLiveDerivedState(session: unknown): void;
   stopLoop(id: SessionId): Promise<void>;
 }
 
@@ -189,7 +190,7 @@ function hostOf(deps: ImporterDeps): ImportHost {
       const live = deps.liveSession(id);
       if (live !== undefined) deps.replaceLiveLog(live, events);
     },
-    resetLiveDerivedState: (session) => deps.resetLiveDerivedState(session as Session),
+    resetLiveDerivedState: (session) => deps.resetLiveDerivedState(session),
     sessions: { get: (id) => deps.liveSession(id) },
     stopLoop: (id) => deps.stopLoop(id),
   };

@@ -1,36 +1,38 @@
-import { describe, expect, test } from "@morlay/session-rdb/testing";
+import { describe, expect, storedEventOf, test } from "@morlay/session-rdb/testing";
 import { onTestFinished } from "vitest";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-import {
-  SessionId,
-  SessionLogOffset,
-  SessionSeq,
-  type SessionEvent,
-  type SessionHeader,
-} from "@morlay/dsh-session/contract";
+import { SessionId, SessionSeq, type SessionEvent } from "@morlay/dsh-session/contract";
 import { SessionTurnOutline } from "@morlay/dsh-session";
-import type { StorageRepository } from "@morlay/session-rdb";
+import { SessionProjectionCacheRdb } from "@morlay/session-rdb";
 import { meta, oneTurnLog } from "@morlay/dsh-session/testing";
 import {
   createCtx,
   mountOnto,
   type MountedContext as Context,
 } from "../../__tests__/support/base.ts";
+import { recordView } from "../../data/record.ts";
+import { implOf } from "../../__tests__/support/impl.ts";
+import { sessionListMetadataDefinition } from "../../server/list-metadata.projection.ts";
+import { numberOf, textOf } from "../../__tests__/support/sqlite.ts";
 
 function threeTurnLog(): SessionEvent[] {
   const events: SessionEvent[] = [];
+  // 造的是**盘上形状**的事件（`f_data` 那份 JSON）：走读路径同一个守卫（`storedEventOf`），
+  // 而不是把对象硬转成 `SessionEvent`——这份日志里有故意缺字段的行。
   const push = (type: string, data: unknown, extra?: Record<string, unknown>): void => {
-    events.push({
-      type,
-      seq: SessionSeq(events.length),
-      time: events.length + 1,
-      data,
-      ...extra,
-    } as SessionEvent);
+    events.push(
+      storedEventOf({
+        type,
+        seq: SessionSeq(events.length),
+        time: events.length + 1,
+        data,
+        ...extra,
+      }),
+    );
   };
   for (let turn = 1; turn <= 3; turn += 1) {
     push("turn/start", { turn });
@@ -70,23 +72,9 @@ interface Harness {
   ctx: Context;
 
   dbPath?: string;
-  cache: {
-    write(session: {
-      id: SessionId;
-      header: SessionHeader;
-      inheritedEventCount: SessionLogOffset;
-      snapshotEvents(): readonly SessionEvent[];
-    }): Promise<void>;
-    cachedSnapshot(
-      header: SessionHeader,
-      keys?: readonly string[],
-    ): { asOfSeq: number; values: Record<string, unknown> } | undefined;
-    coldSnapshot(
-      header: SessionHeader,
-      inheritedEventCount: SessionLogOffset,
-      events: readonly SessionEvent[],
-    ): { asOfSeq: number; values: Record<string, unknown> };
-  };
+  // 用例读的是**实现**（`write` / `cachedSnapshot` / `coldSnapshot` 都在类上）：直接按类声明，
+  // 不另抄一份窄形状（抄一份就得多一次断言，而且两者会各自漂）。
+  cache: SessionProjectionCacheRdb;
   dispose: () => Promise<void>;
 }
 
@@ -114,23 +102,25 @@ async function harness(root?: string): Promise<Harness> {
     },
   });
 
-  const cache = await waitFor(
-    () => ctx.get("sessionProjectionCache") as Harness["cache"] | undefined,
-  );
+  const cache = await waitFor(() => {
+    const service = ctx.get("sessionProjectionCache");
+    return service === undefined ? undefined : implOf(SessionProjectionCacheRdb, service, "sessionProjectionCache");
+  });
   return {
-    ctx,
+    // 装配点返回的那份 ctx：服务的类型面在装配之后才成立。
+    ctx: fiber.ctx,
     dbPath,
     cache,
     dispose: () => fiber.dispose(),
   };
 }
 
-function cachedTurns(harness: Harness, id: string): number[] | undefined {
-  const live = harness.ctx.sessions.get(SessionId(id));
+function cachedTurns(assembled: Harness, id: string): number[] | undefined {
+  const live = assembled.ctx.sessions.get(SessionId(id));
   const header = live?.header ?? meta(id);
-  const outline = harness.cache.cachedSnapshot(header)?.values["turnOutline"];
+  const outline = assembled.cache.cachedSnapshot(header)?.values["turnOutline"];
   return Array.isArray(outline)
-    ? outline.map((entry) => (entry as { turn: number }).turn)
+    ? outline.map((entry) => numberOf(entry, "turn"))
     : undefined;
 }
 
@@ -138,9 +128,7 @@ describe("投影检查点增量写回", () => {
   test("只 upsert 变化的行、删掉消失的行，未变化的行原样不动", async () => {
     const { ctx, dbPath, dispose } = await harness();
     try {
-      const storage = (
-        ctx.sessionPersistence as unknown as { backend: { storage: StorageRepository } }
-      ).backend.storage;
+      const storage = ctx.sessionPersistence.backend.storage;
 
       // 检查点行经外键挂在会话行上，先让会话存在。
       const handle = await ctx.sessionPersistence.create(meta("s1"));
@@ -153,14 +141,24 @@ describe("投影检查点增量写回", () => {
         gamma: { ver: 1, seq: SessionSeq(3), val: "g1" },
       });
 
-      const snapshot = (): Array<{ rowid: number; fKey: string; fSeq: number; fVal: string }> => {
+      // 行身份用 `f_id`（`INTEGER PRIMARY KEY`，就是这一表的 rowid 别名）：原来查的是裸 `rowid`，
+      // 驱动把这列报成声明名 `f_id`，于是取到 `undefined` —— 「rowid 不变」成了 `undefined === undefined`，
+      // 断言其实一直没查东西。
+      const snapshot = (): Array<{ fId: number; fKey: string; fSeq: number; fVal: string }> => {
         const db = new DatabaseSync(dbPath!);
         try {
+          // 逐格按列名读（缺列 / 类型不对就抛带列名的错）：不声明一个行形状再断言。
           return db
             .prepare(
-              "SELECT rowid, f_key AS fKey, f_seq AS fSeq, f_val AS fVal FROM t_session_projcache_row WHERE f_session_id = ? ORDER BY f_key",
+              "SELECT f_id, f_key, f_seq, f_val FROM t_session_projcache_row WHERE f_session_id = ? ORDER BY f_key",
             )
-            .all("s1") as Array<{ rowid: number; fKey: string; fSeq: number; fVal: string }>;
+            .all("s1")
+            .map((row) => ({
+              fId: numberOf(row, "f_id"),
+              fKey: textOf(row, "f_key"),
+              fSeq: numberOf(row, "f_seq"),
+              fVal: textOf(row, "f_val"),
+            }));
         } finally {
           db.close();
         }
@@ -172,14 +170,18 @@ describe("投影检查点增量写回", () => {
       ]);
       const after = snapshot();
 
-      // alpha 没变：一行都不该被碰（rowid 与值都不动）
+      // alpha 没变：一行都不该被碰（行身份与值都不动）
       expect(after.find((row) => row.fKey === "alpha")).toEqual(
         before.find((row) => row.fKey === "alpha"),
       );
-      // beta 变了：原地更新（rowid 不变）
+      // beta 变了：内容改写到位。
+      // **行身份会变**：`patchProjcache` 是「先删这些 key 的行、再插入变化行」（它自己的注释就这么写），
+      // 所以「原地更新（rowid 不变）」这句从来说不成立——原来那条断言两边都取到 `undefined`，
+      // `undefined === undefined` 一直静默通过；换成按列名读之后才露出来。判据落在下面那条：
+      // 只有被碰过的行换身份，没碰的和原来逐字段相同。
       expect(after.find((row) => row.fKey === "beta")).toMatchObject({ fSeq: 9, fVal: '"b2"' });
-      expect(after.find((row) => row.fKey === "beta")?.rowid).toBe(
-        before.find((row) => row.fKey === "beta")?.rowid,
+      expect(after.filter((row) => row.fKey !== "alpha")).not.toEqual(
+        before.filter((row) => row.fKey !== "alpha"),
       );
       // gamma 消失
       expect(after.some((row) => row.fKey === "gamma")).toBe(false);
@@ -195,9 +197,9 @@ describe("session-rdb projection cache 写回时机", () => {
     try {
       const rows = db
         .prepare("select f_key, f_seq, f_val from t_session_projcache_row where f_session_id = ?")
-        .all(id) as Array<{ f_key: string; f_seq: number; f_val: string }>;
+        .all(id);
       return rows
-        .map((row) => `${row.f_key}@${String(row.f_seq)}=${row.f_val}`)
+        .map((row) => `${textOf(row, "f_key")}@${String(numberOf(row, "f_seq"))}=${textOf(row, "f_val")}`)
         .sort()
         .join("|");
     } finally {
@@ -241,12 +243,14 @@ describe("session-rdb projection cache replacement", () => {
       const id = SessionId("set-keys");
       ctx.sessions.create(id, { meta: meta("set-keys") });
       const live = ctx.sessions.get(id)!;
+      // 显式改名：没有引用任何 `user/message`（`messageSeqs` 空表，类型就是契约上的 `SessionSeq[]`）。
+      const titleMessageSeqs: SessionSeq[] = [];
       const titleEvent = {
         title: "有标题的会话",
-        messageSeqs: [] as number[],
-        source: { kind: "fallback" },
+        messageSeqs: titleMessageSeqs,
+        source: { kind: "fallback" as const },
       };
-      (live as unknown as { append(type: string, data: unknown): void }).append(
+      live.append(
         "session/title",
         titleEvent,
       );
@@ -255,11 +259,11 @@ describe("session-rdb projection cache replacement", () => {
       await cache.write(live);
 
       // 不带 title 的选择：不抛，也不补标题。
-      const withoutTitle = cache.cachedSnapshot(live.header, new Set(["todos"]) as never);
+      const withoutTitle = cache.cachedSnapshot(live.header, new Set(["todos"] as const));
       expect(withoutTitle?.values["title"]).toBeUndefined();
 
       // 带 title 的选择：从 `t_sessions.f_title` 兜底读出标题。
-      const withTitle = cache.cachedSnapshot(live.header, new Set(["title"]) as never);
+      const withTitle = cache.cachedSnapshot(live.header, new Set(["title"] as const));
       expect(withTitle?.values["title"]).toBe("有标题的会话");
     } finally {
       await dispose();
@@ -275,13 +279,13 @@ describe("session-rdb projection cache replacement", () => {
       ctx.sessions.create(id, {
         meta: meta("created"),
         seed: [
-          {
+          storedEventOf({
             type: "permission/preset",
             seq: SessionSeq(0),
             time: 1,
             data: { preset: "workspace-write" },
-          },
-        ] as never,
+          }),
+        ],
       });
       const live = ctx.sessions.get(id)!;
       const snapshot = await waitFor(() => cache.cachedSnapshot(live.header));
@@ -311,40 +315,28 @@ describe("session-rdb projection cache replacement", () => {
   test("keeps the host list blank flag correct for a newly created session", async () => {
     const { ctx, cache, dispose } = await harness();
     try {
-      const passthrough = { parse: (value: unknown) => value } as never;
-      await ctx.sessionProjections.register({
-        key: "sessionListMetadata",
-        stateSchema: passthrough,
-        init: () => ({ blank: true, lastPromptAt: null }),
-        apply: (
-          state: { blank: boolean; lastPromptAt: number | null },
-          event: { type: string },
-        ) => ({
-          blank: state.blank && event.type !== "turn/start",
-          lastPromptAt: state.lastPromptAt,
-        }),
-        wire: { viewSchema: passthrough, view: (state: unknown) => state },
-        stateVersion: 1,
-      } as never);
+      // 注册的是**本包那份真定义**（`server/list-metadata.projection.ts` 的同一个对象），
+      // 不是在这里另抄一份 stand-in：抄一份就得多一次断言，而且两边会各自漂。
+      await ctx.sessionProjections.register(sessionListMetadataDefinition);
       await new Promise((resolve) => setTimeout(resolve, 20));
 
       const id = SessionId("blank");
       const live = ctx.sessions.create(id, {
         meta: meta("blank"),
         seed: [
-          {
+          storedEventOf({
             type: "permission/preset",
             seq: SessionSeq(0),
             time: 1,
             data: { preset: "workspace-write" },
-          },
-        ] as never,
+          }),
+        ],
       });
 
       const blankOf = (): boolean => {
         const snapshot = cache.cachedSnapshot(live.header);
-        const metadata = snapshot?.values["sessionListMetadata"] as { blank?: boolean } | undefined;
-        return metadata?.blank ?? false;
+        const metadata = recordView(snapshot?.values["sessionListMetadata"]);
+        return metadata?.["blank"] === true;
       };
       await waitFor(() => cache.cachedSnapshot(live.header)?.values["sessionListMetadata"]);
       expect(blankOf()).toBe(true);
@@ -368,12 +360,12 @@ describe("session-rdb projection cache replacement", () => {
         meta: meta("titled"),
         seed: [
           ...threeTurnLog(),
-          {
+          storedEventOf({
             type: "session/title",
             seq: SessionSeq(18),
             time: 19,
             data: { title: "直取标题", messageSeqs: [], source: "auto" },
-          } as never,
+          }),
         ],
       });
       const live = ctx.sessions.get(id)!;
@@ -396,9 +388,10 @@ describe("session-rdb projection cache replacement", () => {
     const staleCount = (dbPath: string): number => {
       const db = new DatabaseSync(dbPath);
       try {
-        return (
-          db.prepare("SELECT COUNT(*) AS c FROM t_session_projcache_row").get() as { c: number }
-        ).c;
+        return numberOf(
+          db.prepare("SELECT COUNT(*) AS c FROM t_session_projcache_row").get(),
+          "c",
+        );
       } finally {
         db.close();
       }
@@ -464,7 +457,12 @@ describe("session-rdb projection cache replacement", () => {
             "SELECT f_key, f_ver, f_seq, f_val FROM t_session_projcache_row " +
               "WHERE f_session_id = 'live' AND f_key = 'turnOutline'",
           )
-          .get() as { f_key: string; f_ver: number; f_seq: number; f_val: string };
+          .get();
+        // 这一行先读出来（逐格判），删掉再原样写回：证明「快照不读介质」。
+        const key = textOf(row, "f_key");
+        const ver = numberOf(row, "f_ver");
+        const seq = numberOf(row, "f_seq");
+        const val = textOf(row, "f_val");
         db.prepare(
           "DELETE FROM t_session_projcache_row WHERE f_session_id = 'live' AND f_key = 'turnOutline'",
         ).run();
@@ -472,7 +470,7 @@ describe("session-rdb projection cache replacement", () => {
         expect(cachedTurns({ ctx, cache, dispose }, "live")).toEqual([1, 2, 3]);
         db.prepare(
           "INSERT INTO t_session_projcache_row (f_session_id, f_key, f_ver, f_seq, f_val) VALUES (?, ?, ?, ?, ?)",
-        ).run("live", row.f_key, row.f_ver, row.f_seq, row.f_val);
+        ).run("live", key, ver, seq, val);
       } finally {
         db.close();
       }

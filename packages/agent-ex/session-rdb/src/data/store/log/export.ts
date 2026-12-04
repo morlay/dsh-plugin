@@ -1,8 +1,10 @@
 import type { SessionEvent, SessionHeader } from "@morlay/dsh-session/contract";
-import type { SessionFormatEvent, SessionFormatHeader } from "@morlay/dsh-session/contract";
-import { sessionFormatCatalog } from "@morlay/dsh-session/contract";
+import { sessionFormatCatalog } from "@morlay/dsh-session";
 import type { EventRow } from "../../backend.ts";
+import { recordView } from "../../record.ts";
+import { isFormatEvent, isFormatHeader } from "./format-shapes.ts";
 import { rowToEvent } from "./rows.ts";
+
 
 export function scanRows(
   rows: readonly EventRow[],
@@ -12,9 +14,10 @@ export function scanRows(
   // 倒序只为找到这个边界，先按行类型筛（绝大多数行直接跳过），再解析候选行确认它本身可读。
   let lastTurnEnd = -1;
   for (let i = rows.length - 1; i >= 0; i--) {
-    if (rows[i]?.fType !== "turn/end") continue;
+    const row = rows[i];
+    if (row === undefined || row.fType !== "turn/end") continue;
     try {
-      rowToEvent(rows[i] as EventRow);
+      rowToEvent(row);
       lastTurnEnd = i;
       break;
     } catch {
@@ -24,14 +27,14 @@ export function scanRows(
 
   const preserved: SessionEvent[] = [];
   for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    if (row === undefined) break;
     let event: SessionEvent;
     try {
-      event = rowToEvent(rows[i] as EventRow);
+      event = rowToEvent(row);
     } catch {
       if (i <= lastTurnEnd)
-        throw new Error(
-          `corrupt session log: unparsable committed event at seq ${rows[i]?.fSequence}`,
-        );
+        throw new Error(`corrupt session log: unparsable committed event at seq ${row.fSequence}`);
       break;
     }
     if (event.seq !== base + i) {
@@ -54,28 +57,26 @@ export function toJsonlArtifact(
   inheritedEventCount: number,
   events: readonly SessionEvent[],
 ): string {
-  const header = sessionFormatCatalog.encodeCurrentHeader(
-    {
-      ...meta,
-      delegationDepth: meta.delegationDepth ?? 0,
-    } as unknown as SessionFormatHeader,
-    inheritedEventCount,
-  );
+  const candidate = { ...meta, delegationDepth: meta.delegationDepth ?? 0 };
+  if (!isFormatHeader(candidate)) {
+    throw new Error(`session-rdb: 会话 ${String(meta.id)} 的 header 不是导出格式`);
+  }
+  const header = sessionFormatCatalog.encodeCurrentHeader(candidate, inheritedEventCount);
   const lines = [JSON.stringify(header)];
   for (const event of events) {
-    lines.push(
-      JSON.stringify(
-        sessionFormatCatalog.encodeCurrentEvent(event as unknown as SessionFormatEvent),
-      ),
-    );
+    if (!isFormatEvent(event)) {
+      throw new Error(`session-rdb: 事件 seq ${String(event.seq)} 不是导出格式`);
+    }
+    lines.push(JSON.stringify(sessionFormatCatalog.encodeCurrentEvent(event)));
   }
   return lines.join("\n");
 }
 
 export function titleOfEventData(data: string): string | undefined {
   try {
-    const value = JSON.parse(data) as { data?: { title?: unknown }; title?: unknown };
-    const title = value.data?.title ?? value.title;
+    const value = recordView(JSON.parse(data));
+    if (value === undefined) return undefined;
+    const title = recordView(value["data"])?.["title"] ?? value["title"];
     return typeof title === "string" ? title : undefined;
   } catch {
     return undefined;

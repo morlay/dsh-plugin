@@ -4,11 +4,13 @@ import { join } from "node:path";
 import { SessionId, type SessionEvent } from "@morlay/dsh-session/contract";
 import { SessionPersistence } from "@morlay/dsh-session-persistence";
 import { meta, oneTurnLogStepFirst } from "@morlay/dsh-session/testing";
-import { asRdbStore, SessionPersistenceRdb } from "@morlay/session-rdb";
+import { asRdbStore } from "@morlay/session-rdb";
 import { describe, expect, test } from "@morlay/session-rdb/testing";
 import { onTestFinished } from "vitest";
 import { startHarness, type Harness } from "../../__tests__/support/host.ts";
-import { openInitializedSqlite } from "../../__tests__/support/sqlite.ts";
+import { rdbOf } from "../../__tests__/support/impl.ts";
+import { numberOf, openInitializedSqlite } from "../../__tests__/support/sqlite.ts";
+import { recordView } from "../../data/record.ts";
 
 async function start(): Promise<Harness> {
   const harness = await startHarness();
@@ -26,11 +28,11 @@ async function seed(harness: Harness, id: string, cwd?: string): Promise<void> {
 function withUsage(events: readonly SessionEvent[], totalTokens: number): SessionEvent[] {
   return events.map((event) => {
     if (event.type !== "assistant/message") return event;
-    const raw = event as unknown as { data: Record<string, unknown> };
+    // 只给这一支补 `usage`：判别式收窄之后 `data` 就是它自己的形状，不必借 `Record` 中转。
     return {
-      ...raw,
+      ...event,
       data: {
-        ...raw.data,
+        ...event.data,
         usage: {
           inputTokens: totalTokens - 1,
           outputTokens: 1,
@@ -39,7 +41,7 @@ function withUsage(events: readonly SessionEvent[], totalTokens: number): Sessio
           totalTokens,
         },
       },
-    } as unknown as SessionEvent;
+    };
   });
 }
 
@@ -57,8 +59,7 @@ async function openSqlite(harness: Harness) {
 }
 
 function countRows(sqlite: { prepare(sql: string): { get(): unknown } }, table: string): number {
-  const row = sqlite.prepare("SELECT COUNT(*) AS n FROM " + table).get() as { n: number };
-  return Number(row.n);
+  return numberOf(sqlite.prepare("SELECT COUNT(*) AS n FROM " + table).get(), "n");
 }
 
 describe("管理面", () => {
@@ -78,7 +79,7 @@ describe("管理面", () => {
     const harness = await start();
     const persistence = asRdbStore(harness.app.get(SessionPersistence));
     const session = harness.sessionStore.create(SessionId("busy"), { meta: { cwd: "/work" } });
-    session.append("turn/start", { turn: 1 } as never);
+    session.append("turn/start", { turn: 1 });
     // 句柄就位、事件落库，但句柄还开着：这就是「运行中」。
     await harness.sessionStore.flush(session);
 
@@ -113,7 +114,7 @@ describe("管理面", () => {
 
   test("删除会话报出派生状态的重算结果（统计行与用量引用标记两步都完成）", async () => {
     const harness = await start();
-    const store = harness.app.get(SessionPersistence) as unknown as SessionPersistenceRdb;
+    const store = rdbOf(harness.app);
     await seedMeasured(harness, "deletable");
     // 删除只允许归档过的会话：这一层没有归档服务，直接打标记。
     const sqlite = await openSqlite(harness);
@@ -135,13 +136,13 @@ describe("管理面", () => {
 
   test("bulkDelete 逐条结算（已归档 / 运行中 / 未归档 / 不存在各自有码），并把成功删除的统计重算", async () => {
     const harness = await start();
-    const store = harness.app.get(SessionPersistence) as unknown as SessionPersistenceRdb;
+    const store = rdbOf(harness.app);
     await seedMeasured(harness, "bulk-a", 100);
     await seedMeasured(harness, "bulk-b", 200);
     await seed(harness, "bulk-unarchived");
     // 运行中：写句柄还开着（flush 之后库里已有行，但句柄没关）。
     const live = harness.sessionStore.create(SessionId("bulk-live"), { meta: { cwd: "/work" } });
-    live.append("turn/start", { turn: 1 } as never);
+    live.append("turn/start", { turn: 1 });
     await harness.sessionStore.flush(live);
 
     const sqlite = await openSqlite(harness);
@@ -176,12 +177,12 @@ describe("管理面", () => {
     // 统计行跟着删除清掉；用量引用标记重算后不再计入总览（上面已经断言）。
     const check = await openSqlite(harness);
     try {
-      const row = check
+      const counted = check
         .prepare(
           "SELECT COUNT(*) AS n FROM t_session_counts WHERE f_session_id IN ('bulk-a', 'bulk-b')",
         )
-        .get() as { n: number };
-      expect(Number(row.n)).toBe(0);
+        .get();
+      expect(numberOf(counted, "n")).toBe(0);
     } finally {
       check.close();
     }
@@ -218,8 +219,8 @@ describe("管理面", () => {
       meta: { cwd: "/work" },
     });
     // 写句柄要等一次库读才建好：这两条先落在 live 路由的缓冲里（此刻没有句柄可 flush）。
-    session.append("turn/start", { turn: 1 } as never);
-    session.append("turn/end", { turn: 1, reason: { kind: "completed" } } as never);
+    session.append("turn/start", { turn: 1 });
+    session.append("turn/end", { turn: 1, reason: { kind: "completed" as const } });
 
     await persistence.flush();
 
@@ -241,8 +242,9 @@ describe("管理面", () => {
     const failure = await persistence.flush().catch((error: unknown) => error);
 
     expect(failure).toMatchObject({ code: "SESSION_FLUSH_FAILED" });
-    const causes = (failure as { cause?: unknown }).cause;
+    const causes = recordView(failure)?.["cause"];
     expect(causes).toBeInstanceOf(AggregateError);
-    expect((causes as AggregateError).errors.map(String).join("\n")).toMatch(/different cwd/);
+    const reasons = causes instanceof AggregateError ? causes.errors.map(String).join("\n") : "";
+    expect(reasons).toMatch(/different cwd/);
   });
 });

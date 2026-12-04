@@ -45,20 +45,18 @@ export function useActionFeedback(describeFailure: (error: unknown) => string): 
       setNotice(null);
       setFailure(null);
       setBusy(true);
-      void action
-        .then(
-          () => {
-            if (options.success !== undefined) setNotice(options.success);
-            options.onSuccess?.();
-          },
-          (error: unknown) => {
-            setFailure(describeFailure(error));
-          },
-        )
-        .finally(() => {
+      void (async () => {
+        try {
+          await action;
+          if (options.success !== undefined) setNotice(options.success);
+          options.onSuccess?.();
+        } catch (error: unknown) {
+          setFailure(describeFailure(error));
+        } finally {
           setBusy(false);
           options.onSettled?.();
-        });
+        }
+      })();
     },
     [describeFailure],
   );

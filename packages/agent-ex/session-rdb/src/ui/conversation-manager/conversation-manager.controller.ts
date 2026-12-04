@@ -14,10 +14,21 @@ import type {
   SessionImportManyValue,
   SessionRowsItem,
   SessionRowsRequest,
+  SessionRowsSearchStage,
   SessionUsageRange,
   SessionUsageValue,
 } from "@morlay/session-rdb/endpoint";
-import { SessionAdminEndpointClient } from "./session-admin-endpoint.client.ts";
+import { SessionAdminEndpointClient } from "./session-admin.endpoint.client.ts";
+import {
+  bulkDeleteValueOf,
+  exportManyValueOf,
+  exportValueOf,
+  importManyValueOf,
+  importValueOf,
+  recordView,
+  rowsItemsOf,
+  usageValueOf,
+} from "../shape.ts";
 
 // 一行会话（页面用的视图形状）：标题已兜底、工作区已摊平。
 export interface ConversationManagerRow {
@@ -34,6 +45,8 @@ export interface ConversationManagerRowsPage {
   readonly total: number;
   readonly page: number;
   readonly pageSize: number;
+  // 搜索实际走的段（宿主回报）：前缀没命中才退全文，页面据此标注。
+  readonly searchStage?: SessionRowsSearchStage | undefined;
 }
 
 // 导入的阶段：读文件（浏览器侧编码成 base64）→ 写会话（宿主侧新建会话）。
@@ -92,22 +105,44 @@ export class ConversationManagerRequestError extends Error {
   }
 }
 
-// wire 的结果封装：`ok: false` 时页面按 `code` 选文案。
-interface WireOutcome<T> {
-  readonly ok?: boolean;
-  readonly value?: T;
-  readonly error?: { readonly code?: string; readonly message?: string };
-}
-
-// 解开一次 unary 结果：失败折成带 code 的错误。
-function unwrap<T>(outcome: unknown): T {
-  const wire = outcome as WireOutcome<T> | undefined;
+// 解开一次 unary 结果（`{ ok, value, error }`，wire 上是 JSON）：失败折成带 code 的错误；
+// 成功时把 `value` **原样**交回——各动作再用 `ui/shape.ts` 的校验器按自己的类型收窄，不在这里断言。
+function unwrapValue(outcome: unknown): unknown {
+  const wire = recordView(outcome);
   if (wire === undefined)
     throw new ConversationManagerRequestError("sessionAdmin 未接通", undefined);
-  if (wire.ok === false) {
-    throw new ConversationManagerRequestError(wire.error?.message ?? "请求失败", wire.error?.code);
+  if (wire["ok"] === false) {
+    const error = recordView(wire["error"]);
+    const message = error?.["message"];
+    const code = error?.["code"];
+    throw new ConversationManagerRequestError(
+      typeof message === "string" ? message : "请求失败",
+      typeof code === "string" ? code : undefined,
+    );
   }
-  return wire.value as T;
+  return wire["value"];
+}
+
+// 校验器判不过就是「响应不可用」：不把半份数据交给页面。
+function unusable(what: string): never {
+  throw new ConversationManagerRequestError(`${what}响应不可用`, undefined);
+}
+
+// 会话列表的一页：行与分页四格都要真（行逐条判，不合格整页不算）。
+function rowsPageOf(value: unknown): ConversationManagerRowsPage {
+  const record = recordView(value);
+  if (record === undefined) return unusable("会话列表");
+  const items = rowsItemsOf(record["items"]);
+  const total = record["total"];
+  const page = record["page"];
+  const pageSize = record["pageSize"];
+  if (items === undefined || typeof total !== "number") return unusable("会话列表");
+  if (typeof page !== "number" || typeof pageSize !== "number") return unusable("会话列表");
+  const stage = record["searchStage"];
+  if (stage !== undefined && stage !== "prefix" && stage !== "contains" && stage !== "none") {
+    return unusable("会话列表");
+  }
+  return { items, total, page, pageSize, ...(stage === undefined ? {} : { searchStage: stage }) };
 }
 
 // 批量导出时收 id 的一页大小：与端点的 pageSize 上限同一个数。
@@ -117,12 +152,13 @@ const EXPORT_PAGE_SIZE = 200;
 async function zipBase64(file: File): Promise<string> {
   const dataUrl = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
-    reader.onload = () => {
+    // 用事件面而不是 `onload` / `onerror` 两个属性：一次性监听器读完自己摘掉，不留在 reader 上。
+    reader.addEventListener("load", () => {
       resolve(typeof reader.result === "string" ? reader.result : "");
-    };
-    reader.onerror = () => {
+    });
+    reader.addEventListener("error", () => {
       reject(reader.error ?? new Error("failed to read the selected file"));
-    };
+    });
     reader.readAsDataURL(file);
   });
   const comma = dataUrl.indexOf(",");
@@ -180,32 +216,25 @@ export class ConversationManagerController {
   };
 
   private async listRows(query: SessionRowsRequest): Promise<ConversationManagerRowsPage> {
-    const value = unwrap<ConversationManagerRowsPage>(await this.endpoint.rows(query));
-    if (!Array.isArray(value.items) || typeof value.total !== "number") {
-      throw new ConversationManagerRequestError("会话列表响应不可用", undefined);
-    }
-    return value;
+    return rowsPageOf(unwrapValue(await this.endpoint.rows(query)));
   }
 
   private async remove(sessionId: string): Promise<void> {
-    unwrap(await this.endpoint.delete({ sessionId }));
+    unwrapValue(await this.endpoint.delete({ sessionId }));
     await this.refresh();
   }
 
   // 批量删除：整批一次请求，结果逐条交回（失败的项带码）；动作成功后重拉列表。
   private async bulkDelete(sessionIds: readonly string[]): Promise<SessionBulkDeleteValue> {
-    const value = unwrap<SessionBulkDeleteValue>(await this.endpoint.bulkDelete({ sessionIds }));
-    if (!Array.isArray(value.items)) {
-      throw new ConversationManagerRequestError("批量删除响应不可用", undefined);
-    }
+    const value = bulkDeleteValueOf(unwrapValue(await this.endpoint.bulkDelete({ sessionIds })));
+    if (value === undefined) return unusable("批量删除");
     await this.refresh();
     return value;
   }
 
   private async exportZip(sessionId: string): Promise<void> {
-    const value = unwrap<{ filename: string; zip: string }>(
-      await this.endpoint.export({ sessionId }),
-    );
+    const value = exportValueOf(unwrapValue(await this.endpoint.export({ sessionId })));
+    if (value === undefined) return unusable("会话导出");
     downloadBlob(zipBlob(value.zip), value.filename);
   }
 
@@ -213,10 +242,8 @@ export class ConversationManagerController {
   private async exportFiltered(query: SessionRowsRequest): Promise<SessionExportManyValue> {
     const sessionIds = await this.filteredIds(query);
     if (sessionIds.length === 0) return { items: [] };
-    const value = unwrap<SessionExportManyValue>(await this.endpoint.exportMany({ sessionIds }));
-    if (!Array.isArray(value.items)) {
-      throw new ConversationManagerRequestError("批量导出响应不可用", undefined);
-    }
+    const value = exportManyValueOf(unwrapValue(await this.endpoint.exportMany({ sessionIds })));
+    if (value === undefined) return unusable("批量导出");
     for (const item of value.items) {
       // 失败条只有码：页面按整批提示聚合成一句话，不逐条弹。
       if (!item.ok || item.zip === undefined || item.filename === undefined) continue;
@@ -229,12 +256,9 @@ export class ConversationManagerController {
   private async filteredIds(query: SessionRowsRequest): Promise<string[]> {
     const ids: string[] = [];
     for (let page = 1; ; page += 1) {
-      const value = unwrap<ConversationManagerRowsPage>(
-        await this.endpoint.rows({ ...query, page, pageSize: EXPORT_PAGE_SIZE }),
+      const value = rowsPageOf(
+        unwrapValue(await this.endpoint.rows({ ...query, page, pageSize: EXPORT_PAGE_SIZE })),
       );
-      if (!Array.isArray(value.items)) {
-        throw new ConversationManagerRequestError("会话列表响应不可用", undefined);
-      }
       for (const item of value.items) ids.push(item.sessionId);
       if (value.items.length === 0 || ids.length >= value.total) return ids;
     }
@@ -246,10 +270,13 @@ export class ConversationManagerController {
     try {
       await action();
     } catch (error: unknown) {
-      const rpc = (error as { rpcError?: { code?: string; message?: string } } | null)?.rpcError;
-      if (rpc?.code === "session/not-found") {
+      // 跨域错误的失败面（`rpcError`）是 wire 上的 JSON：按记录读两格，不声明一个形状再断言。
+      const rpc = recordView(recordView(error)?.["rpcError"]);
+      const code = rpc?.["code"];
+      if (code === "session/not-found") {
+        const message = rpc?.["message"];
         throw new ConversationManagerRequestError(
-          rpc.message ?? "session not found",
+          typeof message === "string" ? message : "session not found",
           "SESSION_NOT_FOUND",
         );
       }
@@ -271,10 +298,8 @@ export class ConversationManagerController {
     if (options.signal?.aborted === true) abort();
     try {
       const zips = await Promise.all(files.map((file) => zipBase64(file)));
-      const value = unwrap<SessionImportManyValue>(await this.endpoint.importMany({ zips, jobId }));
-      if (!Array.isArray(value.items)) {
-        throw new ConversationManagerRequestError("批量导入响应不可用", undefined);
-      }
+      const value = importManyValueOf(unwrapValue(await this.endpoint.importMany({ zips, jobId })));
+      if (value === undefined) return unusable("批量导入");
       await this.refresh();
       return value;
     } finally {
@@ -298,7 +323,8 @@ export class ConversationManagerController {
       options.onStage?.("reading");
       const zip = await zipBase64(file);
       options.onStage?.("committing");
-      const value = unwrap<{ sessionId: string }>(await this.endpoint.import({ zip, jobId }));
+      const value = importValueOf(unwrapValue(await this.endpoint.import({ zip, jobId })));
+      if (value === undefined) return unusable("会话导入");
       await this.refresh();
       return value.sessionId;
     } finally {
@@ -307,14 +333,8 @@ export class ConversationManagerController {
   }
 
   private async loadUsage(range: SessionUsageRange): Promise<SessionUsageValue> {
-    const value = unwrap<SessionUsageValue>(await this.endpoint.usage({ range }));
-    if (
-      value.totals === undefined ||
-      !Array.isArray(value.buckets) ||
-      !Array.isArray(value.sessions)
-    ) {
-      throw new ConversationManagerRequestError("用量统计响应不可用", undefined);
-    }
+    const value = usageValueOf(unwrapValue(await this.endpoint.usage({ range })));
+    if (value === undefined) return unusable("用量统计");
     return value;
   }
 

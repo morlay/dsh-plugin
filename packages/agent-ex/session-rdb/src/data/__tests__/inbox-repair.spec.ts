@@ -1,11 +1,11 @@
-import { describe, expect, test } from "@morlay/session-rdb/testing";
+import { dataFieldOf, describe, expect, storedEventOf, test } from "@morlay/session-rdb/testing";
 
 import { SessionId, SessionSeq, type SessionEvent } from "@morlay/dsh-session/contract";
-import { SessionPersistenceRdb as SessionPersistenceSqlite } from "@morlay/session-rdb";
+import { persistenceOf } from "../../__tests__/support/impl.ts";
 import { meta } from "@morlay/dsh-session/testing";
 import { orphanInboxSpliceSeqs, repairOrphanInboxSplices } from "@morlay/session-rdb";
 import { createCtx, mountOnto } from "../../__tests__/support/base.ts";
-import { MessageId, createUserMessage } from "@morlay/dsh-agent/contract";
+import { MessageId, createUserMessage } from "@deepseek-ai/dsh-llm";
 
 function splice(
   seq: number,
@@ -70,22 +70,16 @@ describe("orphanInboxSpliceSeqs", () => {
     repairOrphanInboxSplices(events);
     expect(orphanInboxSpliceSeqs(events).size).toBe(0);
 
-    const fixed = events[0] as unknown as {
-      data: { target: string; start: number; removedCount: number; inserted: unknown[] };
-    };
-    expect(fixed.data.target).toBe("next-turn");
-    expect(fixed.data.start).toBe(0);
-    expect(fixed.data.removedCount).toBe(0);
-    expect(fixed.data.inserted).toEqual([]);
-    const fixed1 = events[1] as unknown as {
-      data: { target: string; start: number; removedCount: number };
-    };
-    expect(fixed1.data.target).toBe("next-turn");
-    expect(fixed1.data.removedCount).toBe(0);
+    // 修复后的那几格：按字段名读（读的是归一/修复**之后**的运行期值，不假定类型标签）。
+    expect(dataFieldOf(events[0]!, "target")).toBe("next-turn");
+    expect(dataFieldOf(events[0]!, "start")).toBe(0);
+    expect(dataFieldOf(events[0]!, "removedCount")).toBe(0);
+    expect(dataFieldOf(events[0]!, "inserted")).toEqual([]);
+    expect(dataFieldOf(events[1]!, "target")).toBe("next-turn");
+    expect(dataFieldOf(events[1]!, "removedCount")).toBe(0);
 
-    const kept = events[2] as unknown as { data: { start: number; inserted: unknown[] } };
-    expect(kept.data.start).toBe(0);
-    expect(kept.data.inserted).toHaveLength(1);
+    expect(dataFieldOf(events[2]!, "start")).toBe(0);
+    expect(dataFieldOf(events[2]!, "inserted")).toHaveLength(1);
   });
 
   test("flags a duplicate id across pending lists", () => {
@@ -100,7 +94,7 @@ describe("orphanInboxSpliceSeqs", () => {
 async function harness() {
   const ctx = createCtx();
   const fiber = await mountOnto(ctx, { config: { type: "sqlite", path: ":memory:" } });
-  const persistence = ctx.sessionPersistence as unknown as SessionPersistenceSqlite;
+  const persistence = persistenceOf(ctx.sessionPersistence);
   return { ctx, persistence, dispose: () => fiber.dispose() };
 }
 
@@ -178,12 +172,15 @@ describe("loadStored repairs orphan inbox splices", () => {
       expect(orphanInboxSpliceSeqs(events).size).toBe(0);
 
       const raw = await persistence.backend.reads.getEventRows(SessionId("bad"));
-      const rawEvents = raw.map((row) => ({
-        type: row.fType,
-        seq: row.fSequence,
-        time: row.fCreatedAt,
-        data: JSON.parse(row.fData),
-      })) as SessionEvent[];
+      // 盘上那一行的形状：走读路径同一个守卫（`storedEventOf`），不把对象硬转成事件。
+      const rawEvents = raw.map((row) =>
+        storedEventOf({
+          type: row.fType,
+          seq: row.fSequence,
+          time: row.fCreatedAt,
+          data: JSON.parse(row.fData),
+        }),
+      );
       expect(orphanInboxSpliceSeqs(rawEvents).size).toBeGreaterThan(0);
     } finally {
       await dispose();

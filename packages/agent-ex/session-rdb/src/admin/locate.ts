@@ -13,13 +13,13 @@ import {
   type Condition,
   type Database,
 } from "@morlay/zephyr-rdb";
-import { extractSessionEventText } from "@morlay/dsh-session/contract";
+import { extractSessionEventText } from "@morlay/dsh-session";
 import { events, sessionEvents } from "../data/entities/index.ts";
 import { SessionStoreError } from "../data/errors.ts";
 import { rowToEvent } from "../data/store/log/rows.ts";
 import type { EventRow, SessionRow } from "../data/backend.ts";
-import type { SessionEventLocatorQuery } from "../contract/session-rdb-store.contract.ts";
-import type { SessionLocateItem, SessionLocateValue } from "../endpoint/session-admin-endpoint.ts";
+import type { SessionEventLocatorQuery } from "@morlay/session-rdb/contract";
+import type { SessionLocateItem, SessionLocateValue } from "@morlay/session-rdb/endpoint";
 
 // 一页最多回多少条命中：定位回答「在哪儿」，不是把整段日志导出来。
 const LOCATE_LIMIT_MAX = 200;
@@ -74,7 +74,7 @@ export function locateWindow(
   headSequence: number,
   query: SessionEventLocatorQuery,
 ): LocatedWindow {
-  const logLength = Math.max(Number(headSequence) + 1, 0);
+  const logLength = Math.max(headSequence + 1, 0);
   const fromSeq = query.fromSeq ?? 0;
   const toSeq = query.toSeq ?? Math.max(logLength - 1, 0);
   const invalid = (detail: string): SessionStoreError =>

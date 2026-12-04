@@ -7,7 +7,7 @@ function expectRejected(fn: () => void, pattern: RegExp): void {
     fn();
   } catch (error) {
     expect(error).toBeInstanceOf(Error);
-    expect((error as Error).message).toMatch(pattern);
+    expect(error instanceof Error ? error.message : String(error)).toMatch(pattern);
     return;
   }
   throw new Error("expected assertNoConcurrentWriter to reject");

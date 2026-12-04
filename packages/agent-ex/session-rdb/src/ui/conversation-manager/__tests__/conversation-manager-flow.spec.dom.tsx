@@ -2,7 +2,7 @@
 // 只替换模型的输出；页面动作走真 remote 到真库，断言落在「库里的行 / 页面上的行」。
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test } from "@morlay/session-rdb/testing";
-import { onTestFinished, vi } from "vitest";
+import { onTestFinished } from "vitest";
 import { zh } from "../locales.ts";
 import {
   archiveSessionsInDb,
@@ -11,24 +11,9 @@ import {
   type ManagerFlow,
 } from "../../../__tests__/support/manager-flow.ts";
 import { renderManagerPage } from "../../../__tests__/support/manager-render.tsx";
+import { captureDownloads, elementOf } from "../../../__tests__/support/downstream.ts";
 
-// 浏览器下载面：happy-dom 没有对象 URL，把每次下载（文件名与 zip 字节）记下来。
-function captureDownloads(): { blobs: Blob[]; filenames: string[] } {
-  const blobs: Blob[] = [];
-  const filenames: string[] = [];
-  const target = URL as unknown as { createObjectURL?: unknown; revokeObjectURL?: unknown };
-  target.createObjectURL = (blob: Blob) => {
-    blobs.push(blob);
-    return "blob:mock-" + String(blobs.length);
-  };
-  target.revokeObjectURL = () => {};
-  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
-    this: HTMLAnchorElement,
-  ) {
-    filenames.push(this.download);
-  });
-  return { blobs, filenames };
-}
+
 
 async function start(): Promise<ManagerFlow> {
   const flow = await startManagerFlow();
@@ -107,7 +92,7 @@ describe("L3 对话管理页：筛选 chip", () => {
     const container = renderPage(flow);
 
     await screen.findByText("归档过的会话");
-    const group = container.querySelector('[data-filter="archived"]') as HTMLElement;
+    const group = elementOf(container, '[data-filter="archived"]');
     fireEvent.click(within(group).getByRole("button", { name: zh["filter.archived.only"] }));
 
     await waitFor(() => {

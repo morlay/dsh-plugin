@@ -7,13 +7,14 @@ import { describe, expect, test } from "@morlay/session-rdb/testing";
 import { onTestFinished } from "vitest";
 
 import { SessionId } from "@morlay/dsh-session/contract";
-import type { Session } from "@morlay/dsh-session/contract";
-import { createMessage, createUserMessage } from "@morlay/dsh-agent/contract";
+import type { Session } from "@morlay/dsh-session";
+import { createMessage } from "@morlay/dsh-agent";
+import { createUserMessage } from "@deepseek-ai/dsh-llm";
 import { SessionPersistenceRdb } from "@morlay/session-rdb";
 import { createCtx, mountOnto, type MountedContext as Context } from "./support/base.ts";
 
 function rdb(ctx: Context): SessionPersistenceRdb {
-  return ctx.sessionPersistence as SessionPersistenceRdb;
+  return ctx.sessionPersistence;
 }
 
 async function freshDbPath(): Promise<string> {
@@ -27,7 +28,7 @@ async function mount(path: string): Promise<{ ctx: Context; dispose: () => Promi
   // 这条文件量的是「两个实例共用一个库文件时的落库一致」：投影检查点的自动写会把落库提前到每个
   // tick，跨实例抢写锁，把判据变成缓存的写放大。缓存不参与这里的断言。
   const fiber = await mountOnto(ctx, { config: { type: "sqlite", path }, projectionCache: false });
-  return { ctx, dispose: () => fiber.dispose() };
+  return { ctx: fiber.ctx, dispose: () => fiber.dispose() };
 }
 
 function appendTurn(s: Session, round: number): void {
@@ -61,6 +62,9 @@ function appendTurn(s: Session, round: number): void {
 }
 
 describe("multi-session repro (cold-path verification)", () => {
+  // 注意：这条用例在**全量并行**跑时偶发超时（多会话并发追加 + 冷读），单跑与串行全量都绿。
+  // 那是并发超时抖动，**不是断言问题**：红了先看是不是被别的包抢了 CPU/IO，别当 flake 直接重跑到绿——
+  // 真出现「日志不 dense」才是这条要抓的缺陷。
   test("many live sessions append concurrently, then each reloads dense-intact", async () => {
     const path = await freshDbPath();
     const b = await mount(path);

@@ -22,12 +22,9 @@ import {
   type AssistantMessage,
   type UserMessage,
 } from "@morlay/dsh-agent/contract";
-import {
-  Session,
-  SessionId,
-  type SessionEvent,
-  type SessionHeader,
-} from "@morlay/dsh-session/contract";
+import { MessageId } from "@deepseek-ai/dsh-llm";
+import { Session } from "@morlay/dsh-session";
+import { SessionId, type SessionEvent, type SessionHeader } from "@morlay/dsh-session/contract";
 import { SessionTurnOutline } from "@morlay/dsh-session";
 import { WorkspaceRegistry } from "@morlay/dsh-workspace";
 import { FakeWorkspaceRegistry } from "@morlay/dsh-workspace/testing";
@@ -45,6 +42,7 @@ import {
   RemoteHandlers,
   RemoteHandlersDefault,
   provideApiGateway,
+  provideRemoteGroups,
   provideTypert,
 } from "@morlay/zephyr-app";
 import { FakeConnectionHost } from "@morlay/zephyr-app/testing";
@@ -118,11 +116,11 @@ export class AgentDirectoryStub {
     const intent = { surfaceOp: "append" as const };
     session.append("turn/start", { turn });
     session.append("step/start", { turn, step: 1 });
-    session.append("user/message", message, intent as never);
+    session.append("user/message", message, intent);
     session.append(
       "assistant/message",
       { turn, step: 1, message: mockReply(message), stream: [] },
-      intent as never,
+      intent,
     );
     session.append("step/end", { turn, step: 1 });
     session.append("turn/end", { turn, reason: { kind: "completed" } });
@@ -135,11 +133,12 @@ function mockReply(message: UserMessage): AssistantMessage {
     .map((block) => block.text)
     .join("\n");
   return Object.freeze({
-    id: randomUUID(),
+    // 消息身份是品牌类型（与 fixtures 里铸消息 id 同一步）：`randomUUID` 给的是裸字符串。
+    id: MessageId(randomUUID()),
     role: "assistant",
-    content: Object.freeze([{ type: "text", text: MOCK_REPLY_PREFIX + text }]),
+    content: Object.freeze([{ type: "text" as const, text: MOCK_REPLY_PREFIX + text }]),
     source: Object.freeze({ kind: "model", provider: "mock", model: "mock" }),
-  }) as AssistantMessage;
+  });
 }
 
 function lastTurnOf(events: readonly SessionEvent[]): number {
@@ -249,7 +248,7 @@ export function apiSessionRowsOf(enabled: boolean): RowList {
     { provide: Connection, useFactory: () => new FakeConnectionHost() },
     SubprocessDefault,
     // 循环期：`session/fork` 走到 `ctx.agents.create` 时要工厂，缺了就是 `no agent factory registered`。
-    ToolExecutorNative as RowEntry,
+    ToolExecutorNative,
     { provide: AgentLoopDefault, config: { agents: [] } },
     ...provideApiSession(),
   ];
@@ -307,10 +306,12 @@ export interface HostOptions {
 
 // 端点与编辑编排的那几行：清单在这里，装配在 base（`mountRows`）。
 const endpointRows: readonly RowEntry[] = [
-  SessionAgentControlDefault as RowEntry,
-  RemoteHandlersDefault as RowEntry,
+  SessionAgentControlDefault,
+  RemoteHandlersDefault,
   // 对话管理页的动作面也走真 wire：L3 的批量删除 / 过滤 / 搜索都经它到真库。
-  SessionAdminEndpointDefault as RowEntry,
+  SessionAdminEndpointDefault,
+  // 端点行的执行面由装载入口按 `@RemoteGroup` 的声明注册（`sessionAdmin/*` 就这么可调）。
+  ...provideRemoteGroups(),
 ];
 
 /**
@@ -332,10 +333,10 @@ export async function startHost(options: HostOptions = {}): Promise<Host> {
     config: { type: "sqlite", path: dbPath },
     services: [{ provide: WorkspaceRegistry, useValue: workspaces }],
   });
-  const workspaceRows = await mountRows(
-    [WorkspaceBroadcaster as RowEntry, SessionWorkspaceHost as RowEntry],
-    { dataDir: root, ctx },
-  );
+  const workspaceRows = await mountRows([WorkspaceBroadcaster, SessionWorkspaceHost], {
+    dataDir: root,
+    ctx,
+  });
 
   const agentDirectory = new AgentDirectoryStub();
   // 顺序 = 依赖：目录面 → agent 目录适配行 → 编辑编排（装配期注入适配行）→ wire 端点。
@@ -359,7 +360,7 @@ export async function startHost(options: HostOptions = {}): Promise<Host> {
 
   const persistence = fiber.persistence;
   return {
-    ctx,
+    ctx: fiber.ctx,
     app: wired.app,
     root,
     dbPath,

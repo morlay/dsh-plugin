@@ -1,11 +1,11 @@
 import { provide } from "@morlay/zephyr";
-import { SessionDerivedStateRdb } from "../data/store/derived-state.ts";
-import { SessionProjectionCacheRdb } from "../storage/projection-cache.service.ts";
-import { StorageTakeoverDefault } from "../storage/storage-takeover.service.ts";
-import { SessionPersistenceRdb } from "../admin/store.ts";
-import { SessionQueryRdb } from "../admin/query.ts";
+import { SessionDerivedStateRdb } from "@morlay/session-rdb";
+import { SessionProjectionCacheRdb } from "@morlay/session-rdb";
+import { StorageTakeoverDefault } from "@morlay/session-rdb";
+import { SessionPersistenceRdb } from "@morlay/session-rdb";
+import { SessionQueryRdb } from "@morlay/session-rdb";
 import { SessionListMetadataProjection } from "./session-list-metadata.projection.ts";
-import { SessionAdminEndpointDefault } from "./session-admin-endpoint.service.ts";
+import { SessionAdminEndpointDefault } from "./session-admin.endpoint.ts";
 import { SessionAgentControlDefault } from "./session-agent-control.service.ts";
 
 /**

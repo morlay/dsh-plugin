@@ -7,7 +7,7 @@ import { meta, turnLog } from "@morlay/dsh-session/testing";
 import { asRdbStore, openRdbBackend } from "@morlay/session-rdb";
 import { createPostgresTestDatabase } from "@morlay/zephyr-rdb/testing";
 import { concat, E, fragment } from "@morlay/zephyr-rdb";
-import { describe, expect, test } from "@morlay/session-rdb/testing";
+import { describe, expect, storedEventOf, test } from "@morlay/session-rdb/testing";
 import { mount } from "../../__tests__/support/base.ts";
 import { sessionRowsCondition, type SessionRowsColumns } from "../../data/store/rows-query.ts";
 
@@ -27,16 +27,20 @@ function titledLog(title: string, id: string): SessionEvent[] {
   const log = turnLog(0, 1, { users: [{ id: id + "-u", text: title }] });
   return [
     ...log,
-    {
+    // 造的是**盘上形状**的事件：走同一个守卫（`storedEventOf`），不靠断言把对象硬转成事件。
+    storedEventOf({
       type: "session/title",
       seq: log.length,
       time: log.length,
       data: { title, messageSeqs: [], source: "auto" },
-    } as unknown as SessionEvent,
+    }),
   ];
 }
 
-describe.skipIf(!pgUrl)("L4 PostgreSQL：搜索、过滤与批量删除", () => {
+// `pgUrl` 是 `string | undefined`：`skipIf` 要布尔，所以在这里显式判一次（`!pgUrl` 是隐式真值判断）。
+const pgConfigured = typeof pgUrl === "string" && pgUrl !== "";
+
+describe.skipIf(!pgConfigured)("L4 PostgreSQL：搜索、过滤与批量删除", () => {
   test("前缀段两边都用不上原列索引：SQLite 整表扫，PG 的 like(lower(f_title)) 也拿不到索引条件（方言差异）", async () => {
     const testDatabase = await createPostgresTestDatabase();
     const mounted = await mount({

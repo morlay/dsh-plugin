@@ -29,11 +29,7 @@ import {
 import type { SessionEditorFace } from "./session-editor.face.ts";
 import { createConversationStore } from "@deepseek-ai/dsh-client-ui-conversation/src/client/stores.ts";
 import { NS, type SessionEditorTranslate } from "./locales.ts";
-
-// 字典面按结构使用（字典名只在本包注册）。
-interface Dictionaries {
-  bind(ns: string): SessionEditorTranslate;
-}
+import { recordView } from "../shape.ts";
 
 /**
  * 从会话作用域按名字读一个服务。
@@ -46,8 +42,48 @@ interface Dictionaries {
  * @returns 该服务；没有这个口径或服务未就绪时 `undefined`。
  */
 function serviceOf(scope: object, name: string): unknown {
-  const get = Reflect.get(scope, "get") as ((key: string) => unknown) | undefined;
-  return get?.call(scope, name);
+  // `Reflect.get` 是读「运行期补上来的成员」的正常入口：取到原函数再按原绑定调用（`get` 是 `this` 敏感的）。
+  const get = Reflect.get(scope, "get");
+  if (typeof get !== "function") return undefined;
+  return Reflect.apply(get, scope, [name]);
+}
+
+// `remote.session` 那一面（上游 controller）：本包只用这四个方法。
+interface SessionNamespaceFace {
+  create(request: Record<string, never>): Promise<unknown>;
+  prompt(request: {
+    readonly requestId: string;
+    readonly sessionId: SessionId;
+    readonly mode: "queue";
+    readonly content: readonly PromptContentPart[];
+  }): Promise<unknown>;
+  /** 读一次投影快照（取子会话待发输入的 id）。 */
+  projections(request: { readonly sessionId: SessionId }): Promise<unknown>;
+  /** 删一条待发输入（`itemId` 在 wire 上是裸字符串）。 */
+  updateQueue(request: {
+    readonly sessionId: SessionId;
+    readonly itemId: string;
+    readonly action: { readonly kind: "remove" };
+  }): Promise<unknown>;
+}
+
+/**
+ * 方法表里取一个方法并调用（与 `remoteMethodOf` 同一口径：没登记就抛）。
+ * @param face - `remote.<namespace>` 的方法表。
+ * @param method - 方法名。
+ * @param request - 该方法的请求体。
+ * @returns 上游方法的应答（未解析）。
+ */
+function callOf(
+  face: Record<string, unknown>,
+  method: string,
+  request: unknown,
+): Promise<unknown> {
+  const handler = face[method];
+  if (typeof handler !== "function") {
+    throw new Error(`remote.session.${method} 还没有登记（$mount 没跑？）`);
+  }
+  return Promise.resolve(Reflect.apply(handler, face, [request]));
 }
 
 /**
@@ -71,14 +107,44 @@ function anchorOf(turnStartSeq: number): number | undefined {
  * @returns 应答里的值。
  * @throws 上游回了失败，或应答里没有值。
  */
-function valueOf<T>(result: unknown, what: string): T {
-  const outcome = result as
-    | { readonly ok?: boolean; readonly value?: T; readonly error?: { readonly message?: string } }
-    | undefined;
+function valueOf(result: unknown, what: string): unknown {
+  const outcome = recordView(result);
   if (outcome === undefined) throw new Error(`${what}：没有应答`);
-  if (outcome.ok === false) throw new Error(outcome.error?.message ?? `${what} 失败`);
-  if (outcome.value === undefined) throw new Error(`${what}：没有返回值`);
-  return outcome.value;
+  if (outcome["ok"] === false) {
+    const error = recordView(outcome["error"]);
+    const message = error?.["message"];
+    throw new Error(typeof message === "string" ? message : `${what} 失败`);
+  }
+  const value = outcome["value"];
+  if (value === undefined) throw new Error(`${what}：没有返回值`);
+  return value;
+}
+
+/**
+ * `session/create` 应答里的子会话 id（`value.sessionId`）；形状对不上就当没有。
+ * @param value - `valueOf` 取出的 `value`。
+ * @returns `{ sessionId }` 或空对象。
+ */
+function createdSessionOf(value: unknown): { readonly sessionId?: string } {
+  const sessionId = recordView(value)?.["sessionId"];
+  return typeof sessionId === "string" ? { sessionId } : {};
+}
+
+/**
+ * wire 应答的失败面：`ok === false` 时给出 `{ code, message }`，其余（含没有应答）当成功。
+ * @param result - 上游方法的原样返回值。
+ * @returns 失败码与文案；成功时 `undefined`。
+ */
+function failureOf(result: unknown): { readonly code: string; readonly message: string } | undefined {
+  const outcome = recordView(result);
+  if (outcome === undefined || outcome["ok"] !== false) return undefined;
+  const error = recordView(outcome["error"]);
+  const code = error?.["code"];
+  const message = error?.["message"];
+  return {
+    code: typeof code === "string" ? code : "",
+    message: typeof message === "string" ? message : "",
+  };
 }
 
 /**
@@ -90,15 +156,15 @@ function valueOf<T>(result: unknown, what: string): T {
  * @returns 待发输入的 id（不是字符串的一律跳过）。
  */
 function pendingIdsOf(projections: unknown): string[] {
-  const values = (projections as { values?: { inbox?: unknown } } | null | undefined)?.values;
-  const inbox = values?.inbox as Record<string, unknown> | undefined;
-  if (inbox === undefined || inbox === null) return [];
+  const inbox = recordView(recordView(projections)?.["values"])?.["inbox"];
+  const queues = recordView(inbox);
+  if (queues === undefined) return [];
   const ids: string[] = [];
   for (const target of ["next-turn", "next-step"]) {
-    const rows = inbox[target];
+    const rows = queues[target];
     if (!Array.isArray(rows)) continue;
     for (const row of rows) {
-      const id = (row as { id?: unknown } | null | undefined)?.id;
+      const id = recordView(row)?.["id"];
       if (typeof id === "string") ids.push(id);
     }
   }
@@ -117,7 +183,8 @@ export class SessionEditorStore {
 
   private readonly logger = inject(Logger);
 
-  private readonly locale = inject(Locale) as unknown as Dictionaries;
+  // `Locale.bind(ns)` 给的是 `(key: string) => string`，对得上本包的 `SessionEditorTranslate`（键更窄即可）。
+  private readonly locale = inject(Locale);
 
   private readonly controllers = new Map<string, SessionEditorController>();
 
@@ -185,46 +252,21 @@ class SessionEditorController {
    * 调用处（那一面由 `SessionEndpointClient` 的 `$mount` 发布）。
    * @returns 上游 `session` namespace 的调用面。
    */
-  private sessionFace(): {
-    create(request: Record<string, never>): Promise<unknown>;
-    prompt(request: {
-      readonly requestId: string;
-      readonly sessionId: SessionId;
-      readonly mode: "queue";
-      readonly content: readonly PromptContentPart[];
-    }): Promise<unknown>;
-    /** 读一次投影快照（取子会话待发输入的 id）。 */
-    projections(request: { readonly sessionId: SessionId }): Promise<unknown>;
-    /** 删一条待发输入（`itemId` 在 wire 上是裸字符串）。 */
-    updateQueue(request: {
-      readonly sessionId: SessionId;
-      readonly itemId: string;
-      readonly action: { readonly kind: "remove" };
-    }): Promise<unknown>;
-  } {
-    const face = remoteNamespaceOf(this.remote, "session") as
-      | {
-          create(request: Record<string, never>): Promise<unknown>;
-          prompt(request: {
-            readonly requestId: string;
-            readonly sessionId: SessionId;
-            readonly mode: "queue";
-            readonly content: readonly PromptContentPart[];
-          }): Promise<unknown>;
-          projections(request: { readonly sessionId: SessionId }): Promise<unknown>;
-          updateQueue(request: {
-            readonly sessionId: SessionId;
-            readonly itemId: string;
-            readonly action: { readonly kind: "remove" };
-          }): Promise<unknown>;
-        }
-      | undefined;
+  private sessionFace(): SessionNamespaceFace {
+    const face = remoteNamespaceOf(this.remote, "session");
     if (face === undefined) {
       throw new Error(
         "remote.session 还没有挂载：装配里要装 `SessionEndpointClient`（它 $mount 上游那份）",
       );
     }
-    return face;
+    // 方法表是 Proxy 回落出来的 `Record<string, unknown>`：每个方法按名字取、包一层带签名的适配，
+    // 缺了就抛在调用处（缺面不静默）；`Reflect.apply` 保证 `this` 还是那个面。
+    return {
+      create: async (request) => await callOf(face, "create", request),
+      prompt: async (request) => await callOf(face, "prompt", request),
+      projections: async (request) => await callOf(face, "projections", request),
+      updateQueue: async (request) => await callOf(face, "updateQueue", request),
+    };
   }
 
   /**
@@ -264,16 +306,14 @@ class SessionEditorController {
   private async dropPending(childId: string): Promise<void> {
     const face = this.sessionFace();
     const sessionId = SessionId(childId);
-    const pending = valueOf<unknown>(await face.projections({ sessionId }), "session/projections");
+    const pending = valueOf(await face.projections({ sessionId }), "session/projections");
     for (const itemId of pendingIdsOf(pending)) {
-      const outcome = (await face.updateQueue({
-        sessionId,
-        itemId,
-        action: { kind: "remove" },
-      })) as { ok?: boolean; error?: { code?: string; message?: string } };
+      const failure = failureOf(
+        await face.updateQueue({ sessionId, itemId, action: { kind: "remove" } }),
+      );
       // 已开始发送 / 已被领取的那条回 `session/queue-item-not-found`：收敛，不是失败。
-      if (outcome.ok === false && outcome.error?.code !== "session/queue-item-not-found") {
-        throw new Error(outcome.error?.message ?? "session/updateQueue 失败");
+      if (failure !== undefined && failure.code !== "session/queue-item-not-found") {
+        throw new Error(failure.message !== "" ? failure.message : "session/updateQueue 失败");
       }
     }
   }
@@ -287,14 +327,15 @@ class SessionEditorController {
   private deriveDeps(): DeriveDeps {
     return {
       create: async (request) =>
-        valueOf(await this.sessionFace().create(request), "session/create"),
+        createdSessionOf(valueOf(await this.sessionFace().create(request), "session/create")),
       fork: async (request) => ({ sessionId: await this.forkChild(request.atSeq) }),
       dropPending: async (childId) => await this.dropPending(childId),
-      prompt: async (request) =>
+      prompt: async (request) => {
         valueOf(
           await this.sessionFace().prompt({ ...request, sessionId: SessionId(request.sessionId) }),
           "session/prompt",
-        ),
+        );
+      },
       // 每条 prompt 的去重键**各铸一个**：重复会让第二条被上游当成同一条拒掉。
       mintRequestId: () => crypto.randomUUID(),
     };
@@ -376,7 +417,7 @@ class SessionEditorController {
    * @param sessionId - `deriveAndReplay` / `fork` 带出的子会话 id。
    */
   private focus(sessionId: string): void {
-    this.workspace.openSession(SessionId(sessionId) as never);
+    this.workspace.openSession(SessionId(sessionId));
   }
 
   /**
@@ -396,16 +437,21 @@ class SessionEditorController {
       this.persistDraft(sessionId, text);
       return;
     }
-    const conversation = serviceOf(scoped, "conversation") as
-      | { input?: { for(scope: unknown): { setDraft(draft: string): void } } }
-      | undefined;
-    const input = conversation?.input?.for(scoped);
-    if (input === undefined) {
+    // 输入面是作用域里的服务（运行期补上来的成员）：按记录读，缺哪一跳都走同一份交接。
+    const input = recordView(recordView(serviceOf(scoped, "conversation"))?.["input"]);
+    const forScope = input?.["for"];
+    if (input === undefined || typeof forScope !== "function") {
+      this.persistDraft(sessionId, text);
+      return;
+    }
+    const target = recordView(Reflect.apply(forScope, input, [scoped]));
+    const setDraft = target?.["setDraft"];
+    if (target === undefined || typeof setDraft !== "function") {
       // 作用域在、输入面没挂上：与「解析不到」同一份交接（不是丢掉）。
       this.persistDraft(sessionId, text);
       return;
     }
-    input.setDraft(text);
+    Reflect.apply(setDraft, target, [text]);
   }
 
   /**

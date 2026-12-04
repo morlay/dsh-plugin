@@ -1,7 +1,7 @@
 import { provide } from "@morlay/zephyr";
 import { ConversationManagerController } from "./conversation-manager/conversation-manager.controller.ts";
 import { ConversationManagerLocales } from "./conversation-manager/conversation-manager-locales.contribution.ts";
-import { SessionAdminEndpointClient } from "./conversation-manager/session-admin-endpoint.client.ts";
+import { SessionAdminEndpointClient } from "./conversation-manager/session-admin.endpoint.client.ts";
 import {
   ConversationManagerPageView,
   ConversationManagerPanellistContribution,

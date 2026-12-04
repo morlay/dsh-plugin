@@ -7,12 +7,15 @@ import {
   SessionReadOnlyError,
   assertContiguous,
   materializeAppendBatch,
-  type SessionAccess,
-  type SessionHandle,
-  type SessionHandleAppendOptions,
-  type SessionHandleFlushOptions,
-  type SessionHandleReadOptions,
-  type SessionHandleReadResult,
+  validateStoredEvents,
+} from "@morlay/dsh-session-persistence";
+import type {
+  SessionAccess,
+  SessionHandle,
+  SessionHandleAppendOptions,
+  SessionHandleFlushOptions,
+  SessionHandleReadOptions,
+  SessionHandleReadResult,
 } from "@morlay/dsh-session-persistence/contract";
 import { SessionLogOffset } from "@morlay/dsh-session/contract";
 import type { SessionEvent, SessionHeader, SessionId } from "@morlay/dsh-session/contract";
@@ -192,7 +195,13 @@ export class RdbSessionHandle implements SessionHandle {
       throw new TypeError(`read length must be a non-negative safe integer, got ${String(length)}`);
     }
     options?.signal?.throwIfAborted();
-    const log = await this.persistence.readLog(this.id, {}, options?.signal);
+    // 范围读就是范围读：`[offset, offset + length)` 进 WHERE，只反序列化这一段（不再读整段再 slice）。
+    const toSeq = length === Number.MAX_SAFE_INTEGER ? undefined : offset + length;
+    const log = await this.persistence.readLog(
+      this.id,
+      toSeq === undefined ? { fromSeq: offset } : { fromSeq: offset, toSeq },
+      options?.signal,
+    );
     if (log === undefined) {
       if (this.persistence.tracker.hasPending(this.id)) {
         return { eventState: "detached", events: [] };
@@ -200,8 +209,14 @@ export class RdbSessionHandle implements SessionHandle {
       throw new SessionPersistenceNotFoundError(this.id);
     }
 
-    repairReadView(log.events);
-    return { eventState: "detached", events: log.events.slice(offset, offset + length) };
+    // **整段读就是校验点**（契约面行为变更）：`open("read")` 不再预读日志，坏日志的报错时机从 open
+    // 挪到第一次无范围的 `read()`——窗口读不该为整段校验付钱。读视图修复同样只在这里跑：溯源看的是
+    // 全量 surface 序列，子窗口的消费方按 seq 翻页 / 序列化，不看派生字段。
+    if (offset === 0 && toSeq === undefined) {
+      repairReadView(log.events);
+      validateStoredEvents(log.meta, log.events);
+    }
+    return { eventState: "detached", events: log.events };
   }
 
   async append(
@@ -295,18 +310,20 @@ export class RdbSessionHandle implements SessionHandle {
   }
 
   drainLive(): Promise<void> {
-    return (this.draining ??= this.drainBuffered()
-      .then(() => {
+    this.draining ??= (async () => {
+      try {
+        await this.drainBuffered();
         // 成功一轮就把退避归零：下一次失败仍从最短间隔重试。
         this.retryDelayMs = 0;
-      })
-      .catch((error: unknown) => {
+      } catch (error: unknown) {
         this.scheduleRetry();
         throw error;
-      })
-      .finally(() => {
+      } finally {
+        // 每次调用都是一次新的一次性协调：清了它，下一次调用才会真的再 drain。
         this.draining = undefined;
-      }));
+      }
+    })();
+    return this.draining;
   }
 
   // 退避重试只排一次：失败的事件还在 buffered 里，重试就是再 drain 一遍。

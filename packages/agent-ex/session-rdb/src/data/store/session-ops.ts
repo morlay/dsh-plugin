@@ -76,23 +76,29 @@ export async function readPrevBridge(
 }
 
 /**
- * 最新一条 `session/title` 事件（`refreshTitle` 用）。
+ * 最新一条 `session/title` 事件（`refreshTitle` 与查询行的标题快照用）。
  *
+ * 带上 `f_created_at`：查询行要用这条事件折出与整段日志等价的标题快照（`updatedAt` 就是事件的 time）。
  * 接受调用方的 `rdb` 而不是自带连接：写路径在事务里刷新标题，必须读这次事务的执行面。
  */
 export async function readLatestTitleEvent(
   rdb: Database,
   id: string,
-): Promise<{ fSequence: number; fData: string } | undefined> {
+): Promise<{ fSequence: number; fCreatedAt: number; fData: string } | undefined> {
   const links = sessionEvents.table(rdb);
   const eventsTable = events.table(rdb);
   for await (const row of links
-    .select({ fSequence: links.f_sequence, fData: eventsTable.f_data })
+    .select({
+      fSequence: links.f_sequence,
+      fCreatedAt: eventsTable.f_created_at,
+      fData: eventsTable.f_data,
+    })
     .join(events, E.eq(eventsTable.f_event_id, links.f_event_id))
     .where(E.and(E.eq(links.f_session_id, id), E.eq(eventsTable.f_type, "session/title")))
     .orderBy("f_sequence", "desc")
     .limit(1)) {
-    return { fSequence: Number(row.fSequence), fData: row.fData };
+    // `f_created_at` 的列类型是 bigint：与读面同一口径收回 number（毫秒时间都在安全整数范围内）。
+    return { fSequence: row.fSequence, fCreatedAt: Number(row.fCreatedAt), fData: row.fData };
   }
   return undefined;
 }

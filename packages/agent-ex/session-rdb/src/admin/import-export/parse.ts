@@ -2,11 +2,12 @@
 //
 // 只做解析与校验（不碰库）；落库在 ./index.ts。
 import { SESSION_FORMAT_VERSION, SessionLogOffset } from "@morlay/dsh-session/contract";
-import type { SessionEvent, SessionHeader } from "@morlay/dsh-session/contract";
+import type { SessionEvent } from "@morlay/dsh-session/contract";
 import type { SessionStorageMetadata } from "@morlay/dsh-session-persistence/contract";
-import { parseSessionFormatLogFilename } from "@morlay/dsh-session/contract";
+import { parseSessionFormatLogFilename } from "@morlay/dsh-session";
 import { unzip } from "fflate";
 import { SessionStoreError, type SessionStoreFailure } from "../../data/errors.ts";
+import { isSessionEvent, isSessionHeader } from "../../data/store/log/format-shapes.ts";
 import { restoreCatalog } from "../../data/store/read-view/legacy.ts";
 
 export const SESSION_LOG_ARTIFACT_FILENAME = "session.jsonl";
@@ -28,12 +29,13 @@ export function parseJsonlArtifact(content: string): SessionStorageMetadata & {
   events: SessionEvent[];
 } {
   const lines = content.split("\n");
-  if (lines.length === 0 || lines[0] === "") {
+  const headerLine = lines[0];
+  if (headerLine === undefined || headerLine === "") {
     throw new SessionImportError("imported session log is empty", "SESSION_IMPORT_MALFORMED_LOG");
   }
   let header: unknown;
   try {
-    header = JSON.parse(lines[0] as string) as unknown;
+    header = JSON.parse(headerLine);
   } catch {
     throw new SessionImportError(
       "imported session log has an unparsable header line",
@@ -58,7 +60,7 @@ export function parseJsonlArtifact(content: string): SessionStorageMetadata & {
     if (line === undefined || line === "") continue;
     let parsed: unknown;
     try {
-      parsed = JSON.parse(line) as unknown;
+      parsed = JSON.parse(line);
     } catch {
       throw new SessionImportError(
         `imported session log has an unparsable event line at ${i}`,
@@ -74,21 +76,33 @@ export function parseJsonlArtifact(content: string): SessionStorageMetadata & {
       );
     }
   }
-  let artifact: { header: unknown; inheritedEventCount: number; events: readonly unknown[] };
+  let artifact: ReturnType<typeof restore.finish>;
   try {
-    artifact = restore.finish() as unknown as {
-      header: unknown;
-      inheritedEventCount: number;
-      events: readonly unknown[];
-    };
+    artifact = restore.finish();
   } catch (error: unknown) {
     throw new SessionImportError(
       `imported session log is incomplete: ${error instanceof Error ? error.message : String(error)}`,
       "SESSION_IMPORT_INCOMPLETE",
     );
   }
-  const meta = artifact.header as SessionHeader;
-  const events = artifact.events as SessionEvent[];
+  // 迁移链（`recovery: "strict"`）校验过的 artifact 与一等形状同形不同名：认一次，不改写字段。
+  const meta = artifact.header;
+  if (!isSessionHeader(meta)) {
+    throw new SessionImportError(
+      "imported session log header is not a session header",
+      "SESSION_IMPORT_MALFORMED_LOG",
+    );
+  }
+  const events: SessionEvent[] = [];
+  for (const event of artifact.events) {
+    if (!isSessionEvent(event)) {
+      throw new SessionImportError(
+        "imported session log has an event that is not a session event",
+        "SESSION_IMPORT_MALFORMED_LOG",
+      );
+    }
+    events.push(event);
+  }
 
   for (let i = 0; i < events.length; i++) {
     if (events[i]!.seq !== i) {

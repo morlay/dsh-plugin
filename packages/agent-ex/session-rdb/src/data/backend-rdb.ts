@@ -3,13 +3,14 @@ import type {
   Backend,
   BackendTx,
   EventInsert,
+  SegmentRow,
   SessionCountBucket,
   SessionRow,
   SessionUsageBucket,
 } from "./backend.ts";
 import { SessionId } from "@morlay/dsh-session/contract";
 import type { UsageAggregate } from "./usage.ts";
-import { eventUsage, events, sessionEvents, sessions } from "./entities/index.ts";
+import { eventUsage, events, sessionEvents, sessionSegments, sessions } from "./entities/index.ts";
 import type { EventUsageRow } from "./store/log/usage-row.ts";
 import { sessionHeaderColumns, sessionInsertColumns } from "./store/log/rows.ts";
 import { titleOfEventData } from "./store/log/export.ts";
@@ -21,7 +22,7 @@ import {
   readSeedLength,
 } from "./store/session-ops.ts";
 import { headerChangedCondition, lastEventAtExpr, type ReadModel } from "./store/read-model.ts";
-import type { StorageRepository } from "../contract/storage-repository.contract.ts";
+import type { StorageRepository } from "@morlay/session-rdb/contract";
 import { usageReport } from "./store/stats-report.ts";
 import {
   deleteSessionStats,
@@ -128,7 +129,7 @@ export class RdbBackend implements Backend {
       getSeedLength: (id) => readSeedLength(rdb, id),
       updateSeedLength: (id, seedLength) => this.#updateSeedLength(rdb, id, seedLength),
       refreshTitle: (id) => this.#refreshTitle(rdb, id),
-      insertEvents: (events, usageRows) => this.#insertEvents(rdb, events, usageRows),
+      insertEvents: (eventRows, usageRows) => this.#insertEvents(rdb, eventRows, usageRows),
       insertBridges: (rows) => this.#insertBridges(rdb, rows),
       updateHead: (id, headEventId, headSequence) =>
         this.#updateHead(rdb, id, headEventId, headSequence),
@@ -137,6 +138,8 @@ export class RdbBackend implements Backend {
       bumpRevision: (id, lastEventAt) => this.#bumpRevision(rdb, id, lastEventAt),
       deleteBridgeTail: (id, fromSequence) => this.#deleteBridgeTail(rdb, id, fromSequence),
       getPrevBridge: (id, sequence) => readPrevBridge(rdb, id, sequence),
+      appendSegment: (id, segment) => this.#appendSegment(rdb, id, segment),
+      getLastSegment: (id) => this.#getLastSegment(rdb, id),
       deleteSession: (id) => this.#deleteSession(rdb, id),
       deleteSessions: (ids) => this.#deleteSessions(rdb, ids),
     };
@@ -295,6 +298,62 @@ export class RdbBackend implements Backend {
     );
   }
 
+  // 登记一段压缩：段行 + 把区间内的桥接行盖上段号（同一事务；区间内的行此时都已落库）。
+  async #appendSegment(
+    rdb: Database,
+    id: string,
+    segment: { fStartSeq: number; fEndSeq: number; fCreatedAt: number },
+  ): Promise<SegmentRow> {
+    const last = await this.#getLastSegment(rdb, id);
+    const fSegmentId = last === undefined ? 0 : last.fSegmentId + 1;
+    const row: SegmentRow = {
+      fSegmentId,
+      fStartSeq: segment.fStartSeq,
+      fEndSeq: segment.fEndSeq,
+      fParentSegment: last === undefined ? null : last.fSegmentId,
+    };
+    await sessionSegments.table(rdb).insert({
+      f_session_id: id,
+      f_segment_id: row.fSegmentId,
+      f_start_seq: row.fStartSeq,
+      f_end_seq: row.fEndSeq,
+      f_parent_segment: row.fParentSegment,
+      f_created_at: segment.fCreatedAt,
+    });
+    const links = sessionEvents.table(rdb);
+    await links.update(
+      { f_segment_id: row.fSegmentId },
+      E.and(
+        E.eq(links.f_session_id, id),
+        E.between(links.f_sequence, row.fStartSeq, row.fEndSeq),
+        E.isNull(links.f_segment_id),
+      ),
+    );
+    return row;
+  }
+
+  async #getLastSegment(rdb: Database, id: string): Promise<SegmentRow | undefined> {
+    const segments = sessionSegments.table(rdb);
+    for await (const row of segments
+      .select({
+        fSegmentId: segments.f_segment_id,
+        fStartSeq: segments.f_start_seq,
+        fEndSeq: segments.f_end_seq,
+        fParentSegment: segments.f_parent_segment,
+      })
+      .where(E.eq(segments.f_session_id, id))
+      .orderBy("f_segment_id", "desc")
+      .limit(1)) {
+      return {
+        fSegmentId: row.fSegmentId,
+        fStartSeq: row.fStartSeq,
+        fEndSeq: row.fEndSeq,
+        fParentSegment: row.fParentSegment === null ? null : row.fParentSegment,
+      };
+    }
+    return undefined;
+  }
+
   async #deleteBridgeTail(
     rdb: Database,
     id: string,
@@ -304,6 +363,11 @@ export class RdbBackend implements Backend {
     const rows = await links.delete(
       E.and(E.eq(links.f_session_id, id), E.gte(links.f_sequence, fromSequence)),
       ["f_event_id"],
+    );
+    // 段跟着行一起收：被截断到段内的那次压缩已经不存在了，留着它会指到不存在的区间。
+    const segments = sessionSegments.table(rdb);
+    await segments.delete(
+      E.and(E.eq(segments.f_session_id, id), E.gte(segments.f_end_seq, fromSequence)),
     );
     return rows.map((row) => row.f_event_id);
   }

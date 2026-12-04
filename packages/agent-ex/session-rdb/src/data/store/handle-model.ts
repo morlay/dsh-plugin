@@ -12,13 +12,15 @@ import {
   SessionPersistenceNotFoundError,
   materializeCreateHeader,
   validateStoredEvents,
-  type SessionAccess,
-  type SessionHandle,
-  type SessionPersistenceCreateOptions,
-  type SessionPersistenceListOptions,
-  type SessionPersistenceOpenOptions,
-  type SessionPersistenceSnapshot,
-  type SessionPersistenceStatOptions,
+} from "@morlay/dsh-session-persistence";
+import type {
+  SessionAccess,
+  SessionHandle,
+  SessionPersistenceCreateOptions,
+  SessionPersistenceListOptions,
+  SessionPersistenceOpenOptions,
+  SessionPersistenceSnapshot,
+  SessionPersistenceStatOptions,
 } from "@morlay/dsh-session-persistence/contract";
 import { RdbSessionHandle } from "./handles.ts";
 import { repairReadView } from "./read-view/index.ts";
@@ -95,6 +97,22 @@ export function createHandleModel(deps: StorePorts) {
             }),
           );
         }
+        // **惰性 open**（契约面行为变更，见 `RdbSessionHandle.read` 的 JSDoc）：读句柄不再为了"知道
+        // cursor"而整段读一次——会话行里就有 head 与 seed 长度。校验与读视图修复挪到第一次**整段**
+        // `read()`：窗口读不该为整段校验付钱。
+        const row = await deps.backend().reads.getSession(id);
+        if (row === undefined) throw new SessionPersistenceNotFoundError(id);
+        const head = row.fHeadSequence;
+        if (Number.isSafeInteger(head) && head >= -1) {
+          return deps.tracker.adopt(
+            new RdbSessionHandle(deps.host(), id, rowToMeta(row), "read", {
+              cursor: head + 1,
+              materialized: true,
+              inheritedEventCount: SessionLogOffset(row.fSeedLength ?? 0),
+            }),
+          );
+        }
+        // 兜底：会话行没有可用的 head（老库 / 异常行）→ 退回旧行为，open 时读整段（含校验）。
         const log = await deps.readPath().readLog(id, {}, options?.signal);
         if (log === undefined) throw new SessionPersistenceNotFoundError(id);
         repairReadView(log.events);
@@ -148,10 +166,16 @@ export function createHandleModel(deps: StorePorts) {
       await deps.ready();
       options?.signal?.throwIfAborted();
       const pending = deps.tracker.pendingOf(id);
+      // 还没落库的会话没有存储末端（也没有行）：`eventCount` 缺省，消费方据此退回整段读。
       if (pending !== undefined) return { header: pending.header, revision: pending.revision };
       const row = await deps.backend().reads.getSession(id);
       if (row === undefined) return undefined;
-      return { header: rowToMeta(row), revision: deps.revisionOf(row) };
+      return {
+        header: rowToMeta(row),
+        revision: deps.revisionOf(row),
+        // 逻辑事件数：会话行里就有 head 指针（`f_head_sequence`），不必再 count 一次事件行。
+        eventCount: row.fHeadSequence + 1,
+      };
     },
 
     async list(

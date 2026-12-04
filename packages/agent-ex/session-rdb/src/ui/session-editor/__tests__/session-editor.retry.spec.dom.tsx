@@ -4,7 +4,7 @@
 // 判据全部**读库**：子会话在库里、父会话一条不动（旧实现下这两条必红 —— 那时是就地截断）、
 // 重放的那条输入带着自己铸的 requestId 落进子会话。
 // 装配里**没挂** workspace 组：所以这一次的归档是真的失败 —— 子会话仍在库里，动作仍报生效（只报不滚）。
-import { SessionId } from "@morlay/dsh-session/contract";
+import { SessionId, type SessionEvent } from "@morlay/dsh-session/contract";
 import { fireEvent, screen } from "@testing-library/react";
 import { describe, expect, test } from "@morlay/session-rdb/testing";
 import { onTestFinished } from "vitest";
@@ -14,8 +14,8 @@ import { nodeOf, renderUserMessage } from "../../../__tests__/support/e2e-render
 import { waitFor } from "../../../__tests__/support/wait.ts";
 import { meta, twoTurnLog } from "@morlay/dsh-session/testing";
 
-const seqsOf = (events: readonly { seq: unknown }[]): number[] =>
-  events.map((event) => event.seq as number);
+// 库里的日志是 `SessionEvent`：`seq` 本来就带着品牌类型，直接读即可（不再断言一次）。
+const seqsOf = (events: readonly SessionEvent[]): number[] => events.map((event) => event.seq);
 
 // 铸出来的 prompt 去重键：形状是 UUID（每条各自铸一个，不是复用一个常量）。
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
@@ -27,11 +27,10 @@ interface Inserted {
 }
 
 // 库里所有「进过收件箱」的消息（`agent/inbox/spliced` 的 inserted）：重放的那条就在这里。
-function insertedOf(events: readonly { type: string; data: unknown }[]): Inserted[] {
+// 事件按 `type` 收窄之后 `data.inserted` 就是真类型（上游那条事件的载荷），不需要再断言形状。
+function insertedOf(events: readonly SessionEvent[]): readonly Inserted[] {
   return events.flatMap((event) =>
-    event.type !== "agent/inbox/spliced"
-      ? []
-      : ((event.data as { inserted?: readonly Inserted[] }).inserted ?? []),
+    event.type !== "agent/inbox/spliced" ? [] : (event.data.inserted ?? []),
   );
 }
 
@@ -45,15 +44,15 @@ async function flushAll(host: Host): Promise<void> {
 
 // 从库里找派生出来的那个会话（排除父会话）：子会话由服务端铸 id。
 async function childIdOf(host: Host, parentId: string): Promise<string> {
-  const rows = await waitFor(
+  const listed = await waitFor(
     async () => {
       await flushAll(host);
       return await host.persistence.list();
     },
-    (rows) => rows.some((row) => String(row.header.id) !== parentId),
+    (current) => current.some((row) => String(row.header.id) !== parentId),
     "重试没有在库里落下子会话",
   );
-  return String(rows.find((row) => String(row.header.id) !== parentId)?.header.id);
+  return String(listed.find((row) => String(row.header.id) !== parentId)?.header.id);
 }
 
 async function boot(id: string): Promise<{ host: Host; client: Client }> {

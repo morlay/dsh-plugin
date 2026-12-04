@@ -1,10 +1,13 @@
 // surface 操作的读视图修复：replace 的溯源、区间钳制与 metering 的范围同步。
 //
 // 判据是「读出来的视图要能折叠」：坏边界降级成 append，区间按 metering 的阴影数钳住。
+// 这几种字段来自盘上的 JSON，形状不可信：一律经 `recordView` 取出来逐字段判，不按声明硬读。
 import { SessionSeq } from "@morlay/dsh-session/contract";
-import type { SessionEvent } from "@morlay/dsh-session/contract";
+import type { SessionEvent, SurfaceEvent } from "@morlay/dsh-session/contract";
+import { recordView } from "../../record.ts";
 
-const SURFACE_EVENT_TYPES = new Set([
+// surface 事件（带 surface 信封的那几条）：上游 `SurfaceEventType` 的运行期集合，也是 `SurfaceEvent` 的判别式。
+const SURFACE_EVENT_TYPES: ReadonlySet<string> = new Set([
   "system/message",
   "developer/message",
   "user/message",
@@ -12,7 +15,44 @@ const SURFACE_EVENT_TYPES = new Set([
   "tool/result",
 ]);
 
-const METERING_EVENT_TYPES = new Set(["compaction/summary", "compaction/prune"]);
+const METERING_EVENT_TYPES: ReadonlySet<string> = new Set(["compaction/summary", "compaction/prune"]);
+
+/**
+ * 这条事件是不是 surface 事件（`SurfaceEvent` 的判别式）。
+ * @param event - 任意一条事件。
+ * @returns 是 surface 事件时收窄成 `SurfaceEvent`（`surfaceOp` / `sourceEventSeqs` 才有意义）。
+ */
+export function isSurfaceEvent(event: SessionEvent): event is SurfaceEvent {
+  return SURFACE_EVENT_TYPES.has(event.type);
+}
+
+function isEventSeqLike(value: unknown): value is number {
+  return (
+    typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && !Object.is(value, -0)
+  );
+}
+
+// `replace` 型 surfaceOp 的坐标（旧代写 `start` / `end`，当前写 `startSeq` / `endSeq`）。
+function replaceOpOf(value: unknown): { startSeq: number; endSeq: number } | undefined {
+  const record = recordView(value);
+  if (record === undefined || record["op"] !== "replace") return undefined;
+  const startSeq = record["startSeq"] ?? record["start"];
+  const endSeq = record["endSeq"] ?? record["end"];
+  if (!isEventSeqLike(startSeq) || !isEventSeqLike(endSeq)) return undefined;
+  return { startSeq, endSeq };
+}
+
+// metering 事件的 `data`（压缩摘要 / 剪枝那份）：阴影过的事件 seq，数组元素逐项判，形状不对就当没有。
+function shadowedSeqsOf(data: unknown): number[] | undefined {
+  const shadowed = recordView(data)?.["shadowedSeqs"];
+  if (!Array.isArray(shadowed)) return undefined;
+  const seqs: number[] = [];
+  for (const item of shadowed) {
+    if (!isEventSeqLike(item)) return undefined;
+    seqs.push(item);
+  }
+  return seqs;
+}
 
 // 升序的 surface 事件 seq 索引：读视图修复里的溯源（replace 的 `sourceEventSeqs` 与
 // metering 的 `shadowedSeqs`）共用这一份，避免每个 replace 各扫一遍全量事件。
@@ -48,29 +88,18 @@ export function recomputeReplaceProvenance(events: SessionEvent[]): void {
   const seqs = surfaceSeqIndex(events);
   for (let i = 0; i < events.length; i++) {
     const event = events[i]!;
-    const raw = event as Record<string, unknown>;
-    const op = raw.surfaceOp;
-    if (typeof op !== "object" || op === null || (op as { op?: string }).op !== "replace") {
-      continue;
-    }
-    const { startSeq, endSeq } = op as { startSeq: number; endSeq: number };
+    const record = recordView(event);
+    if (record === undefined) continue;
+    const replace = replaceOpOf(record["surfaceOp"]);
+    if (replace === undefined) continue;
     const metering = i > 0 ? events[i - 1] : undefined;
-    const meteringData =
+    const shadowed =
       metering !== undefined && METERING_EVENT_TYPES.has(metering.type)
-        ? (metering.data as Record<string, unknown>)
+        ? shadowedSeqsOf(metering.data)
         : undefined;
-    if (meteringData?.shadowedSeqs !== undefined) {
-      raw.sourceEventSeqs = meteringData.shadowedSeqs;
-      continue;
-    }
-    raw.sourceEventSeqs = surfaceSeqsInRange(seqs, startSeq, endSeq);
+    record["sourceEventSeqs"] =
+      shadowed ?? surfaceSeqsInRange(seqs, replace.startSeq, replace.endSeq);
   }
-}
-
-function isEventSeqLike(value: unknown): value is number {
-  return (
-    typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && !Object.is(value, -0)
-  );
 }
 
 function isDeepEqualJson(a: unknown, b: unknown): boolean {
@@ -79,35 +108,31 @@ function isDeepEqualJson(a: unknown, b: unknown): boolean {
     if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
     return a.every((item, i) => isDeepEqualJson(item, b[i]));
   }
-  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
-  const aKeys = Object.keys(a as Record<string, unknown>);
-  const bRecord = b as Record<string, unknown>;
+  const aRecord = recordView(a);
+  const bRecord = recordView(b);
+  if (aRecord === undefined || bRecord === undefined) return false;
+  const aKeys = Object.keys(aRecord);
   if (aKeys.length !== Object.keys(bRecord).length) return false;
-  return aKeys.every(
-    (key) =>
-      Object.hasOwn(bRecord, key) &&
-      isDeepEqualJson((a as Record<string, unknown>)[key], bRecord[key]),
-  );
+  return aKeys.every((key) => Object.hasOwn(bRecord, key) && isDeepEqualJson(aRecord[key], bRecord[key]));
 }
 
 function toolResultRewriteContentOnly(original: SessionEvent, replacement: SessionEvent): boolean {
   // V4 起 `content` 就是结果内容本身（工具身份在消息顶层的 `toolCallId`），所以「只改结果」的
   // 重写等于「除了 `content` 之外逐字相同」。
-  const originalData = original.data as Record<string, unknown>;
-  const replacementData = replacement.data as Record<string, unknown>;
-  const originalMessage = originalData["message"] as { content?: unknown } | undefined;
-  const replacementMessage = replacementData["message"] as { content?: unknown } | undefined;
-  if (!Array.isArray(originalMessage?.content) || !Array.isArray(replacementMessage?.content)) {
+  const originalData = recordView(original.data);
+  const replacementData = recordView(replacement.data);
+  if (originalData === undefined || replacementData === undefined) return false;
+  const originalMessage = recordView(originalData["message"]);
+  const replacementMessage = recordView(replacementData["message"]);
+  if (originalMessage === undefined || replacementMessage === undefined) return false;
+  if (!Array.isArray(originalMessage["content"]) || !Array.isArray(replacementMessage["content"])) {
     return false;
   }
   const rest = (data: Record<string, unknown>, message: Record<string, unknown>): unknown => ({
     ...data,
     message: { ...message, content: null },
   });
-  return isDeepEqualJson(
-    rest(originalData, originalMessage as Record<string, unknown>),
-    rest(replacementData, replacementMessage as Record<string, unknown>),
-  );
+  return isDeepEqualJson(rest(originalData, originalMessage), rest(replacementData, replacementMessage));
 }
 
 export function findSurfaceRepairs(events: readonly SessionEvent[]): {
@@ -123,8 +148,7 @@ export function findSurfaceRepairs(events: readonly SessionEvent[]): {
   const clampEnd = new Map<number, number>();
   for (let index = 0; index < events.length; index++) {
     const event = events[index]!;
-    const raw = event as SessionEvent & { surfaceOp?: unknown };
-    const op = raw.surfaceOp;
+    const op = recordView(event)?.["surfaceOp"];
     if (op === undefined) {
       if (SURFACE_EVENT_TYPES.has(event.type)) {
         addAppendMarker.add(event.seq);
@@ -141,26 +165,16 @@ export function findSurfaceRepairs(events: readonly SessionEvent[]): {
       clearSurfaceOp.add(event.seq);
       continue;
     }
-    const replace =
-      typeof op === "object" && op !== null && !Array.isArray(op)
-        ? (op as Record<string, unknown>)
-        : undefined;
-    const start = replace?.["startSeq"];
-    const end = replace?.["endSeq"];
-    const shapeOk =
-      replace !== undefined &&
-      replace["op"] === "replace" &&
-      isEventSeqLike(start) &&
-      isEventSeqLike(end);
-    const startIdx = shapeOk ? nodes.indexOf(start as number) : -1;
-    let endIdx = shapeOk ? nodes.indexOf(end as number) : -1;
+    const replace = replaceOpOf(op);
+    const startIdx = replace === undefined ? -1 : nodes.indexOf(replace.startSeq);
+    let endIdx = replace === undefined ? -1 : nodes.indexOf(replace.endSeq);
 
     let clamped: number | undefined;
-    if (shapeOk && startIdx !== -1 && endIdx === -1) {
+    if (replace !== undefined && startIdx !== -1 && endIdx === -1) {
       clamped = clampReplaceEnd(events, index, nodes, startIdx);
       if (clamped !== undefined) endIdx = nodes.indexOf(clamped);
     }
-    const rangeOk = shapeOk && startIdx !== -1 && endIdx !== -1 && startIdx <= endIdx;
+    const rangeOk = replace !== undefined && startIdx !== -1 && endIdx !== -1 && startIdx <= endIdx;
 
     const provenanceOk = event.type !== "assistant/message";
     let rewriteOk = true;
@@ -193,8 +207,8 @@ function clampReplaceEnd(
 ): number | undefined {
   const metering = index > 0 ? events[index - 1] : undefined;
   if (metering === undefined || !METERING_EVENT_TYPES.has(metering.type)) return undefined;
-  const shadowedSeqs = (metering.data as Record<string, unknown>)["shadowedSeqs"];
-  if (!Array.isArray(shadowedSeqs) || shadowedSeqs.length === 0) return undefined;
+  const shadowedSeqs = shadowedSeqsOf(metering.data);
+  if (shadowedSeqs === undefined || shadowedSeqs.length === 0) return undefined;
   return nodes[Math.min(startIdx + shadowedSeqs.length - 1, nodes.length - 1)];
 }
 
@@ -209,21 +223,24 @@ export function repairSurfaceOps(events: SessionEvent[]): void {
     return;
   }
   for (const event of events) {
-    const raw = event as SessionEvent & { surfaceOp?: unknown };
+    const record = recordView(event);
+    if (record === undefined) continue;
     const clamped = repairs.clampEnd.get(event.seq);
     if (repairs.degradeToAppend.has(event.seq)) {
-      raw.surfaceOp = "append";
+      record["surfaceOp"] = "append";
     } else if (clamped !== undefined) {
-      const op = raw.surfaceOp as { startSeq: number };
-      raw.surfaceOp = {
+      // 记进 `clampEnd` 的那条本来就带着 replace 坐标（`findSurfaceRepairs` 只在坐标对得上时才记）。
+      const replace = replaceOpOf(record["surfaceOp"]);
+      if (replace === undefined) continue;
+      record["surfaceOp"] = {
         op: "replace",
-        startSeq: SessionSeq(op.startSeq),
+        startSeq: SessionSeq(replace.startSeq),
         endSeq: SessionSeq(clamped),
       };
     } else if (repairs.addAppendMarker.has(event.seq)) {
-      raw.surfaceOp = "append";
+      record["surfaceOp"] = "append";
     } else if (repairs.clearSurfaceOp.has(event.seq)) {
-      delete raw.surfaceOp;
+      delete record["surfaceOp"];
     }
   }
 }
@@ -233,16 +250,13 @@ export function syncMeteringRanges(events: SessionEvent[]): void {
   for (let i = 1; i < events.length; i++) {
     const metering = events[i - 1]!;
     if (!METERING_EVENT_TYPES.has(metering.type)) continue;
-    const event = events[i]!;
-    const op = (event as SessionEvent & { surfaceOp?: unknown }).surfaceOp;
-    if (typeof op !== "object" || op === null || (op as { op?: string }).op !== "replace") continue;
-    const { startSeq, endSeq } = op as { startSeq: number; endSeq: number };
-    const data = metering.data as typeof metering.data & {
-      shadowedRange?: { start: number; end: number };
-      shadowedSeqs?: number[];
-    };
-    if (data.shadowedRange?.start === startSeq && data.shadowedRange.end === endSeq) continue;
-    data.shadowedRange = { start: startSeq, end: endSeq };
-    data.shadowedSeqs = surfaceSeqsInRange(seqs, startSeq, endSeq);
+    const data = recordView(metering.data);
+    if (data === undefined) continue;
+    const replace = replaceOpOf(recordView(events[i]!)?.["surfaceOp"]);
+    if (replace === undefined) continue;
+    const range = recordView(data["shadowedRange"]);
+    if (range?.["start"] === replace.startSeq && range["end"] === replace.endSeq) continue;
+    data["shadowedRange"] = { start: replace.startSeq, end: replace.endSeq };
+    data["shadowedSeqs"] = surfaceSeqsInRange(seqs, replace.startSeq, replace.endSeq);
   }
 }

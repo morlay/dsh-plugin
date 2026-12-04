@@ -1,9 +1,11 @@
 // live 会话的写路由：把四个生命周期事件与四张内存表收在一处。
 //
 // 会话级的「缓冲—句柄—失败终态」都在这里；句柄自己的批量窗口在 `handles.ts`。
-import type { Session, SessionEvent, SessionId } from "@morlay/dsh-session/contract";
+import type { Session } from "@morlay/dsh-session";
+import type { SessionEvent, SessionId } from "@morlay/dsh-session/contract";
 import type { SessionHandle } from "@morlay/dsh-session-persistence/contract";
 import type { RdbStoreHost } from "./host.ts";
+import { recordView } from "../record.ts";
 import { liveEventsOf } from "./derived-state.ts";
 import { repairReadView } from "./read-view/index.ts";
 
@@ -45,6 +47,21 @@ export interface LiveRoutingDeps {
 export interface LiveHandle extends SessionHandle {
   enqueueLive(event: SessionEvent, reportBackgroundFailure: (error: unknown) => void): void;
   drainLive(): Promise<void>;
+}
+
+// 句柄面是**两套类型**（`SessionHandle` 与它的 live 子集）：tracker / 后端交回来的是宽的那一份，
+// 批量窗口的两个入口在不在只能运行时判。缺了就没法把事件排进窗口，报出来而不是静默直接写。
+function isLiveHandle(value: unknown): value is LiveHandle {
+  const record = recordView(value);
+  if (record === undefined) return false;
+  return typeof record["enqueueLive"] === "function" && typeof record["drainLive"] === "function";
+}
+
+function requiresLiveHandle(value: unknown, what: string): LiveHandle {
+  if (!isLiveHandle(value)) {
+    throw new Error(`session-rdb: ${what} 不是 live 写句柄（缺 enqueueLive / drainLive）`);
+  }
+  return value;
 }
 
 export class LiveRouting {
@@ -163,7 +180,9 @@ export class LiveRouting {
   }
 
   private writerOf(id: SessionId): LiveHandle | undefined {
-    return this.deps.host.tracker.writerOf(id) as LiveHandle | undefined;
+    const writer = this.deps.host.tracker.writerOf(id);
+    if (writer === undefined) return undefined;
+    return requiresLiveHandle(writer, `writer of session "${id}"`);
   }
 
   private async ensureHandle(session: Session): Promise<void> {
@@ -172,7 +191,10 @@ export class LiveRouting {
     const stored = (await this.deps.hasStoredRow(id)) ? await this.deps.readLog(id) : undefined;
     let handle: LiveHandle;
     if (stored === undefined) {
-      handle = (await this.deps.create(session.header, session.inheritedEventCount)) as LiveHandle;
+      handle = requiresLiveHandle(
+        await this.deps.create(session.header, session.inheritedEventCount),
+        `created handle of session "${id}"`,
+      );
       // 建会话时带进来的 seed 已经在内存 log 里（早于写句柄存在），这里补落库：
       // 不补的话存储 head 停在 -1，rewind / fork 的边界校验会一律判"超出存储 head"。
       const seed = liveEventsOf(session);
@@ -196,7 +218,7 @@ export class LiveRouting {
           `session "${id}" already has a persisted log on disk that does not match this live session (id collision)`,
         );
       }
-      handle = (await this.deps.openWrite(id)) as LiveHandle;
+      handle = requiresLiveHandle(await this.deps.openWrite(id), `opened writer of session "${id}"`);
       const suffix = seed.slice(stored.events.length);
       if (suffix.length > 0) await handle.append(suffix);
     }

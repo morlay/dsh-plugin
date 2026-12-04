@@ -22,7 +22,7 @@ export interface RdbStoreHost {
 
   readLog(
     id: SessionId,
-    options?: { fromSeq?: number },
+    options?: { fromSeq?: number; toSeq?: number },
     signal?: AbortSignal,
   ): Promise<RdbLogView | undefined>;
 

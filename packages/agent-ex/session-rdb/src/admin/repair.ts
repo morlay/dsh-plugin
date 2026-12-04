@@ -11,10 +11,7 @@ import type { SessionEvent, SessionHeader } from "@morlay/dsh-session/contract";
 import type { Backend, EventRow, SessionRow } from "../data/backend.ts";
 import { SessionStoreError } from "../data/errors.ts";
 import { rowToEvent, rowToMeta } from "../data/store/log/rows.ts";
-import type {
-  SessionRepairAction,
-  SessionRepairValue,
-} from "../endpoint/session-admin-endpoint.ts";
+import type { SessionRepairAction, SessionRepairValue } from "@morlay/session-rdb/endpoint";
 import type { DerivationRepairReport } from "./consistency.ts";
 import { sessionNotFound } from "./locate.ts";
 
@@ -22,7 +19,7 @@ import { sessionNotFound } from "./locate.ts";
 export interface RepairDeps {
   ready(): Promise<void>;
   backend(): Backend;
-  // 「运行中」的判据在写侧的两本账（还有写句柄，或还有没物化的 pending）：修法要动一条写完的日志。
+  // 「运行中」的判据在写侧的两本账（还有写句柄，或还有没落地的 pending）：修法要动一条写完的日志。
   isLive(id: string): boolean;
   // 整段重写：写路径的 replaceSessionLog（截断 + 重写 + head 复位 + seed 收缩同事务）。
   replaceLog(
@@ -46,11 +43,11 @@ export interface RepairDeps {
  * @returns 边界下标（等于行数表示整段都可读）。
  */
 export function readableBoundary(rows: readonly EventRow[]): number {
-  const base = Number(rows[0]?.fSequence ?? 0);
+  const base = rows[0]?.fSequence ?? 0;
   for (let index = 0; index < rows.length; index += 1) {
     const row = rows[index];
     if (row === undefined) return index;
-    if (Number(row.fSequence) !== base + index) return index;
+    if (row.fSequence !== base + index) return index;
     try {
       rowToEvent(row);
     } catch {
@@ -129,7 +126,7 @@ export function createRepair(deps: RepairDeps) {
         await tx.updateHead(sessionId, previous?.fEventId ?? "", boundary - 1);
         // 种子段跟着收，与 rewrite 同口径（`min(seed, boundary)`）：边界落在种子段内时，光删尾部会留下
         // `seed > 日志长度`，那正是体检的 `seed-length-drift`——修法不该自己制造漂移。只收不扩。
-        const seed = Number(row.fSeedLength ?? 0);
+        const seed = row.fSeedLength ?? 0;
         if (seed > boundary) await tx.updateSeedLength(sessionId, boundary);
         await tx.bumpRevision(sessionId);
       });
@@ -153,7 +150,7 @@ export function createRepair(deps: RepairDeps) {
       const rows = await backend.reads.getEventRows(sessionId);
       const boundary = readableBoundary(rows);
       const events = rows.slice(0, boundary).map((event) => rowToEvent(event));
-      const inherited = Math.min(Number(row.fSeedLength ?? 0), events.length);
+      const inherited = Math.min(row.fSeedLength ?? 0, events.length);
       await deps.replaceLog(sessionId, rowToMeta(row), inherited, events);
       return {
         sessionId,
@@ -167,5 +164,5 @@ export function createRepair(deps: RepairDeps) {
 
 // 日志长度：head + 1（删除时用它回报丢掉多少条）。
 function logLengthOf(row: Pick<SessionRow, "fHeadSequence">): number {
-  return Math.max(Number(row.fHeadSequence) + 1, 0);
+  return Math.max(row.fHeadSequence + 1, 0);
 }

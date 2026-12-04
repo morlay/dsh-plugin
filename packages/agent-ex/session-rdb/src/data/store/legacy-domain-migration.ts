@@ -4,7 +4,7 @@
 // 幂等由调用方用 `t_schema_migrations` 账本控制：搬过一次就不再搬，否则用户清空工作区后重启会把旧数据搬回来。
 import { SessionId } from "@morlay/dsh-session/contract";
 import { WorkspaceId } from "@morlay/dsh-workspace/contract";
-import type { StorageRepository } from "../../contract/storage-repository.contract.ts";
+import type { StorageRepository } from "@morlay/session-rdb/contract";
 
 export interface LegacyWorkspaceRow {
   id: string;

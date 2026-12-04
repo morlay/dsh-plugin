@@ -3,21 +3,21 @@
 // 页面只认识注入面（`ConversationManagerFace`）：信号怎么变成 `sessionAdmin/cancel` 是控制器的事
 // （那一条在 `conversation-manager.controller.spec.dom.ts` 里钉），这里钉的是页面这一侧的形状。
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import type { ReactNode } from "react";
 import { describe, expect, test } from "@morlay/session-rdb/testing";
 import { vi } from "vitest";
 import { ConversationManagerPage } from "../conversation-manager-page.tsx";
 import { ConversationManagerRequestError } from "../conversation-manager.controller.ts";
 import type { ConversationImportOptions } from "../conversation-manager.controller.ts";
 import { zh } from "../locales.ts";
-import type { ConversationManagerKey } from "../locales.ts";
+import type { ConversationManagerTranslate } from "../locales.ts";
 
-const t = ((key: ConversationManagerKey, args?: Record<string, unknown>) => {
+// 翻译座：签名就是 `ConversationManagerTranslate`（按真字典取值，占位符按参数替换）。
+const t: ConversationManagerTranslate = (key, args) => {
   const template: string = zh[key] ?? key;
   return args === undefined
     ? template
     : template.replace(/\{(\w+)\}/g, (_match: string, name: string) => String(args[name]));
-}) as never;
+};
 
 // 页面的动作面替身：只把导入那条换成「等取消」的，其余给空实现。
 function facesWith(options: {
@@ -74,8 +74,7 @@ function facesWith(options: {
 }
 
 function renderPage(faces: ReturnType<typeof facesWith>): HTMLElement {
-  const Page = ConversationManagerPage as unknown as (props: Record<string, unknown>) => ReactNode;
-  return render(<Page t={t} {...faces} />).container;
+  return render(<ConversationManagerPage t={t} {...faces} />).container;
 }
 
 describe("对话管理页：导入的取消", () => {

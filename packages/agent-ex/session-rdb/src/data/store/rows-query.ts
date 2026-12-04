@@ -34,10 +34,10 @@ export type {
   SessionRowsArchivedFilter,
   SessionRowsFilterArgs,
   SessionRowsOriginFilter,
-} from "../../contract/data-shapes.contract.ts";
-export type { SessionRowsSearchStage } from "../../endpoint/session-admin-endpoint.ts";
-import type { SessionRowsFilterArgs } from "../../contract/data-shapes.contract.ts";
-import type { SessionRowsSearchStage } from "../../endpoint/session-admin-endpoint.ts";
+} from "@morlay/session-rdb/contract";
+export type { SessionRowsSearchStage } from "@morlay/session-rdb/endpoint";
+import type { SessionRowsFilterArgs } from "@morlay/session-rdb/contract";
+import type { SessionRowsSearchStage } from "@morlay/session-rdb/endpoint";
 
 // 条件构造要的列引用。
 export interface SessionRowsColumns {

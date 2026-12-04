@@ -7,8 +7,8 @@ import { classifyError, DbError, type DialectName } from "@morlay/zephyr-rdb";
 
 // 域码的形状在 `contract/session-failure.contract.ts`（最底层）：浏览器半的文案映射也要它，
 // 而浏览器半只许从 `./endpoint` 取。这里只转出，抛出方仍用这个类型。
-export type { SessionStoreFailure } from "../contract/session-failure.contract.ts";
-import type { SessionStoreFailure } from "../contract/session-failure.contract.ts";
+export type { SessionStoreFailure } from "@morlay/session-rdb/contract";
+import type { SessionStoreFailure } from "@morlay/session-rdb/contract";
 
 // 一次失败的域语义：码是稳定面，message 只给人看，cause 是原因链（库层错误在里面）。
 export class SessionStoreError extends Error {

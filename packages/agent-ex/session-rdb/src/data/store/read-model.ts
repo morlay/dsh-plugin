@@ -12,8 +12,8 @@ import {
   type Condition,
   type ExprOperand,
 } from "@morlay/zephyr-rdb";
-import type { EventRow, ReadModel, SessionRow } from "../backend.ts";
-import { events, sessionEvents, sessions } from "../entities/index.ts";
+import type { EventRow, ReadModel, SegmentRow, SessionRow } from "../backend.ts";
+import { events, sessionEvents, sessionSegments, sessions } from "../entities/index.ts";
 
 export type { ReadModel };
 
@@ -21,6 +21,7 @@ export function createReadModel(database: Database): ReadModel {
   const sessionsTable = sessions.table(database);
   const eventsTable = events.table(database);
   const links = sessionEvents.table(database);
+  const segments = sessionSegments.table(database);
 
   const columns = {
     session: {
@@ -33,6 +34,8 @@ export function createReadModel(database: Database): ReadModel {
       seq: links.f_sequence,
       type: eventsTable.f_type,
       time: eventsTable.f_created_at,
+      segment: links.f_segment_id,
+      surface: links.f_surface_op,
     },
   };
 
@@ -46,12 +49,14 @@ export function createReadModel(database: Database): ReadModel {
       return undefined;
     },
 
-    async getEventRows(id, fromSequence) {
+    async getEventRows(id, fromSequence, toSequence) {
       const rows: EventRow[] = [];
-      const condition =
-        fromSequence === undefined
-          ? eq(links.f_session_id, id)
-          : and(eq(links.f_session_id, id), gte(links.f_sequence, fromSequence));
+      // 窗口：`fromSequence` 含、`toSequence` 不含（`handle.read` 的范围读靠它只反序列化那几行）。
+      const condition = and(
+        eq(links.f_session_id, id),
+        fromSequence === undefined ? E.always() : gte(links.f_sequence, fromSequence),
+        toSequence === undefined ? E.always() : lt(links.f_sequence, toSequence),
+      );
       for await (const row of links
         .select({
           fEventId: links.f_event_id,
@@ -92,7 +97,7 @@ export function createReadModel(database: Database): ReadModel {
         .where(and(eq(links.f_session_id, id), lt(links.f_sequence, beforeSequence)))
         .orderBy("f_sequence", "desc")
         .limit(limit)) {
-        rows.push({ fSequence: Number(row.fSequence), fType: row.fType });
+        rows.push({ fSequence: row.fSequence, fType: row.fType });
       }
       return rows;
     },
@@ -128,7 +133,7 @@ export function createReadModel(database: Database): ReadModel {
       return rows;
     },
 
-    async selectEventMetas(id) {
+    async selectEventMetas(id, condition) {
       const rows: Array<{ seq: number; type: string; time: number; surfaceOp: string | null }> = [];
       for await (const row of links
         .select({
@@ -138,13 +143,34 @@ export function createReadModel(database: Database): ReadModel {
           fSurfaceOp: links.f_surface_op,
         })
         .join(events, eq(eventsTable.f_event_id, links.f_event_id))
-        .where(eq(links.f_session_id, id))
+        .where(and(eq(links.f_session_id, id), condition ?? E.always()))
         .orderBy("f_sequence")) {
         rows.push({
-          seq: Number(row.fSequence),
+          seq: row.fSequence,
           type: row.fType,
           time: Number(row.fCreatedAt),
           surfaceOp: row.fSurfaceOp ?? null,
+        });
+      }
+      return rows;
+    },
+
+    async listSegments(id) {
+      const rows: SegmentRow[] = [];
+      for await (const row of segments
+        .select({
+          fSegmentId: segments.f_segment_id,
+          fStartSeq: segments.f_start_seq,
+          fEndSeq: segments.f_end_seq,
+          fParentSegment: segments.f_parent_segment,
+        })
+        .where(eq(segments.f_session_id, id))
+        .orderBy("f_segment_id")) {
+        rows.push({
+          fSegmentId: row.fSegmentId,
+          fStartSeq: row.fStartSeq,
+          fEndSeq: row.fEndSeq,
+          fParentSegment: row.fParentSegment === null ? null : row.fParentSegment,
         });
       }
       return rows;
@@ -237,6 +263,11 @@ function eventRowOf(row: {
   };
 }
 
+// 可空文本列：SQLite 给 `string | null`，别的形状（不该出现）一律当没有。
+function textOrNull(value: unknown): string | null {
+  return typeof value === "string" ? value : null;
+}
+
 /** 列名原样 → 会话行的 camelCase（列名由表定义固定，这里是唯一一处映射）。 */
 export function sessionRowOf(row: Record<string, unknown>): SessionRow {
   return {
@@ -245,12 +276,12 @@ export function sessionRowOf(row: Record<string, unknown>): SessionRow {
     fHeadSequence: Number(row["f_head_sequence"]),
     fVersion: Number(row["f_version"]),
     fCreatedAt: Number(row["f_created_at"]),
-    fCwd: (row["f_cwd"] as string | null) ?? null,
-    fParentSession: (row["f_parent_session"] as string | null) ?? null,
+    fCwd: textOrNull(row["f_cwd"]),
+    fParentSession: textOrNull(row["f_parent_session"]),
     fSeedLength: row["f_seed_length"] === null ? null : Number(row["f_seed_length"]),
-    fOrigin: (row["f_origin"] as string | null) ?? null,
+    fOrigin: textOrNull(row["f_origin"]),
     fDelegationDepth: row["f_delegation_depth"] === null ? null : Number(row["f_delegation_depth"]),
-    fAgentPreset: (row["f_agent_preset"] as string | null) ?? null,
+    fAgentPreset: textOrNull(row["f_agent_preset"]),
     fIncarnation: String(row["f_incarnation"]),
     fRevision: Number(row["f_revision"]),
     fArchivedAt: row["f_archived_at"] === null ? null : Number(row["f_archived_at"]),

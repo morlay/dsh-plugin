@@ -5,7 +5,7 @@
 // 浏览器半（`./ui`）只从这里取，不引包根——包根聚合了宿主实现。
 // 域码是两端共用的**稳定面**（浏览器半的文案映射按码分派）：形状家在 `contract/`，这里转出一份。
 export type { SessionStoreFailure } from "../contract/session-failure.contract.ts";
-export * from "./session-admin-endpoint.ts";
+export * from "./session-admin.endpoint.ts";
 // 配平算法（两端都要的纯函数）在这里；**数据层原语**（会话日志的读写面）走
 // `@morlay/session-rdb/contract`——在这里转出等于给同一批符号造第二个 home。
 export * from "./balance.ts";

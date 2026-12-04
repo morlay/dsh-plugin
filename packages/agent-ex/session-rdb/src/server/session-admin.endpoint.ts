@@ -31,15 +31,14 @@ import {
   type SessionUsageRequest,
   type SessionUsageValue,
 } from "@morlay/session-rdb/endpoint";
-import { inject, Injectable, type OnInit } from "@morlay/zephyr";
-import { RemoteHandlers } from "@morlay/zephyr-app";
-import { RemoteGroup, asRemoteResult, registerRemoteGroup } from "@morlay/zephyr-app/remote";
-import { asRdbStore } from "../contract/session-rdb-store.contract.ts";
-import { SessionAgentControl } from "../contract/session-agent-control.contract.ts";
+import { inject, Injectable } from "@morlay/zephyr";
+import { RemoteGroup, asRemoteResult } from "@morlay/zephyr-app/remote";
+import { asRdbStore } from "@morlay/session-rdb/contract";
+import { SessionAgentControl } from "@morlay/session-rdb/contract";
 import { SessionAdminJobs } from "./session-admin-jobs.service.ts";
-import { parseUsageRange, resolveUsageSince } from "../data/usage.ts";
-import { MAX_IMPORT_ZIP_BYTES } from "../admin/import-export/parse.ts";
-import { SessionStoreError, throwIfCancelled } from "../data/errors.ts";
+import { parseUsageRange, resolveUsageSince } from "@morlay/session-rdb";
+import { MAX_IMPORT_ZIP_BYTES } from "@morlay/session-rdb";
+import { SessionStoreError, throwIfCancelled } from "@morlay/session-rdb";
 
 const MAX_PAGE_SIZE = 200;
 const DEFAULT_PAGE_SIZE = 20;
@@ -60,18 +59,12 @@ function fromBase64(value: string): Uint8Array {
 
 @RemoteGroup()
 @Injectable()
-export class SessionAdminEndpointDefault extends SessionAdminEndpoint implements OnInit {
-  private readonly handlers = inject(RemoteHandlers);
-
+export class SessionAdminEndpointDefault extends SessionAdminEndpoint {
   private readonly persistence = inject(SessionPersistence);
 
   private readonly agents = inject.optional(SessionAgentControl);
 
   private readonly jobs = new SessionAdminJobs();
-
-  onInit(): void {
-    registerRemoteGroup(this.handlers, this);
-  }
 
   override async rows(request: SessionRowsRequest) {
     return await asRemoteResult(async (): Promise<SessionRowsValue> => {
@@ -267,7 +260,7 @@ export class SessionAdminEndpointDefault extends SessionAdminEndpoint implements
       }
       const since = resolveUsageSince(parseUsageRange(range), Date.now());
       const report = await asRdbStore(this.persistence).usageReport(since);
-      return report as unknown as SessionUsageValue;
+      return report;
     });
   }
 

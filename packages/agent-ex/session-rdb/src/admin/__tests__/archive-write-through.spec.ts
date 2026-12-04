@@ -5,7 +5,6 @@
 // 所以「归档集合里有它」必须等价于「行上有标记」——这是页面归档按钮与批量归档靠的那条链路。
 import { SessionPersistence } from "@morlay/dsh-session-persistence";
 import { meta, turnLog } from "@morlay/dsh-session/testing";
-import type { WorkspaceDomainState } from "@morlay/dsh-workspace/contract";
 import { asRdbStore } from "@morlay/session-rdb";
 import { describe, expect, test } from "@morlay/session-rdb/testing";
 import { onTestFinished } from "vitest";
@@ -32,13 +31,13 @@ describe("L2 归档写穿", () => {
     const repository = await store.storageRepository();
 
     // 只写 workspace 域的 global（没碰会话表）：写穿要把标记落到会话行上。
-    const state = {
+    // `writeDomainGlobal` 收的就是 `unknown`（存进去的是 JSON），所以这里直接给那份文档，不用断言。
+    await repository.writeDomainGlobal("workspace", {
       initialized: true,
       workspaceIds: [],
       archivedSessionIds: ["arch-a"],
       pinnedSessionIds: [],
-    } as unknown as WorkspaceDomainState;
-    await repository.writeDomainGlobal("workspace", state);
+    });
 
     expect((await store.listRows({ archived: "only" })).items.map((row) => row.sessionId)).toEqual([
       "arch-a",

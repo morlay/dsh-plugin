@@ -1,4 +1,4 @@
-import { describe, expect, test } from "@morlay/session-rdb/testing";
+import { dataFieldOf, describe, expect, storedEventOf, test } from "@morlay/session-rdb/testing";
 import { onTestFinished } from "vitest";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -7,16 +7,15 @@ import { DatabaseSync } from "node:sqlite";
 
 import { SessionSeq } from "@morlay/dsh-session/contract";
 import type { SessionEvent } from "@morlay/dsh-session/contract";
-import {
-  ToolCallId,
-  createMessage,
-  createToolResultMessage,
-  createUserMessage,
-} from "@morlay/dsh-agent/contract";
+import { ToolCallId } from "@morlay/dsh-agent/server";
+import { createMessage, createToolResultMessage } from "@morlay/dsh-agent";
+import { createUserMessage } from "@deepseek-ai/dsh-llm";
 import { SessionPersistenceRdb as SessionPersistenceSqlite } from "@morlay/session-rdb";
 import { meta } from "@morlay/dsh-session/testing";
 import { needsShapeAdoption, normalizeToCurrentShape } from "@morlay/session-rdb";
 import { createCtx, mountOnto } from "../../__tests__/support/base.ts";
+import { persistenceOf } from "../../__tests__/support/impl.ts";
+import { recordView } from "../record.ts";
 
 // 旧代消息形状的读取：迁移链是**严格**的——它拒绝既有库里那批退役形状
 // （`request/header.header.system`、自造事件类型、inbox 的旧拼接形状），于是这些会话落到回退视图
@@ -24,19 +23,25 @@ import { createCtx, mountOnto } from "../../__tests__/support/base.ts";
 //
 // 另一类更隐蔽：版本号不足以决定走哪条路——库里存在「v4 标记 + 旧代形状」的会话，读之前要按内容再判一次。
 
+/**
+ * 事件的 `type` 是不是某个字符串：自造事件（`session-mode/selected`）不在上游事件表的联合里，
+ * 而这条判据要的正是「按字符串找」。参数按 `string` 收，联合类型因此能直接传进来（不用转换、不用断言）。
+ * @param event - 任意带 `type` 的信封。
+ * @param type - 要比的事件类型文本。
+ * @returns 是否相等。
+ */
+function typeIs(event: { readonly type: string }, type: string): boolean {
+  return event.type === type;
+}
+
 async function freshDbPath(): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), "dsh-legacy-shape-"));
   onTestFinished(() => rm(dir, { recursive: true, force: true }));
   return join(dir, "sessions.sqlite");
 }
 
-interface LoadedLog {
-  events: readonly {
-    type: string;
-    ignorable?: true;
-    data: { message?: { role?: string; source?: { kind?: string } } };
-  }[];
-}
+// `load` 的返回就是实现自己的那份（不另抄一份窄形状：抄了就得断言，而且两者会各自漂）。
+type LoadedLog = Awaited<ReturnType<SessionPersistenceSqlite["load"]>>;
 
 async function openHarness(path: string): Promise<{
   persistence: SessionPersistenceSqlite;
@@ -46,11 +51,11 @@ async function openHarness(path: string): Promise<{
   const ctx = createCtx();
   const fiber = await mountOnto(ctx, { config: { type: "sqlite", path } });
   // 表在 init 里建：先让 ready 落定，再允许直接 SQL 插入旧形状的行。
-  const persistence = ctx.sessionPersistence as SessionPersistenceSqlite;
+  const persistence = persistenceOf(ctx.sessionPersistence);
   await persistence.list();
   return {
     persistence,
-    load: (id) => (persistence as unknown as { load(id: string): Promise<LoadedLog> }).load(id),
+    load: (id) => persistence.load(id),
     dispose: () => fiber.dispose(),
   };
 }
@@ -100,7 +105,7 @@ function currentShapeLog(): SessionEvent[] {
       },
       surfaceOp: "append",
     },
-  ] as unknown as SessionEvent[];
+  ].map(storedEventOf);
 }
 
 // 把已落库的两条消息改回旧代形状（`source: plugin` 的 system、user 角色的 tool-result）。
@@ -174,24 +179,23 @@ describe("旧代消息形状的读取", () => {
       },
       { type: "session-branch/version", seq: SessionSeq(3), time: 3, data: { version: 1 } },
       { type: "turn/start", seq: SessionSeq(4), time: 4, data: { turn: 1 } },
-    ] as unknown as SessionEvent[];
+    ].map(storedEventOf);
 
     normalizeToCurrentShape(events);
 
-    const system = events[0] as unknown as { data: { message: { source: unknown } } };
-    expect(system.data.message.source).toEqual({ kind: "system-prompt" });
-    const tool = events[1] as unknown as {
-      data: { message: { role: string; toolCallId: string; content: unknown[]; isError: boolean } };
-    };
-    expect(tool.data.message).toMatchObject({
+    // 读的是**归一后**的那几格（按字段名读，不假定类型标签）：`message` 是盘上 JSON 里的对象。
+    const messageOf = (event: SessionEvent): Record<string, unknown> | undefined =>
+      recordView(dataFieldOf(event, "message"));
+    expect(messageOf(events[0]!)?.["source"]).toEqual({ kind: "system-prompt" });
+    expect(messageOf(events[1]!)).toMatchObject({
       role: "tool",
       toolCallId: "call-1",
       content: [],
       isError: true,
     });
-    expect((events[2] as unknown as { ignorable?: true }).ignorable).toBe(true);
+    expect(events[2]!.ignorable).toBe(true);
     // 已知的当前形状不动。
-    expect((events[3] as unknown as { ignorable?: true }).ignorable).toBeUndefined();
+    expect(events[3]!.ignorable).toBeUndefined();
   });
 
   test("marks our own event types ignorable, whoever wrote them (retired or current)", () => {
@@ -200,41 +204,47 @@ describe("旧代消息形状的读取", () => {
     const events = [
       { type: "session-mode/selected", seq: SessionSeq(0), time: 0, data: { sessionMode: "chat" } },
       { type: "agent-preset/selected", seq: SessionSeq(1), time: 1, data: { agentPreset: "chat" } },
-    ] as unknown as SessionEvent[];
+    ].map(storedEventOf);
 
     normalizeToCurrentShape(events);
 
-    expect((events[0] as unknown as { ignorable?: true }).ignorable).toBe(true);
+    expect(events[0]!.ignorable).toBe(true);
     // 上游已知的类型不动：它是必需事件，不该被当作可忽略的。
-    expect((events[1] as unknown as { ignorable?: true }).ignorable).toBeUndefined();
+    expect(events[1]!.ignorable).toBeUndefined();
     expect(
-      needsShapeAdoption([
-        { type: "session-mode/selected", seq: SessionSeq(0), time: 0, data: {} },
-      ] as unknown as SessionEvent[]),
+      needsShapeAdoption(
+        [{ type: "session-mode/selected", seq: SessionSeq(0), time: 0, data: {} }].map(
+          storedEventOf,
+        ),
+      ),
     ).toBe(true);
   });
 
   test("flags only the retired own event types and the old message shapes", () => {
     expect(
-      needsShapeAdoption([
-        { type: "session-branch/version", seq: SessionSeq(0), time: 0, data: {} },
-      ] as unknown as SessionEvent[]),
+      needsShapeAdoption(
+        [{ type: "session-branch/version", seq: SessionSeq(0), time: 0, data: {} }].map(
+          storedEventOf,
+        ),
+      ),
     ).toBe(true);
     expect(
-      needsShapeAdoption([
-        {
-          type: "system/message",
-          seq: SessionSeq(0),
-          time: 0,
-          data: { message: { source: { kind: "system-prompt" } } },
-        },
-      ] as unknown as SessionEvent[]),
+      needsShapeAdoption(
+        [
+          {
+            type: "system/message",
+            seq: SessionSeq(0),
+            time: 0,
+            data: { message: { source: { kind: "system-prompt" } } },
+          },
+        ].map(storedEventOf),
+      ),
     ).toBe(false);
     // 未知的**别家**类型不是「旧形状」：它们保持 fail loud（那可能是更新版本的 harness 写的）。
     expect(
-      needsShapeAdoption([
-        { type: "some-future/event", seq: SessionSeq(0), time: 0, data: {} },
-      ] as unknown as SessionEvent[]),
+      needsShapeAdoption(
+        [{ type: "some-future/event", seq: SessionSeq(0), time: 0, data: {} }].map(storedEventOf),
+      ),
     ).toBe(false);
   });
 
@@ -261,21 +271,26 @@ describe("旧代消息形状的读取", () => {
     const path = await freshDbPath();
     const { persistence, load, dispose } = await openHarness(path);
     try {
-      await persistence.createAndAppend(meta("own-current-event"), [
-        ...currentShapeLog(),
-        {
-          type: "session-mode/selected",
-          seq: SessionSeq(4),
-          time: 5,
-          data: { sessionMode: "chat" },
-        },
-      ] as unknown as SessionEvent[]);
+      await persistence.createAndAppend(
+        meta("own-current-event"),
+        [
+          ...currentShapeLog(),
+          {
+            type: "session-mode/selected",
+            seq: SessionSeq(4),
+            time: 5,
+            data: { sessionMode: "chat" },
+          },
+        ].map(storedEventOf),
+      );
 
       const { events } = await load("own-current-event");
 
-      const selected = events.find((event) => event.type === "session-mode/selected");
+      // 自造类型（`session-mode/selected`）按构造不在上游事件表里，所以按**字符串**找：
+      // 这个用例要证的正是「不在表里的自造事件也补了信封」。
+      const selected = events.find((event) => typeIs(event, "session-mode/selected"));
       expect(selected).toBeDefined();
-      expect((selected as unknown as { ignorable?: true }).ignorable).toBe(true);
+      expect(selected!.ignorable).toBe(true);
     } finally {
       await dispose();
     }

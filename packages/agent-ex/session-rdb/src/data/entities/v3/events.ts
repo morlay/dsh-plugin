@@ -12,6 +12,7 @@ export const events = defineTable({
     f_name: { type: "text", notNull: true, default: "" },
     f_action_id: { type: "text", notNull: true, default: "" },
     f_encoding: { type: "text", notNull: true, default: "" },
+    // 整行 JSON 存 TEXT：窗口读已经只读窗口那几行，堆的大头不在这一列（blob 实测无收益，见设计记录）。
     f_data: { type: "text", notNull: true },
     f_created_at: { type: "bigint", notNull: true, default: 0 },
   },

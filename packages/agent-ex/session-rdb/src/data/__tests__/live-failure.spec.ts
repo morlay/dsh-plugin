@@ -1,6 +1,6 @@
 import { Events } from "@morlay/dsh-session";
-import { SessionId, type SessionEvent } from "@morlay/dsh-session/contract";
-import { describe, expect, test } from "@morlay/session-rdb/testing";
+import { SessionId } from "@morlay/dsh-session/contract";
+import { describe, expect, storedEventOf, test } from "@morlay/session-rdb/testing";
 import { meta, oneTurnLog } from "@morlay/dsh-session/testing";
 import {
   createCtx,
@@ -11,7 +11,8 @@ import {
 async function mount(): Promise<{ ctx: Context; dispose: () => Promise<void> }> {
   const ctx = createCtx();
   const fiber = await mountOnto(ctx, { config: { type: "sqlite", path: ":memory:" } });
-  return { ctx, dispose: () => fiber.dispose() };
+  // 装配点返回的那份 ctx：服务的类型面在装配之后才成立，用返回值而不是造 ctx 的那个变量。
+  return { ctx: fiber.ctx, dispose: () => fiber.dispose() };
 }
 
 interface LogEntry {
@@ -25,7 +26,7 @@ function captureLogs(ctx: Context): LogEntry[] {
   ctx.logger.exporter({
     levels: { default: 3 },
     export: (message) => {
-      entries.push({ type: String(message.type), message: String(message.args[0]) });
+      entries.push({ type: message.type, message: String(message.args[0]) });
     },
   });
   return entries;
@@ -62,7 +63,7 @@ describe("live 会话的持久化失败态", () => {
       // 所以这里按它自己的生命周期把 ctx 交给它，再 emit。
       const appended = new Events.SessionEventAppended();
       appended.onInit(ctx);
-      appended.emit(live, oneTurnLog()[0] as SessionEvent);
+      appended.emit(live, storedEventOf(oneTurnLog()[0]));
       await waitFor(() => logs.some((entry) => entry.message.includes("dropping events")));
       expect(logs.map((entry) => entry.message).join("\n")).toContain("dropping events");
 

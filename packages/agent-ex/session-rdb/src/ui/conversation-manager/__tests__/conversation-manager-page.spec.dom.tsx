@@ -3,22 +3,43 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import type { ReactNode } from "react";
 import { describe, expect, test } from "@morlay/session-rdb/testing";
-import { vi } from "vitest";
+import { vi, type Mock } from "vitest";
 import { ConversationManagerPage } from "../conversation-manager-page.tsx";
 import type { ConversationManagerFace } from "../conversation-manager.controller.ts";
 import { ConversationManagerRequestError } from "../conversation-manager.controller.ts";
+import type { SessionRowsRequest } from "@morlay/session-rdb/endpoint";
+import type { ConversationManagerRowsPage } from "../conversation-manager.controller.ts";
 import frameCss from "../conversation-manager-page.module.css";
 import { zh } from "../locales.ts";
-import type { ConversationManagerKey } from "../locales.ts";
+import type { ConversationManagerTranslate } from "../locales.ts";
 
-const t = ((key: ConversationManagerKey, args?: Record<string, unknown>) => {
+// 字典的翻译座：函数形状就是 `ConversationManagerTranslate`（键收窄 + 可选参数），不必断言。
+const t: ConversationManagerTranslate = (key, args) => {
   const template: string = zh[key] ?? key;
   return args === undefined
     ? template
     : template.replace(/\{(\w+)\}/g, (_match: string, name: string) => String(args[name]));
-}) as never;
+};
+
+// 查一个**必须存在**的元素：`querySelector` / `queryAllByRole` 给 `Element | null`，缺了当场报——
+// 把断言留在用例里等于把「取不到」伪装成「取到了」。
+function elementOf(root: ParentNode, selector: string): HTMLElement {
+  const element = root.querySelector(selector);
+  if (!(element instanceof HTMLElement)) throw new TypeError(`[page spec] 没找到元素 ${selector}`);
+  return element;
+}
+
+// 读一个按钮 / 输入框的状态位：先判它真是那种元素，再读 `disabled` / `value`。
+function buttonOf(element: Element): HTMLButtonElement {
+  if (!(element instanceof HTMLButtonElement)) throw new TypeError("[page spec] 不是 button");
+  return element;
+}
+
+function inputOf(element: Element): HTMLInputElement {
+  if (!(element instanceof HTMLInputElement)) throw new TypeError("[page spec] 不是 input");
+  return element;
+}
 
 interface Row {
   sessionId: string;
@@ -54,7 +75,7 @@ const EMPTY_REPORT = {
 // 后端语义的替身：搜索 / 子代理过滤 / 排序 / 分页都在「宿主」做。
 function backendRows(rows: readonly Row[], archived: readonly string[]) {
   const archivedIds = new Set(archived);
-  return async (query: Record<string, unknown> = {}) => {
+  return async (query: SessionRowsRequest = {}) => {
     const needle = typeof query["query"] === "string" ? query["query"].toLowerCase() : "";
     const matched = rows
       .filter((row) => (query["includeSubagents"] === true ? true : row.origin !== "subagent"))
@@ -77,24 +98,30 @@ function backendRows(rows: readonly Row[], archived: readonly string[]) {
   };
 }
 
+/** 每个动作的替身：签名就是注入面上那一条（`vi.fn()` 不写类型参数时推不出方法面）。 */
+type FaceMocks = { [Name in keyof ConversationManagerFace]: Mock<ConversationManagerFace[Name]> };
+
 interface Bench {
-  faces: Record<keyof ConversationManagerFace, ReturnType<typeof vi.fn>>;
+  faces: FaceMocks;
   container: HTMLElement;
 }
 
 async function renderPage(options: {
   archived: readonly string[];
   sessions?: readonly Row[];
-  listRows?: (query?: Record<string, unknown>) => Promise<unknown>;
+  listRows?: ConversationManagerFace["listRows"];
   skipReady?: boolean;
-  faces?: Partial<Record<keyof ConversationManagerFace, unknown>>;
+  // 覆盖项也是替身（`vi.fn`）：按 `Bench["faces"]` 声明，于是拼出来的对象不必再断言。
+  faces?: Partial<Bench["faces"]>;
 }): Promise<Bench> {
   const rows = options.sessions ?? [A, B, C];
-  const faces = {
-    listRows: vi.fn(options.listRows ?? backendRows(rows, options.archived)),
+  const faces: Bench["faces"] = {
+    listRows: vi.fn<ConversationManagerFace["listRows"]>(options.listRows ?? backendRows(rows, options.archived)),
     archive: vi.fn(async () => undefined),
     unarchive: vi.fn(async () => undefined),
     remove: vi.fn(async () => undefined),
+    // 页面面里本来还有 `bulkDelete`：之前这份替身漏了它，页面的批量删除路径拿到的是 `undefined`。
+    bulkDelete: vi.fn(async () => ({ items: [] })),
     exportZip: vi.fn(async () => undefined),
     exportFiltered: vi.fn(async () => ({ items: [] })),
     importZip: vi.fn(async () => "session-new"),
@@ -104,14 +131,14 @@ async function renderPage(options: {
     loadUsage: vi.fn(async () => EMPTY_REPORT),
     ...options.faces,
   };
-  const Page = ConversationManagerPage as unknown as (props: Record<string, unknown>) => ReactNode;
-  const view = render(<Page t={t} {...faces} />);
+  // 页面自己的 props 就是 `ConversationManagerPageProps`（`t` + 注入面），替身按那份面拼即可。
+  const view = render(<ConversationManagerPage t={t} {...faces} />);
   if (options.skipReady !== true) {
     await waitFor(() => {
       expect(screen.queryByText(zh.loading)).toBeNull();
     });
   }
-  return { faces: faces as Bench["faces"], container: view.container };
+  return { faces, container: view.container };
 }
 
 function rowTexts(): string[] {
@@ -150,7 +177,7 @@ describe("对话管理页：列表与搜索", () => {
 
   test("刷新失败时保留旧行、错误可见且可重试", async () => {
     let fail = false;
-    const listRows = async (query: Record<string, unknown> = {}) => {
+    const listRows: ConversationManagerFace["listRows"] = async (query = {}) => {
       if (fail) throw new ConversationManagerRequestError("boom", "SESSION_QUERY_FAILED");
       return await backendRows([A, B, C], [B.sessionId, C.sessionId])(query);
     };
@@ -166,7 +193,7 @@ describe("对话管理页：列表与搜索", () => {
     expect(rowTexts()).toHaveLength(3);
 
     fail = false;
-    const banner = bench.container.querySelector('[data-failure="reload"]') as HTMLElement;
+    const banner = elementOf(bench.container, '[data-failure="reload"]');
     fireEvent.click(within(banner).getByRole("button", { name: zh.retry }));
     await waitFor(() => {
       expect(bench.container.querySelector('[data-failure="reload"]')).toBeNull();
@@ -174,10 +201,13 @@ describe("对话管理页：列表与搜索", () => {
   });
 
   test("慢的旧响应不覆盖新响应：只有最后发出的那次落到界面", async () => {
-    const pending: Array<(value: unknown) => void> = [];
-    const listRows = () =>
+    const pending: Array<(value: ConversationManagerRowsPage) => void> = [];
+    // 挂住的请求：`resolve` 收的是页（`ConversationManagerRowsPage`）——类型由注入面那一格给。
+    const listRows: ConversationManagerFace["listRows"] = () =>
       new Promise((resolve) => {
-        pending.push(resolve);
+        pending.push((value) => {
+          resolve(value);
+        });
       });
     const pageOf = (rows: readonly Row[]) => ({
       items: rows.map((row) => ({
@@ -297,13 +327,13 @@ describe("对话管理页：列表与搜索", () => {
       pageSize: 20,
     });
     let calls = 0;
-    const listRows = vi.fn(async (query: Record<string, unknown> = {}) => {
+    const listRows: ConversationManagerFace["listRows"] = async (query = {}) => {
       calls += 1;
       if (calls === 1) return pageOf(25, many.slice(0, 20));
       // 第 2 页的请求回来时那一页已被删空，总数退到 20。
       if (query["page"] === 2) return { items: [], total: 20, page: 2, pageSize: 20 };
       return pageOf(20, many.slice(0, 20));
-    });
+    };
     const bench = await renderPage({ archived: [], sessions: many, listRows });
     expect(screen.getByText("第 1 / 2 页")).toBeTruthy();
 
@@ -378,7 +408,7 @@ describe("对话管理页：动作", () => {
   test("未归档会话的删除按钮可聚焦，点击给出理由而不是无理由禁用", async () => {
     const bench = await renderPage({ archived: [C.sessionId] });
     const removeA = screen.getByRole("button", { name: "删除 会话 A" });
-    expect((removeA as HTMLButtonElement).disabled).toBe(false);
+    expect(buttonOf(removeA).disabled).toBe(false);
     expect(removeA.getAttribute("aria-disabled")).toBe("true");
 
     removeA.focus();
@@ -404,7 +434,7 @@ describe("对话管理页：动作", () => {
 
     fireEvent.click(confirm);
     await waitFor(() => {
-      expect((confirm as HTMLButtonElement).disabled).toBe(true);
+      expect(buttonOf(confirm).disabled).toBe(true);
     });
     expect(confirm.getAttribute("aria-busy")).toBe("true");
 
@@ -422,7 +452,8 @@ describe("对话管理页：动作", () => {
     await waitFor(() => {
       expect(document.activeElement?.tagName).toBe("H1");
     });
-    expect((document.activeElement as HTMLElement).textContent).toBe(zh.title);
+    const active = document.activeElement;
+    expect(active instanceof HTMLElement ? active.textContent : null).toBe(zh.title);
   });
 
   test("删除先弹确认，未确认前不请求", async () => {
@@ -514,7 +545,7 @@ describe("对话管理页：动作", () => {
     // 取消入口在途才出现（不是常态的空按钮）：它是长任务唯一的中断面。
     expect(screen.getByRole("button", { name: zh["import.cancel"] })).toBeTruthy();
     // 在途时导入入口不可重复触发。
-    expect((screen.getByRole("button", { name: zh.importing }) as HTMLButtonElement).disabled).toBe(
+    expect(buttonOf(screen.getByRole("button", { name: zh.importing })).disabled).toBe(
       true,
     );
 
@@ -703,14 +734,14 @@ describe("对话管理页：动作", () => {
       expect(screen.getByText(zh["failure.concurrent"])).toBeTruthy();
     });
     // 用户看到的是「该会话在别处运行 + 建议」，不是库里的位点细节。
-    const failure = bench.container.querySelector('[data-failure="result"]') as HTMLElement;
+    const failure = elementOf(bench.container, '[data-failure="result"]');
     expect(failure.textContent).not.toContain("another writer");
   });
 
   test("按筛选结果批量导出：当前的搜索与归档筛选原样交给动作面", async () => {
     const bench = await renderPage({ archived: [B.sessionId] });
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "会话" } });
-    const group = bench.container.querySelector('[data-filter="archived"]') as HTMLElement;
+    const group = elementOf(bench.container, '[data-filter="archived"]');
     fireEvent.click(within(group).getByRole("button", { name: zh["filter.archived.only"] }));
     // 先让列表按新筛选重拉一次，再导出：动作面拿到的必须与列表同一组条件。
     await waitFor(() => {
@@ -874,9 +905,9 @@ describe("对话管理页：token 用量统计", () => {
     expect(screen.queryByRole("button", { name: zh["usage.onlySubagents"] })).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: zh["usage.sessions"] }));
-    const subagentRow = bench.container.querySelector('[data-usage-key="s4"]');
-    expect(subagentRow?.getAttribute("data-subagent")).toBe("true");
-    expect(within(subagentRow as HTMLElement).getByText(zh.subagent)).toBeTruthy();
+    const subagentRow = elementOf(bench.container, '[data-usage-key="s4"]');
+    expect(subagentRow.getAttribute("data-subagent")).toBe("true");
+    expect(within(subagentRow).getByText(zh.subagent)).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: zh["usage.onlySubagents"] }));
     expect(bench.container.querySelector('[data-usage-key="s1"]')).toBeNull();
@@ -933,9 +964,9 @@ describe("对话管理页：框架与状态态", () => {
 
   test("过滤 chip 用 aria-pressed 说选中", async () => {
     const bench = await renderPage({ archived: [C.sessionId] });
-    const group = bench.container.querySelector('[data-filter="subagents"]');
-    expect(group?.getAttribute("role")).toBe("group");
-    const chip = within(group as HTMLElement).getByRole("button", { name: zh.showSubagents });
+    const group = elementOf(bench.container, '[data-filter="subagents"]');
+    expect(group.getAttribute("role")).toBe("group");
+    const chip = within(group).getByRole("button", { name: zh.showSubagents });
     expect(chip.getAttribute("aria-pressed")).toBe("false");
     fireEvent.click(chip);
     expect(chip.getAttribute("aria-pressed")).toBe("true");
@@ -953,7 +984,7 @@ describe("对话管理页：框架与状态态", () => {
     await waitFor(() => {
       expect(rowTexts()).toHaveLength(3);
     });
-    expect((screen.getByRole("searchbox") as HTMLInputElement).value).toBe("");
+    expect(inputOf(screen.getByRole("searchbox")).value).toBe("");
   });
 
   test("分页条是带 aria-label 的导航", async () => {

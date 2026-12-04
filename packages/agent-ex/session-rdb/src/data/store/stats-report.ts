@@ -10,7 +10,8 @@ import {
   usageSessionTokens,
   usageTokenScope,
 } from "./session-ops.ts";
-import type { UsageAggregate } from "../usage.ts";
+import type { SessionUsageValue } from "@morlay/session-rdb/contract";
+import { recordView } from "../record.ts";
 
 /**
  * 一次用量聚合：总量 / 其中子代理 / 人类、按天×模型的桶、按会话的行。
@@ -18,26 +19,36 @@ import type { UsageAggregate } from "../usage.ts";
  * @param sinceMs - 起算时间（省略即全量）。
  * @returns 后端原始聚合结果。
  */
-export async function usageReport(database: Database, sinceMs?: number): Promise<UsageAggregate> {
+export async function usageReport(
+  database: Database,
+  sinceMs?: number,
+): Promise<SessionUsageValue> {
   const buckets = await usageBuckets(database, sinceMs);
   const tokenScope = await usageTokenScope(database, sinceMs);
   const activityScope = await usageActivityScope(database, sinceMs);
   const tokenSessions = await usageSessionTokens(database, sinceMs);
   const activitySessions = await usageSessionCounts(database, sinceMs);
 
-  const toToken = (row: Record<string, unknown>) => ({
-    inputTokens: Number(row["input_tokens"] ?? 0),
-    outputTokens: Number(row["output_tokens"] ?? 0),
-    cacheReadTokens: Number(row["cache_read_tokens"] ?? 0),
-    reasoningTokens: Number(row["reasoning_tokens"] ?? 0),
-    totalTokens: Number(row["total_tokens"] ?? 0),
-  });
-  const toActivity = (row: Record<string, unknown>) => ({
-    turns: Number(row["turns"] ?? 0),
-    steps: Number(row["steps"] ?? 0),
-    userInputs: Number(row["user_inputs"] ?? 0),
-    toolCalls: Number(row["tool_calls"] ?? 0),
-  });
+  // 行的形状由聚合语句决定（三种聚合各有各的别名）：按记录读，缺列就是 0。
+  const toToken = (row: unknown) => {
+    const record = recordView(row) ?? {};
+    return {
+      inputTokens: Number(record["input_tokens"] ?? 0),
+      outputTokens: Number(record["output_tokens"] ?? 0),
+      cacheReadTokens: Number(record["cache_read_tokens"] ?? 0),
+      reasoningTokens: Number(record["reasoning_tokens"] ?? 0),
+      totalTokens: Number(record["total_tokens"] ?? 0),
+    };
+  };
+  const toActivity = (row: unknown) => {
+    const record = recordView(row) ?? {};
+    return {
+      turns: Number(record["turns"] ?? 0),
+      steps: Number(record["steps"] ?? 0),
+      userInputs: Number(record["user_inputs"] ?? 0),
+      toolCalls: Number(record["tool_calls"] ?? 0),
+    };
+  };
   const emptyToken = {
     inputTokens: 0,
     outputTokens: 0,
@@ -79,7 +90,7 @@ export async function usageReport(database: Database, sinceMs?: number): Promise
   const human = { ...emptyToken, ...emptyActivity };
   const subagent = { ...emptyToken, ...emptyActivity };
   for (const row of tokenScope) {
-    addToken(Number(row.subagent) === 1 ? subagent : human, row);
+    addToken(row.subagent === 1 ? subagent : human, row);
   }
   for (const row of activityScope) {
     addActivity(Number(row["subagent"]) === 1 ? subagent : human, row);
@@ -93,11 +104,11 @@ export async function usageReport(database: Database, sinceMs?: number): Promise
     subagent,
     human,
     buckets: buckets.map((row) => ({
-      day: String(row.day),
+      day: row.day,
       provider: row.provider,
       model: row.model,
-      subagent: Number(row.subagent) === 1,
-      ...toToken(row as unknown as Record<string, unknown>),
+      subagent: row.subagent === 1,
+      ...toToken(row),
     })),
     sessions: tokenSessions.map((row) => ({
       sessionId: String(row["session_id"]),

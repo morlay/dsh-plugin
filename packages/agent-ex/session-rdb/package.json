@@ -64,6 +64,7 @@
     "fflate": "^0.8.2"
   },
   "devDependencies": {
+    "@deepseek-ai/dsh-llm": "workspace:^",
     "@morlay/dsh-agent-loop": "workspace:^",
     "@morlay/dsh-attachment": "workspace:^",
     "@morlay/dsh-command": "workspace:^",
@@ -71,7 +72,9 @@
     "@morlay/dsh-sandbox": "workspace:^",
     "@morlay/dsh-shell": "workspace:^",
     "@morlay/dsh-upload": "workspace:^",
-    "@testing-library/react": "^16.3.3"
+    "@testing-library/react": "^16.3.3",
+    "react": "catalog:",
+    "vitest": "5.x"
   },
   "peerDependencies": {
     "@deepseek-ai/dsh-client-ui-chat": "workspace:^",

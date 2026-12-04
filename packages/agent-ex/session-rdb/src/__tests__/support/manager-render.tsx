@@ -4,7 +4,6 @@
 // 各抄一份字典插值与渲染只会让「页面怎么装"漂成四份。装配面仍归 `manager-flow.ts`。
 import { render } from "@testing-library/react";
 import { createElement } from "react";
-import type { ReactNode } from "react";
 import { ConversationManagerPage } from "../../ui/conversation-manager/conversation-manager-page.tsx";
 import { zh } from "../../ui/conversation-manager/locales.ts";
 import type { ConversationManagerKey } from "../../ui/conversation-manager/locales.ts";
@@ -31,6 +30,5 @@ export function managerTranslate(
  * @returns 渲染容器。
  */
 export function renderManagerPage(flow: ManagerFlow): HTMLElement {
-  const Page = ConversationManagerPage as unknown as (props: Record<string, unknown>) => ReactNode;
-  return render(createElement(Page, { t: managerTranslate, ...flow.face })).container;
+  return render(createElement(ConversationManagerPage, { t: managerTranslate, ...flow.face })).container;
 }

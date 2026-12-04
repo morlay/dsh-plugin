@@ -5,7 +5,7 @@
 import type { Database } from "@morlay/zephyr-rdb";
 import type { SessionListRowsPage } from "../../data/backend.ts";
 import type { SessionRowsFilterArgs, SessionRowsSearchStage } from "../../data/store/rows-query.ts";
-import type { StorageRepository } from "../../contract/storage-repository.contract.ts";
+import type { StorageRepository } from "@morlay/session-rdb/contract";
 import { listSessionRows as listSessionRowsQuery } from "../../data/store/session-ops.ts";
 
 export { usageReport } from "../../data/store/stats-report.ts";

@@ -1,7 +1,7 @@
 // 查询条件 → SQL：把 SessionResultFilter / SessionEventResultFilter 翻成 WHERE 条件。
 //
 // 判据：**能在库里判的就在库里判**。以前这两个面是把整份会话行 / 整段日志取进内存再 filter，1 万条事件的
-// 会话上一次筛选要把 1 万条事件 JSON 全读出来；现在条件进 WHERE，只物化命中的那几行。
+// 会话上一次筛选要把 1 万条事件 JSON 全读出来；现在条件进 WHERE，只反序列化命中的那几行。
 //
 // 不翻的两件：
 // - availability：它不是列（live 是进程内事实、persisted 是"行存在"），由调用方按来源分流；
@@ -18,8 +18,8 @@ import {
   type Condition,
   type Operand,
 } from "@morlay/zephyr-rdb";
+import { extractSessionEventText } from "@morlay/dsh-session";
 import {
-  extractSessionEventText,
   type SessionEvent,
   type SessionEventResultFilter,
   type SessionEventSearchDocument,
@@ -126,16 +126,16 @@ function rangeCondition(column: Operand, range: SessionResultRange): Condition {
 }
 
 // 可空列上的 IN：null 走 IS NULL，其余走 IN，两者 OR。
-function nullableInList<T extends string>(
-  column: Operand,
-  values: readonly (T | null)[],
-): Condition {
-  const present = values.filter((value): value is T => value !== null);
+// 值表的元素类型就是 `string`：`T` 只用来把 `present` 说成 `T[]`，再传下去也没有第二处用到，
+// 所以直接按 `string` 收（调用方传字面量数组照样成立）。
+function nullableInList(column: Operand, values: readonly (string | null)[]): Condition {
+  const present = values.filter((value): value is string => value !== null);
   const clauses: Condition[] = [];
   if (present.length > 0) clauses.push(inList(column, present));
   if (values.some((value) => value === null)) clauses.push(isNull(column));
-  if (clauses.length === 0) return E.never();
-  if (clauses.length === 1) return clauses[0] as Condition;
+  const [first, ...rest] = clauses;
+  if (first === undefined) return E.never();
+  if (rest.length === 0) return first;
   return E.or(...clauses);
 }
 

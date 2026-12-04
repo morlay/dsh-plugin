@@ -39,7 +39,7 @@ export class ConversationManagerPanellistContribution extends SlotContribution {
       {
         at: "sidebar.panellist" as const,
         options: { id: PANEL_ID, order: PANEL_ORDER, label: () => t("panel") },
-        component: ConversationManagerIcon as never,
+        component: ConversationManagerIcon,
         inject: true,
       },
     ];

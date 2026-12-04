@@ -5,12 +5,14 @@
 // 不依赖某个视图的按钮形状。
 //
 // 判据全部**读库**：子会话只继承存活前缀、父会话一条不动、两边日志都 balanced（各自能被 token-meter 重放）。
-import { Session, SessionId } from "@morlay/dsh-session/contract";
+import { Session } from "@morlay/dsh-session";
+import { SessionId } from "@morlay/dsh-session/contract";
 import type { SessionEvent } from "@morlay/dsh-session/contract";
 import { TokenMeter } from "@morlay/dsh-session/server";
 import { balanceRewindPrefix } from "@morlay/session-rdb/endpoint";
 import { Remote } from "@morlay/zephyr-app/client";
-import { remoteNamespaceOf } from "@morlay/zephyr-app/client/remote";
+import { remoteMethodOf } from "@morlay/zephyr-app/client/remote";
+import { isRemoteResultWire } from "@morlay/session-rdb/testing";
 import { describe, expect, test } from "@morlay/session-rdb/testing";
 import { onTestFinished } from "vitest";
 import { startClient } from "../../../__tests__/support/e2e-client.ts";
@@ -22,8 +24,8 @@ function threeTurnLog() {
   return [...turnLog(0, 1), ...turnLog(6, 2), ...turnLog(12, 3)];
 }
 
-const seqsOf = (events: readonly { seq: unknown }[]): number[] =>
-  events.map((e) => e.seq as number);
+// 库里的日志是 `SessionEvent`：`seq` 本来就带着品牌类型，直接读即可（不再断言一次）。
+const seqsOf = (events: readonly SessionEvent[]): number[] => events.map((event) => event.seq);
 
 // 配平判据：保留前缀里没有悬空的 step/start（否则紧接着追加 step/start 会报错）。
 function balanced(events: Parameters<typeof balanceRewindPrefix>[0]): boolean {
@@ -58,18 +60,16 @@ describe("分叉：从某条消息 fork", () => {
     // **先观测面在不在**（不改生产代码）：分叉直连上游 `session/fork`，面没挂就无从下手。
     const remote = client.app.get(Remote);
     expect(
-      remoteNamespaceOf(remote, "session"),
+      () => remoteMethodOf(remote, "session", "fork"),
       "`remote.session` 没挂上：`SessionEndpointClient` 的 `$mount` 没把上游 descriptor 发布出来",
-    ).toBeDefined();
+    ).not.toThrow();
 
     // **先夹逼「为什么被拒」**：直接调上游 `session/fork`，把 `ok/error` 原样断言出来。
-    const face = remoteNamespaceOf(remote, "session") as {
-      fork(request: { sessionId: unknown; atSeq?: number }): Promise<unknown>;
-    };
-    const outcome = (await face.fork({ sessionId: SessionId(id), atSeq: 8 })) as {
-      ok?: boolean;
-      error?: { message?: string; code?: string };
-    };
+    // 方法从动态面上按名字取（`remoteMethodOf`：缺了当场抛，报错点就在这里），返回值按 wire 结果判形状
+    // （`isRemoteResultWire`）——都不需要把 `Record<string, unknown>` 断言成一个手写的面。
+    const fork = remoteMethodOf(remote, "session", "fork");
+    const outcome: unknown = await fork({ sessionId: SessionId(id), atSeq: 8 });
+    expect(isRemoteResultWire(outcome), `上游 session/fork 的原样结果：${JSON.stringify(outcome)}`).toBe(true);
     expect(outcome, `上游 session/fork 的原样结果：${JSON.stringify(outcome)}`).toMatchObject({
       ok: true,
     });
@@ -102,7 +102,8 @@ describe("分叉：从某条消息 fork", () => {
     // 紧随其后的一条是上游的继承标记：`session/end-seed`，`inherited: true`。
     const marker = child[cut + 1];
     expect(marker?.type, "切点之后先落一条继承标记").toBe("session/end-seed");
-    expect((marker?.data as { inherited?: boolean } | undefined)?.inherited).toBe(true);
+    // 按 `type` 收窄之后 `data.inherited` 就是那条事件的真类型（`inherited?: true`）。
+    expect(marker?.type === "session/end-seed" ? marker.data.inherited : undefined).toBe(true);
     // 再往后只允许合成闭合事件（切点落在开着的轮里时上游要把它闭上），且 seq 连续。
     const closers = child.slice(cut + 2);
     expect(
@@ -127,7 +128,7 @@ describe("分叉：从某条消息 fork", () => {
     // ③ 两边都 balanced，且各自的日志能被 token-meter 重放。
     expect(balanced(parent)).toBe(true);
     expect(balanced(child)).toBe(true);
-    const meter = new TokenMeter(host.ctx as never);
+    const meter = new TokenMeter(host.ctx);
     replays(meter, id, parent);
     replays(meter, childId, child);
   });

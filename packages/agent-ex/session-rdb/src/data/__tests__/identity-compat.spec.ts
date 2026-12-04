@@ -131,7 +131,9 @@ describe("库身份兼容（旧身份 / 32 位表示）", () => {
     const failure = await openBackend(path).catch((error: unknown) => error);
 
     expect(failure).toMatchObject({ code: "SESSION_STORAGE_INCOMPATIBLE" });
-    expect((failure as Error).message).toMatch(/has application id 12345/);
+    expect(failure instanceof Error ? failure.message : String(failure)).toMatch(
+      /has application id 12345/,
+    );
 
     const unchanged = openSqliteHandle(path);
     expect(unchanged.prepare("PRAGMA application_id").get()).toEqual({ application_id: 12345 });

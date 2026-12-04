@@ -3,12 +3,11 @@
 //
 // 请求身份是自增的：只有最后发出的那次响应能落到界面上（慢的旧响应会覆盖新响应）。
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { SessionRowsRequest, SessionRowsSearchStage } from "@morlay/session-rdb/endpoint";
 import type {
-  SessionRowsItem,
-  SessionRowsRequest,
-  SessionRowsSearchStage,
-} from "@morlay/session-rdb/endpoint";
-import type { ConversationManagerFace } from "./conversation-manager.controller.ts";
+  ConversationManagerFace,
+  ConversationManagerRowsPage as RowsPage,
+} from "./conversation-manager.controller.ts";
 import { failureCopy, failureText } from "./failure.ts";
 import type { ConversationManagerTranslate } from "./locales.ts";
 
@@ -58,13 +57,6 @@ export type ConversationArchivedFilter = "all" | "only" | "unarchived";
 // 搜索输入停多久再下推给宿主。
 const SEARCH_DEBOUNCE_MS = 250;
 
-interface RowsPage {
-  readonly items: readonly SessionRowsItem[];
-  readonly total: number;
-  readonly page: number;
-  readonly pageSize: number;
-  readonly searchStage?: SessionRowsSearchStage | undefined;
-}
 
 // 页面用的行形状：标题已兜底、工作区已摊平。
 export interface ConversationRow {
@@ -188,7 +180,8 @@ export function useRowsQuery(
 
   // 搜索下推到宿主：输入停一下再请求（每次按键都打宿主没必要）。
   useEffect(() => {
-    if (query === settledQuery) return;
+    // 显式回 `undefined`：这条 effect 的另一支回的是清理函数，返回值口径要一致。
+    if (query === settledQuery) return undefined;
     const timer = window.setTimeout(() => {
       setSettledQuery(query);
       setPage(1);

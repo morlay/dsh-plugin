@@ -8,6 +8,7 @@ import { sessionProjcacheRows } from "./session-projcache-rows.ts";
 import { eventUsage } from "./event-usage.ts";
 import { sessionUsage } from "./session-usage.ts";
 import { sessionCounts } from "./session-counts.ts";
+import { sessionSegments } from "./session-segments.ts";
 
 export { persistenceState };
 export { sessions };
@@ -19,6 +20,7 @@ export { sessionProjcacheRows };
 export { eventUsage };
 export { sessionUsage };
 export { sessionCounts };
+export { sessionSegments };
 
 // 库结构的唯一事实来源：一份定义两方言共用（列类型由 rdbkit 的方言渲染，不另抄一份 PG 清单）。
 export const sqliteTableDefs = [
@@ -32,4 +34,5 @@ export const sqliteTableDefs = [
   eventUsage,
   sessionUsage,
   sessionCounts,
+  sessionSegments,
 ] as const;

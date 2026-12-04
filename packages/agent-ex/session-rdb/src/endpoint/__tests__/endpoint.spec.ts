@@ -2,16 +2,21 @@
 //
 // 判据是 wire 面（`RemoteHandlers.invoke` 的入参与返回值），不直测内部方法。
 import { join } from "node:path";
+import { sessionFormatLogFilename } from "@morlay/dsh-session";
 import {
   SESSION_FORMAT_VERSION,
   SessionId,
-  sessionFormatLogFilename,
 } from "@morlay/dsh-session/contract";
 import { SessionPersistence } from "@morlay/dsh-session-persistence";
 import { RemoteHandlers } from "@morlay/zephyr-app";
-import type { RemoteResultWire } from "@morlay/zephyr-app/remote";
 import { strToU8 } from "fflate";
-import { describe, expect, test } from "@morlay/session-rdb/testing";
+import {
+  describe,
+  errorCodeOfWire,
+  expect,
+  test,
+  valueOfWire,
+} from "@morlay/session-rdb/testing";
 import { onTestFinished } from "vitest";
 import { startHarness } from "../../__tests__/support/host.ts";
 import { openInitializedSqlite } from "../../__tests__/support/sqlite.ts";
@@ -38,17 +43,8 @@ async function start(): Promise<Wired> {
   return entry;
 }
 
-// wire 的 unary 结果：`{ ok: true, value }` 或 `{ ok: false, error }`。
-function valueOf<T>(result: unknown): T {
-  const shaped = result as RemoteResultWire<T>;
-  if (!shaped.ok) throw new Error(`端点失败：${shaped.error.code} ${shaped.error.message}`);
-  return shaped.value;
-}
-
-function errorCodeOf(result: unknown): string | undefined {
-  const shaped = result as RemoteResultWire<unknown>;
-  return shaped.ok ? undefined : shaped.error.code;
-}
+// wire 的 unary 结果：形状判据在 `@morlay/session-rdb/testing`（`valueOfWire` / `errorCodeOfWire`），
+// 这里直接用——断言成 `RemoteResultWire<T>` 只是把「形状对不对」这件事藏起来。
 
 async function seed(
   entry: Pick<Wired, "persistence">,
@@ -88,7 +84,7 @@ describe("sessionAdmin 组", () => {
       request: { page: 1, pageSize: 10 },
     });
 
-    const value = valueOf<{
+    const value = valueOfWire<{
       items: { sessionId: string }[];
       total: number;
       page: number;
@@ -103,7 +99,7 @@ describe("sessionAdmin 组", () => {
     const entry = await start();
     await seed(entry, "searchable");
 
-    const none = valueOf<{ total: number }>(
+    const none = valueOfWire<{ total: number }>(
       await entry.handlers.invoke("sessionAdmin/rows", { request: { query: "不存在的标题" } }),
     );
     expect(none.total).toBe(0);
@@ -115,7 +111,7 @@ describe("sessionAdmin 组", () => {
 
     const result = await entry.handlers.invoke("sessionAdmin/usage", { request: { range: "all" } });
 
-    const value = valueOf<{
+    const value = valueOfWire<{
       totals: { turns: number; totalTokens: number };
       subagent: { turns: number };
       human: { turns: number };
@@ -133,10 +129,10 @@ describe("sessionAdmin 组", () => {
     const entry = await start();
     await seed(entry, "usage-range");
 
-    const day = valueOf<{ totals: unknown }>(
+    const day = valueOfWire<{ totals: unknown }>(
       await entry.handlers.invoke("sessionAdmin/usage", { request: { range: "day" } }),
     );
-    const all = valueOf<{ totals: unknown }>(
+    const all = valueOfWire<{ totals: unknown }>(
       await entry.handlers.invoke("sessionAdmin/usage", { request: { range: "all" } }),
     );
 
@@ -149,10 +145,10 @@ describe("sessionAdmin 组", () => {
     await seed(entry, "page-oob");
 
     const tooDeep = await entry.handlers.invoke("sessionAdmin/rows", { request: { page: 1e9 } });
-    expect(errorCodeOf(tooDeep)).toBe("SESSION_ROWS_INVALID_PAGE");
+    expect(errorCodeOfWire(tooDeep)).toBe("SESSION_ROWS_INVALID_PAGE");
 
     // 分页参数在宿主夹住：非整数与越界值**不**报错，回落到默认那一页。
-    const sloppy = valueOf<{ page: number; pageSize: number }>(
+    const sloppy = valueOfWire<{ page: number; pageSize: number }>(
       await entry.handlers.invoke("sessionAdmin/rows", { request: { page: 1.5, pageSize: -3 } }),
     );
     expect(sloppy.page).toBe(1);
@@ -164,19 +160,19 @@ describe("sessionAdmin 组", () => {
     await seed(entry, "usage-bad-range");
 
     const bad = await entry.handlers.invoke("sessionAdmin/usage", { request: { range: "1y" } });
-    expect(errorCodeOf(bad)).toBe("SESSION_USAGE_INVALID_RANGE");
+    expect(errorCodeOfWire(bad)).toBe("SESSION_USAGE_INVALID_RANGE");
   });
 
   test("export 给 base64 的 zip；import 能把它读回来", async () => {
     const entry = await start();
     await seed(entry, "roundtrip", oneTurnLogStepFirst());
 
-    const exported = valueOf<{ filename: string; zip: string }>(
+    const exported = valueOfWire<{ filename: string; zip: string }>(
       await entry.handlers.invoke("sessionAdmin/export", { request: { sessionId: "roundtrip" } }),
     );
     expect(exported.zip.length).toBeGreaterThan(0);
 
-    const imported = valueOf<{ sessionId: string }>(
+    const imported = valueOfWire<{ sessionId: string }>(
       await entry.handlers.invoke("sessionAdmin/import", { request: { zip: exported.zip } }),
     );
     const reader = await entry.persistence.open(SessionId(imported.sessionId), "read");
@@ -194,7 +190,7 @@ describe("sessionAdmin 组", () => {
       request: { sessionIds: ["batch-a", "absent", "batch-b"] },
     });
 
-    const value = valueOf<{
+    const value = valueOfWire<{
       items: { sessionId: string; ok: boolean; code?: string; filename?: string; zip?: string }[];
     }>(result);
     expect(
@@ -210,7 +206,7 @@ describe("sessionAdmin 组", () => {
   test("importMany 逐条导入：好包建成新会话，坏包带域码（整批不回滚）", async () => {
     const entry = await start();
     await seed(entry, "batch-source", oneTurnLogStepFirst());
-    const exported = valueOf<{ items: { zip: string }[] }>(
+    const exported = valueOfWire<{ items: { zip: string }[] }>(
       await entry.handlers.invoke("sessionAdmin/exportMany", {
         request: { sessionIds: ["batch-source"] },
       }),
@@ -224,7 +220,7 @@ describe("sessionAdmin 组", () => {
       request: { zips: [good, bad] },
     });
 
-    const value = valueOf<{
+    const value = valueOfWire<{
       items: { sessionId: string; ok: boolean; code?: string; filename?: string }[];
     }>(result);
     expect(value.items[0]).toMatchObject({
@@ -247,7 +243,7 @@ describe("sessionAdmin 组", () => {
       request: { sessionId: "not-archived" },
     });
 
-    expect(errorCodeOf(result)).toBe("SESSION_NOT_ARCHIVED");
+    expect(errorCodeOfWire(result)).toBe("SESSION_NOT_ARCHIVED");
   });
 
   test("delete 拒绝不存在的会话", async () => {
@@ -257,7 +253,7 @@ describe("sessionAdmin 组", () => {
       request: { sessionId: "absent" },
     });
 
-    expect(errorCodeOf(result)).toBe("SESSION_NOT_FOUND");
+    expect(errorCodeOfWire(result)).toBe("SESSION_NOT_FOUND");
   });
 
   test("bulkDelete 逐条返回结果：可删的删掉，未归档的带 SESSION_NOT_ARCHIVED（整批不回滚）", async () => {
@@ -278,7 +274,7 @@ describe("sessionAdmin 组", () => {
       request: { sessionIds: ["bulk-deletable", "bulk-kept", "absent"] },
     });
 
-    const value = valueOf<{
+    const value = valueOfWire<{
       items: { sessionId: string; ok: boolean; code?: string }[];
     }>(result);
     expect(value.items).toEqual([
@@ -287,7 +283,7 @@ describe("sessionAdmin 组", () => {
       { sessionId: "absent", ok: false, code: "SESSION_NOT_FOUND" },
     ]);
     // 整批不回滚：已提交的删除保留，失败的会话仍在列表里。
-    const rows = valueOf<{ items: { sessionId: string }[] }>(
+    const rows = valueOfWire<{ items: { sessionId: string }[] }>(
       await entry.handlers.invoke("sessionAdmin/rows", { request: { page: 1, pageSize: 10 } }),
     );
     expect(rows.items.map((item) => item.sessionId)).toEqual(["bulk-kept"]);
@@ -307,14 +303,14 @@ describe("sessionAdmin 组", () => {
       sqlite.close();
     }
 
-    const archived = valueOf<{ items: { sessionId: string }[] }>(
+    const archived = valueOfWire<{ items: { sessionId: string }[] }>(
       await entry.handlers.invoke("sessionAdmin/rows", {
         request: { page: 1, pageSize: 10, archived: "only" },
       }),
     );
     expect(archived.items.map((item) => item.sessionId)).toEqual(["filter-archived"]);
 
-    const unarchived = valueOf<{ items: { sessionId: string }[] }>(
+    const unarchived = valueOfWire<{ items: { sessionId: string }[] }>(
       await entry.handlers.invoke("sessionAdmin/rows", {
         request: { page: 1, pageSize: 10, archived: "unarchived", updatedAfter: 6 },
       }),
@@ -328,7 +324,7 @@ describe("sessionAdmin 组", () => {
 
     const result = await entry.handlers.invoke("sessionAdmin/organize", {});
 
-    const value = valueOf<{ stoppedAgents: number; vacuumed: boolean; rebuiltSessions: number }>(
+    const value = valueOfWire<{ stoppedAgents: number; vacuumed: boolean; rebuiltSessions: number }>(
       result,
     );
     expect(value.vacuumed).toBe(true);
@@ -348,7 +344,7 @@ describe("sessionAdmin 组", () => {
       request: { sessionId: "locate-1", text: "定位" },
     });
 
-    const value = valueOf<{
+    const value = valueOfWire<{
       items: { seq: number; snippet: string; type: string }[];
       total: number;
       window: { fromSeq: number; toSeq: number };
@@ -368,7 +364,7 @@ describe("sessionAdmin 组", () => {
       request: { sessionId: "locate-oob", toSeq: 99 },
     });
 
-    expect(errorCodeOf(result)).toBe("SESSION_QUERY_INVALID_WINDOW");
+    expect(errorCodeOfWire(result)).toBe("SESSION_QUERY_INVALID_WINDOW");
   });
 
   test("repair 修掉坏尾部并回报保留 / 丢弃条数", async () => {
@@ -380,7 +376,7 @@ describe("sessionAdmin 组", () => {
       request: { sessionId: "repair-tail", action: "drop-tail" },
     });
 
-    expect(valueOf(result)).toEqual({
+    expect(valueOfWire<{ sessionId: string; action: string; keptEvents: number; droppedEvents: number }>(result)).toEqual({
       sessionId: "repair-tail",
       action: "drop-tail",
       keptEvents: 4,
@@ -400,7 +396,7 @@ describe("sessionAdmin 组", () => {
       request: { sessionId: "repair-kept", action: "delete" },
     });
 
-    expect(errorCodeOf(result)).toBe("SESSION_NOT_ARCHIVED");
+    expect(errorCodeOfWire(result)).toBe("SESSION_NOT_ARCHIVED");
   });
 
   test("repair 的非法 action 带自己的域码，不是网关兜底码", async () => {
@@ -412,7 +408,7 @@ describe("sessionAdmin 组", () => {
     });
 
     // 契约是三个修法的联合类型，wire 上仍是任意字符串：未知动作是「入参不合法」，要有可分的码。
-    expect(errorCodeOf(result)).toBe("SESSION_REPAIR_INVALID_ACTION");
+    expect(errorCodeOfWire(result)).toBe("SESSION_REPAIR_INVALID_ACTION");
   });
 
   test("consistency 回报体检结果：干净库 ok，扫过的行数给出", async () => {
@@ -421,7 +417,7 @@ describe("sessionAdmin 组", () => {
 
     const result = await entry.handlers.invoke("sessionAdmin/consistency", {});
 
-    const value = valueOf<{
+    const value = valueOfWire<{
       ok: boolean;
       checked: { sessions: number; events: number };
       issues: readonly unknown[];
@@ -446,7 +442,7 @@ describe("sessionAdmin 组", () => {
 
     const result = await entry.handlers.invoke("sessionAdmin/consistency", {});
 
-    const value = valueOf<{
+    const value = valueOfWire<{
       ok: boolean;
       issues: { kind: string; subject: string; detail: string }[];
     }>(result);

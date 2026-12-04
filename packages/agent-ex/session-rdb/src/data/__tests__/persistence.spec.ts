@@ -94,7 +94,7 @@ describe("RDB 会话落盘", () => {
     await fresh.close();
   });
 
-  test("空会话要 flush 之后才物化，物化后 stat 看得到", async () => {
+  test("空会话要 flush 之后才落地，落地后 stat 看得到", async () => {
     const harness = await start();
     const persistence = harness.app.get(SessionPersistence);
 

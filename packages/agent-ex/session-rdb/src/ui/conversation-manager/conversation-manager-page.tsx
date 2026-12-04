@@ -48,23 +48,10 @@ export interface ConversationManagerPageProps extends ConversationManagerFace {
 // 一层视图：会话列表 / 用量统计。
 type PageView = "sessions" | "usage";
 
-// 行上显示的紧凑相对时间。
+// 行上显示的紧凑相对时间：上游分档（`RelativeTimeUnit`），文案在本包字典。
 function timeLabel(updatedAt: number, now: number, t: ConversationManagerTranslate): string {
   const { unit, n } = relativeTime(updatedAt, now);
-  switch (unit) {
-    case "now":
-      return t("time.now");
-    case "minutes":
-      return t("time.minutes", { n });
-    case "hours":
-      return t("time.hours", { n });
-    case "days":
-      return t("time.days", { n });
-    case "months":
-      return t("time.months", { n });
-    case "years":
-      return t("time.years", { n });
-  }
+  return t(`time.${unit}`, { n });
 }
 
 // 整屏居中的状态态：列表还没就绪 / 读列表失败——这两种时候页面没有别的内容可看。
@@ -349,18 +336,16 @@ export function ConversationManagerPage({
     setUsageRange(range);
     setUsageLoading(true);
     setUsageError(null);
-    void loadUsage(range)
-      .then(
-        (report) => {
-          if (requestId === usageRequest.current) setUsage(report);
-        },
-        (error: unknown) => {
-          if (requestId === usageRequest.current) setUsageError(describeFailure(error));
-        },
-      )
-      .finally(() => {
+    void (async () => {
+      try {
+        const report = await loadUsage(range);
+        if (requestId === usageRequest.current) setUsage(report);
+      } catch (error: unknown) {
+        if (requestId === usageRequest.current) setUsageError(describeFailure(error));
+      } finally {
         if (requestId === usageRequest.current) setUsageLoading(false);
-      });
+      }
+    })();
   };
 
   const openUsage = (): void => {

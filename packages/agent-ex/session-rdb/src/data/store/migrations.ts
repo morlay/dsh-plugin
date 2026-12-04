@@ -8,6 +8,7 @@ import {
   type LegacyWorkspaceStateRow,
 } from "./legacy-domain-migration.ts";
 import { createStorageRepository } from "./storage-repository.ts";
+import { backfillSegments } from "./segment-backfill.ts";
 
 // 旧语义表的定义：只用于读（旧表保留可回退，这里不改它们）。列名与当年的 DDL 一致。
 const legacyWorkspaces = defineTable({
@@ -68,6 +69,14 @@ const legacyGlobals = defineTable({
  */
 export function sessionMigrations(): readonly Migration[] {
   return [
+    // 压缩段：老库按已有 `compaction/summary` 事件补段（表本身由 catalog 建，这一步只补数据）。
+    // 与写路径同一事务口径（回填与读写切换都在迁移事务里）；幂等靠 `insertIgnore` + `f_segment_id IS NULL`。
+    {
+      id: "20261202-compact-segments",
+      up: async (tx) => {
+        await backfillSegments(tx);
+      },
+    },
     {
       id: "20261028-legacy-domain-storage",
       up: async (tx) => {
@@ -88,11 +97,11 @@ export function sessionMigrations(): readonly Migration[] {
           })) {
             workspaces.push({
               id: String(row.id),
-              path: String(row.path ?? ""),
-              title: String(row.title ?? ""),
-              createdAt: String(row.createdAt ?? ""),
-              updatedAt: String(row.updatedAt ?? ""),
-              position: Number(row.position ?? 0),
+              path: row.path ?? "",
+              title: row.title ?? "",
+              createdAt: row.createdAt ?? "",
+              updatedAt: row.updatedAt ?? "",
+              position: row.position ?? 0,
             });
           }
         }
@@ -108,7 +117,7 @@ export function sessionMigrations(): readonly Migration[] {
             links.push({
               workspaceId: String(row.workspaceId),
               sessionId: String(row.sessionId),
-              position: Number(row.position ?? 0),
+              position: row.position ?? 0,
             });
           }
         }
@@ -125,7 +134,7 @@ export function sessionMigrations(): readonly Migration[] {
             .where(E.eq(table.f_singleton, 1))
             .limit(1)) {
             state = {
-              initialized: Number(row.initialized ?? 0),
+              initialized: row.initialized ?? 0,
               pendingOperation: row.pendingOperation,
               pendingWorkspaceId: row.pendingWorkspaceId,
             };
@@ -145,9 +154,9 @@ export function sessionMigrations(): readonly Migration[] {
           })) {
             tasks.push({
               id: String(row.id),
-              sessionId: String(row.sessionId ?? ""),
-              status: String(row.status ?? ""),
-              record: String(row.record ?? ""),
+              sessionId: row.sessionId ?? "",
+              status: row.status ?? "",
+              record: row.record ?? "",
               lastDelivery: row.lastDelivery,
               deliveryHistory: row.deliveryHistory,
             });
@@ -171,14 +180,14 @@ export function sessionMigrations(): readonly Migration[] {
           .select({ id: sessionRows.f_session_id })
           .where(E.isNotNull(sessionRows.f_archived_at))
           .orderBy(sessionRows.f_archived_at)) {
-          archived.push(String(row.id));
+          archived.push(row.id);
         }
         const pinned: Array<{ id: string; seq: number }> = [];
         for await (const row of sessionRows
           .select({ id: sessionRows.f_session_id, seq: sessionRows.f_pinned_seq })
           .where(E.isNotNull(sessionRows.f_pinned_seq))
           .orderBy(sessionRows.f_pinned_seq)) {
-          pinned.push({ id: String(row.id), seq: Number(row.seq) });
+          pinned.push({ id: row.id, seq: Number(row.seq) });
         }
 
         // 迁移已经在一个事务里：仓储的写用直通（不再 BEGIN），否则会变成嵌套事务。
@@ -190,6 +199,8 @@ export function sessionMigrations(): readonly Migration[] {
           { workspaces, links, state, archived, pinned, tasks, globals },
           storage,
         );
+        // 搬完了：记账（返回 `false` 的那一支是「旧表不存在，这次别记账」）。
+        return true;
       },
     },
   ];

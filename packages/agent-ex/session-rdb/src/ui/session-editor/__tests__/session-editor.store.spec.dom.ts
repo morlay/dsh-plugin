@@ -14,6 +14,8 @@ import { Locale, Remote } from "@morlay/zephyr-app/client";
 import { describe, expect, test } from "@morlay/session-rdb/testing";
 import { vi } from "vitest";
 import { SessionEditorStore } from "../session-editor.store.ts";
+import type { MessageContentBlock } from "../session-editor.derive.ts";
+import { recordView } from "../../shape.ts";
 
 interface Invocation {
   endpoint: string;
@@ -136,13 +138,20 @@ function fakeSessions(
 // 目标会话的**持久草稿位**：上游 `dsh.conversation.<sessionId>`（`readConversationDraft` 的读法）。
 const PERSIST = "dsh.conversation.";
 // `draft` 是上游的 `DraftInput`（纯文本或语义快照）——判据只认写进去的那份是什么。
-const persisted = (
-  sessionId: string,
-): { draft?: unknown; view?: unknown; viewRequest?: unknown } | null => {
+interface PersistedDraft {
+  readonly draft?: unknown;
+  readonly view?: unknown;
+  readonly viewRequest?: unknown;
+}
+
+// 存进去的是 JSON：解析结果按**记录**判一次（`JSON.parse` 的类型是 `any`，断言只会把形状问题藏起来）。
+const persisted = (sessionId: string): PersistedDraft | null => {
   const raw = localStorage.getItem(PERSIST + sessionId);
-  return raw === null
-    ? null
-    : (JSON.parse(raw) as { draft?: unknown; view?: unknown; viewRequest?: unknown });
+  if (raw === null) return null;
+  const parsed: unknown = JSON.parse(raw);
+  const record = recordView(parsed);
+  if (record === undefined) throw new TypeError(`持久草稿不是对象：${raw}`);
+  return record;
 };
 
 const localeStub = {
@@ -191,8 +200,8 @@ async function storeWith(
   return { store: app.get(SessionEditorStore), dispose: () => app.dispose() };
 }
 
-// 一条用户消息的内容（重试要重放的就是它）。
-const content = [{ type: "text", text: "hello" }] as never;
+// 一条用户消息的内容（重试要重放的就是它）：形状就是 face 的入参（`node.data.content`）。
+const content: readonly MessageContentBlock[] = [{ type: "text", text: "hello" }];
 
 // 铸出来的 prompt 去重键：形状是 UUID，且每次都不一样。
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;

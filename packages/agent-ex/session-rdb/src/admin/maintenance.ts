@@ -144,7 +144,7 @@ export function createMaintenance(deps: MaintenanceDeps) {
       return { orphanSessions, orphanEvents, rebuiltSessions };
     },
 
-    // 「运行中」的判据是写侧的两本账：还有写句柄（会话没关），或还有没物化的 pending（建了还没落库）。
+    // 「运行中」的判据是写侧的两本账：还有写句柄（会话没关），或还有没落地的 pending（建了还没落库）。
     openWriteSessions(): string[] {
       const candidates = new Set<SessionId>();
       for (const session of deps.sessions().list()) candidates.add(session.header.id);
@@ -201,10 +201,13 @@ export function createMaintenance(deps: MaintenanceDeps) {
 
     async archivedSessionIds(): Promise<ReadonlySet<string>> {
       await deps.ready();
-      const state = (await deps.backend().storage.readDomainGlobal("workspace")) as {
-        archivedSessionIds?: readonly string[];
-      } | null;
-      return new Set((state?.archivedSessionIds ?? []).map(String));
+      const state = await deps.backend().storage.readDomainGlobal("workspace");
+      // global 文档是写进去的 JSON：字段在不在只能 `in` 收窄后再看是不是数组。
+      const archived =
+        typeof state === "object" && state !== null && "archivedSessionIds" in state
+          ? state.archivedSessionIds
+          : undefined;
+      return new Set((Array.isArray(archived) ? archived : []).map(String));
     },
 
     async stopAgent(id: SessionId): Promise<void> {

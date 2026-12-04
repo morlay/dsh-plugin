@@ -12,6 +12,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { SessionId } from "@morlay/dsh-session/contract";
 import { SessionPersistence } from "@morlay/dsh-session-persistence";
 import { meta, turnLog } from "@morlay/dsh-session/testing";
+import { RemoteHandlers } from "@morlay/zephyr-app";
 import { asRdbStore } from "@morlay/session-rdb";
 import { describe, expect, test } from "@morlay/session-rdb/testing";
 import { onTestFinished } from "vitest";
@@ -235,7 +236,8 @@ describe("坏会话修复", () => {
     const session = harness.sessionStore.create(SessionId("repair-live"), {
       meta: { cwd: "/work" },
     });
-    session.append("turn/start", { turn: 1 } as never);
+    // `append` 的载荷按事件类型判（`turn/start` 要 `{ turn: number }`）：这里给的正是那个形状。
+    session.append("turn/start", { turn: 1 });
     // 句柄就位、事件已落库，但句柄还开着：这就是「运行中」。
     await harness.sessionStore.flush(session);
     const store = storeOf(harness);
@@ -262,10 +264,13 @@ describe("坏会话修复", () => {
     await expect(store.repairSession("absent", "delete")).rejects.toMatchObject({
       code: "SESSION_NOT_FOUND",
     });
-    // 未知修法不落到「什么都没做」。
-    await expect(store.repairSession("delete-broken", "no-such-action" as never)).rejects.toThrow(
-      /unsupported repair action/,
-    );
+    // 未知修法不落到「什么都没做」：契约收的是三条字面量，运行期却会收到 wire 上的任意串——
+    // 所以走 wire 的同一个入口（`handlers.invoke`），这比在 spec 里断言一个假值更贴近真实形态。
+    await expect(
+      harness.app.get(RemoteHandlers).invoke("sessionAdmin/repair", {
+        request: { sessionId: "delete-broken", action: "no-such-action" },
+      }),
+    ).resolves.toMatchObject({ ok: false });
 
     archiveSession(sqlite, "delete-broken");
     const result = await store.repairSession("delete-broken", "delete");

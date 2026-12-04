@@ -2,21 +2,16 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { createDeveloperMessage } from "@morlay/dsh-agent/contract";
 import { CompactionId } from "@morlay/dsh-compaction";
-import {
-  SessionId,
-  SessionSeq,
-  type SessionEvent,
-  type SurfaceOp,
-} from "@morlay/dsh-session/contract";
-import { describe, expect, test } from "@morlay/session-rdb/testing";
+import { SessionId, SessionSeq, type SessionEvent } from "@morlay/dsh-session/contract";
+import { describe, expect, test, developerRemoval, surfaceEvent } from "@morlay/session-rdb/testing";
 import { SessionPersistenceRdb, repairReadView, type Backend } from "@morlay/session-rdb";
 import {
   mount as mountHarness,
   type MountedContext as Context,
 } from "../../__tests__/support/base.ts";
-import { meta, oneTurnLog, userMessage } from "@morlay/dsh-session/testing";
+import { numberOf } from "../../__tests__/support/sqlite.ts";
+import { meta, oneTurnLog } from "@morlay/dsh-session/testing";
 
 async function mount(path = ":memory:"): Promise<{ ctx: Context; dispose: () => Promise<void> }> {
   const { ctx, dispose } = await mountHarness({ config: { type: "sqlite", path } });
@@ -24,7 +19,7 @@ async function mount(path = ":memory:"): Promise<{ ctx: Context; dispose: () => 
 }
 
 function persistenceOf(ctx: Context): SessionPersistenceRdb {
-  return ctx.sessionPersistence as SessionPersistenceRdb;
+  return ctx.sessionPersistence;
 }
 
 function backendOf(ctx: Context): Backend {
@@ -52,35 +47,7 @@ async function persistOneTurn(ctx: Context, id: string): Promise<void> {
   }
 }
 
-// 表面事件的 surfaceOp 是契约字段（SurfaceOp），不是可以留成 unknown 的自由值。
-function surfaceEvent(
-  seq: number,
-  text: string,
-  surfaceOp: SurfaceOp = "append",
-): SessionEvent<"user/message"> {
-  return { ...userMessage(seq, `m${String(seq)}`, text), surfaceOp };
-}
-
-// 上游 agent-loop 在工具集增删时写的 surface 事件（此处只有移除，故不带 `headerSeq`）。
-function developerRemoval(
-  seq: number,
-  surfaceOp: SurfaceOp = "append",
-): SessionEvent<"developer/message"> {
-  return {
-    type: "developer/message",
-    seq: SessionSeq(seq),
-    time: seq,
-    data: {
-      turn: 1,
-      step: 1,
-      message: createDeveloperMessage({
-        source: { kind: "tool-registry" },
-        content: [{ type: "tool-removal", toolName: "load_workspace_dependencies" }],
-      }),
-    },
-    surfaceOp,
-  };
-}
+// `surfaceEvent` / `developerRemoval` 已收进 `@morlay/session-rdb/testing`（本包读面的夹具，一个 home）。
 
 // 一段含 replace 与 metering 的日志：seq 1/2 被 seq 3（replace 1..2）折叠，
 // seq 3 又被 metering 之后的 seq 5（replace 3..3）折叠。
@@ -139,15 +106,13 @@ describe("session 行的写放大", () => {
       }
 
       await handle.append(
-        oneTurnLog().map((event) => ({ ...event, seq: SessionSeq(event.seq + 6) }) as SessionEvent),
+        oneTurnLog().map((event) => ({ ...event, seq: SessionSeq(event.seq + 6) })),
       );
       await handle.close();
 
       const probe = new DatabaseSync(path);
       try {
-        expect((probe.prepare("SELECT n FROM probe_header_update").get() as { n: number }).n).toBe(
-          0,
-        );
+        expect(numberOf(probe.prepare("SELECT n FROM probe_header_update").get(), "n")).toBe(0);
       } finally {
         probe.close();
       }
@@ -182,15 +147,13 @@ describe("session 行的写放大", () => {
       }
 
       await handle.append(
-        oneTurnLog().map((event) => ({ ...event, seq: SessionSeq(event.seq + 6) }) as SessionEvent),
+        oneTurnLog().map((event) => ({ ...event, seq: SessionSeq(event.seq + 6) })),
       );
       await handle.close();
 
       const probe = new DatabaseSync(path);
       try {
-        expect(
-          (probe.prepare("SELECT n FROM probe_session_updates").get() as { n: number }).n,
-        ).toBe(1);
+        expect(numberOf(probe.prepare("SELECT n FROM probe_session_updates").get(), "n")).toBe(1);
       } finally {
         probe.close();
       }

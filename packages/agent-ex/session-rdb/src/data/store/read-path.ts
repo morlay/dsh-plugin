@@ -1,6 +1,6 @@
 import { SESSION_FORMAT_VERSION, SessionId } from "@morlay/dsh-session/contract";
 import type { SessionEvent, SessionHeader } from "@morlay/dsh-session/contract";
-import { sessionFormatLogFilename } from "@morlay/dsh-session/contract";
+import { sessionFormatLogFilename } from "@morlay/dsh-session";
 import { balanceRewindPrefix } from "@morlay/session-rdb/endpoint";
 import { adoptLegacyRows, convertLegacyRows, isLegacyVersion } from "./read-view/legacy.ts";
 import { scanRows, toJsonlArtifact } from "./log/export.ts";
@@ -31,7 +31,7 @@ export function createReadPath(deps: ReadPathDeps) {
   return {
     async readLog(
       id: SessionId,
-      options: { fromSeq?: number } = {},
+      options: { fromSeq?: number; toSeq?: number } = {},
       signal?: AbortSignal,
     ): Promise<
       | {
@@ -57,10 +57,7 @@ export function createReadPath(deps: ReadPathDeps) {
       const row = await deps.backend().reads.getSession(id);
       if (row === undefined) return undefined;
       const meta = rowToMeta(row);
-      const eventRows =
-        options.fromSeq === undefined
-          ? await deps.backend().reads.getEventRows(id)
-          : await deps.backend().reads.getEventRows(id, options.fromSeq);
+      const eventRows = await deps.backend().reads.getEventRows(id, options.fromSeq, options.toSeq);
       signal?.throwIfAborted();
 
       if (isLegacyVersion(row.fVersion)) {

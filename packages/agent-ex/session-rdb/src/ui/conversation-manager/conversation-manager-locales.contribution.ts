@@ -7,20 +7,11 @@ import type { ConversationManagerTranslate } from "./locales.ts";
 
 export type { ConversationManagerTranslate };
 
-// 字典面按结构使用：字典名只在本包注册，不扩张上游的 namespace 类型表。
-//
-// `register` 的返回值**必须**是上游那个 disposer（`:390-441`）：行卸载时上游注册表里不许留这一份。
-interface Dictionaries {
-  register(
-    ns: string,
-    dicts: Readonly<Record<string, Readonly<Record<string, string>>>>,
-  ): () => void;
-  bind(ns: string): ConversationManagerTranslate;
-}
-
+// `Locale.register` 的返回值**必须**是上游那个 disposer（`:390-441`）：行卸载时上游注册表里不许留这一份。
+// `bind(ns)` 给的是 `(key: string) => string`，对得上本包的 `ConversationManagerTranslate`（键更窄即可）。
 @Slot({})
 export class ConversationManagerLocales extends SlotContribution {
-  private readonly locale = inject(Locale) as unknown as Dictionaries;
+  private readonly locale = inject(Locale);
 
   override onInit(ctx: Context): void {
     // 字典注册在**上游**的注册表里：本行卸载时它不会自己走，必须记进基类的回滚（`own`）。

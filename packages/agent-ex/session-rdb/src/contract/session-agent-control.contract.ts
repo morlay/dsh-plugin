@@ -2,7 +2,7 @@
 //
 // 宿主侧的 agent 目录不是本包的域，这里只声明用到的三条。
 import type { UserMessage } from "@morlay/dsh-agent/contract";
-import type { Session } from "@morlay/dsh-session/contract";
+import type { Session } from "@morlay/dsh-session";
 import { Injectable } from "@morlay/zephyr";
 
 export interface SessionAgentLike {

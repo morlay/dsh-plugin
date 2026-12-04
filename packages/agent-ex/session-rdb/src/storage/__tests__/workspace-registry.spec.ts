@@ -16,6 +16,8 @@ import {
   mountOnto,
   type MountedContext as Context,
 } from "../../__tests__/support/base.ts";
+import { numberOf, textOf } from "../../__tests__/support/sqlite.ts";
+import { recordView } from "../../data/record.ts";
 
 async function waitFor<T>(read: () => T | undefined, timeoutMs = 3000): Promise<T> {
   const deadline = Date.now() + timeoutMs;
@@ -33,6 +35,38 @@ type WorkspaceFace = Pick<
   "create" | "list" | "archivedSessionIds" | "archiveSession"
 >;
 
+/**
+ * 把 `workspaceRegistry` 服务按**方法面**读成 `WorkspaceFace`。
+ *
+ * 这条实现不 `extend` 抽象类（`instanceof` 在这里必假），所以核「四个成员在不在」，绑一个同形状的面，
+ * 方法从面上取出后按原绑定调用（Proxy 回落面是 `this` 敏感的）。
+ * @param value - `ctx.get("workspaceRegistry")` 的原值。
+ * @returns 面；成员不齐时 `undefined`（`waitFor` 会继续等装配）。
+ */
+function workspaceFaceOf(value: unknown): WorkspaceFace | undefined {
+  const face = recordView(value);
+  if (face === undefined) return undefined;
+  const create = face["create"];
+  const list = face["list"];
+  const archiveSession = face["archiveSession"];
+  if (typeof create !== "function" || typeof list !== "function") return undefined;
+  if (typeof archiveSession !== "function") return undefined;
+  if (!Array.isArray(face["archivedSessionIds"])) return undefined;
+  // 每个成员都按原绑定转发（`Reflect.apply` 的返回原样给调用方：同步/异步由契约那一侧决定）。
+  return {
+    create: (path) => Reflect.apply(create, face, [path]),
+    list: () => Reflect.apply(list, face, []),
+    archiveSession: (sessionId) => Reflect.apply(archiveSession, face, [sessionId]),
+    // `archivedSessionIds` 是**活的**（注册表每次现读），所以这里也得是取值器：
+    // 建成数组快照的话，之后归档的会话永远读不到。
+    get archivedSessionIds(): readonly SessionId[] {
+      const ids = recordView(face)?.["archivedSessionIds"];
+      if (!Array.isArray(ids)) throw new TypeError("[workspace spec] 注册表没有 archivedSessionIds");
+      return ids.map((id) => SessionId(String(id)));
+    },
+  };
+}
+
 async function harness(
   dbPath: string,
   project: string,
@@ -48,8 +82,8 @@ async function harness(
   await ctx.plugin(StorageDomain, { backend: "rdb" });
   const fiber = await mountOnto(ctx, { config: { type: "sqlite", path: dbPath } });
   await ctx.plugin(Workspace);
-  const registry = await waitFor(() => ctx.get("workspaceRegistry") as WorkspaceFace | undefined);
-  return { ctx, registry, canonical, dispose: () => fiber.dispose() };
+  const registry = await waitFor(() => workspaceFaceOf(ctx.get("workspaceRegistry")));
+  return { ctx: fiber.ctx, registry, canonical, dispose: () => fiber.dispose() };
 }
 
 async function seedSession(ctx: Context, id: string, cwd: string): Promise<SessionId> {
@@ -67,8 +101,13 @@ function membershipIds(dbPath: string): string[] {
       .prepare(
         "SELECT f_key, f_value FROM t_storage_records WHERE f_domain = 'workspace' AND f_table = 'workspaces'",
       )
-      .all() as Array<{ f_key: string; f_value: string }>;
-    return rows.flatMap((row) => (JSON.parse(row.f_value) as { sessionIds: string[] }).sessionIds);
+      .all();
+    // 逐格按列名读；文档里的 `sessionIds` 也按记录读。
+    return rows.flatMap((row) => {
+      const sessionIds = recordView(JSON.parse(textOf(row, "f_value")))?.["sessionIds"];
+      if (!Array.isArray(sessionIds)) throw new TypeError("[workspace spec] 文档里没有 sessionIds");
+      return sessionIds.map(String);
+    });
   } finally {
     db.close();
   }
@@ -125,16 +164,11 @@ describe("official workspace registry over the rdb storage backend", () => {
           .prepare(
             "SELECT f_head_sequence, f_cwd, f_seed_length, f_archived_at FROM t_sessions WHERE f_session_id = 'phantom'",
           )
-          .get() as {
-          f_head_sequence: number;
-          f_cwd: string | null;
-          f_seed_length: number | null;
-          f_archived_at: number;
-        };
-        expect(row.f_head_sequence).toBe(-1);
-        expect(row.f_cwd).toBeNull();
-        expect(row.f_seed_length).toBeNull();
-        expect(row.f_archived_at).toBeGreaterThan(0);
+          .get();
+        expect(numberOf(row, "f_head_sequence")).toBe(-1);
+        expect(row?.["f_cwd"]).toBeNull();
+        expect(row?.["f_seed_length"]).toBeNull();
+        expect(numberOf(row, "f_archived_at")).toBeGreaterThan(0);
       } finally {
         db.close();
       }
@@ -177,9 +211,9 @@ describe("official workspace registry over the rdb storage backend", () => {
       try {
         const row = db
           .prepare("SELECT f_cwd, f_archived_at FROM t_sessions WHERE f_session_id = 'late'")
-          .get() as { f_cwd: string; f_archived_at: number };
-        expect(row.f_cwd).toBe(second.canonical);
-        expect(row.f_archived_at).toBeGreaterThan(0);
+          .get();
+        expect(textOf(row, "f_cwd")).toBe(second.canonical);
+        expect(numberOf(row, "f_archived_at")).toBeGreaterThan(0);
       } finally {
         db.close();
       }

@@ -12,6 +12,7 @@ import { SessionPersistenceRdb, parseJsonlArtifact } from "@morlay/session-rdb";
 import { describe, expect, test } from "@morlay/session-rdb/testing";
 import { onTestFinished } from "vitest";
 import { makeRoot, removeRoot, startAt, type Instance } from "./support/host.ts";
+import { numberOf, textOf } from "./support/sqlite.ts";
 import { meta, oneTurnLogStepFirst, turnLog } from "@morlay/dsh-session/testing";
 
 async function start(): Promise<{ root: string; instance: Instance }> {
@@ -33,14 +34,17 @@ function tearTail(root: string, id: string, sequence: number): void {
       .prepare(
         "SELECT f_sequence, f_event_id FROM t_session_events WHERE f_session_id = ? AND f_sequence < ? ORDER BY f_sequence DESC LIMIT 1",
       )
-      .get(id, sequence) as { f_sequence: number; f_event_id: string } | undefined;
+      .get(id, sequence);
+    // 逐列按列名读（`numberOrNullOf` / `textOf` 的口径）：缺列或类型不对当场抛，不伪装成 `undefined`。
+    const keptSequence = kept === undefined ? undefined : numberOf(kept, "f_sequence");
+    const keptEventId = kept === undefined ? undefined : textOf(kept, "f_event_id");
     db.prepare("DELETE FROM t_session_events WHERE f_session_id = ? AND f_sequence >= ?").run(
       id,
       sequence,
     );
     db.prepare(
       "UPDATE t_sessions SET f_head_sequence = ?, f_head_event_id = ? WHERE f_session_id = ?",
-    ).run(kept?.f_sequence ?? -1, kept?.f_event_id ?? "", id);
+    ).run(keptSequence ?? -1, keptEventId ?? "", id);
   } finally {
     db.close();
   }

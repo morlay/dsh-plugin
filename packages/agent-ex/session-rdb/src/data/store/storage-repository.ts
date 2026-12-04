@@ -14,10 +14,22 @@ import type {
   StorageRepository,
   StorageRepositoryHost,
   StoredProjcacheEntry,
-  WorkspaceDomainState,
   WorkspaceIndexEntry,
-  WorkspaceRecord,
-} from "../../contract/storage-repository.contract.ts";
+} from "@morlay/session-rdb/contract";
+import { recordView } from "../record.ts";
+
+// workspace 文档里的 id 列表：只留字符串（文档是别人写的 JSON，非字符串不是 id）。
+function isSessionIdText(value: unknown): value is string {
+  return typeof value === "string";
+}
+
+function asSessionIds(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter(isSessionIdText) : [];
+}
+
+function asText(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
 import { E, type Database } from "@morlay/zephyr-rdb";
 import { sessionProjcacheRows, sessions, storageRecords, storageUnits } from "../entities/index.ts";
 
@@ -62,16 +74,21 @@ export function createStorageRepository(host: StorageRepositoryHost): StorageRep
 
   // workspace 的 global 里那两个集合仍是会话行上的标记：列表的 archived 与钉住顺序按会话查；
   // 文档是唯一的域存储，这里只写穿（找不到会话行的 id 跳过，与既有语义一致）。
-  async function syncSessionFlags(database: Database, state: WorkspaceDomainState): Promise<void> {
+  async function syncSessionFlags(database: Database, value: unknown): Promise<void> {
+    // global 文档是写进来的 JSON：两个集合在不在、是不是字符串，都在这里判（判不过就不动会话行）。
     const table = sessions.table(database);
-    const pinned = state.pinnedSessionIds ?? [];
+    const state = recordView(value);
+    if (state === undefined) return;
+    const pinnedRaw = state["pinnedSessionIds"];
+    const pinned = Array.isArray(pinnedRaw) ? pinnedRaw.filter(isSessionIdText) : [];
     // 钉住：先把不在集合里的置空，再按位置写（找不到会话行就跳过，与既有语义一致）。
     await table.update({ f_pinned_seq: null }, E.isNotNull(table.f_pinned_seq));
     for (const [position, sessionId] of pinned.entries()) {
       await table.update({ f_pinned_seq: position }, E.eq(table.f_session_id, sessionId));
     }
 
-    const archived = state.archivedSessionIds;
+    const archivedRaw = state["archivedSessionIds"];
+    const archived = Array.isArray(archivedRaw) ? archivedRaw.filter(isSessionIdText) : [];
     await table.update({ f_archived_at: null }, E.isNotNull(table.f_archived_at));
     const stamp = Date.now();
     for (const sessionId of archived) {
@@ -186,23 +203,32 @@ export function createStorageRepository(host: StorageRepositoryHost): StorageRep
         );
         // workspace 的归档 / 钉住仍是会话行上的标记（列表与删除都按会话查），由这里写穿。
         if (domain === WORKSPACE_DOMAIN) {
-          await syncSessionFlags(host.database, value as WorkspaceDomainState);
+          await syncSessionFlags(host.database, value);
         }
       });
     },
 
     async listWorkspaceIndex(): Promise<WorkspaceIndexEntry[]> {
-      const rows: Array<{ id: string; record: WorkspaceRecord }> = [];
+      const rows: Array<{ id: string; record: Record<string, unknown> }> = [];
       for await (const row of records
         .select({ key: records.column("f_key"), value: records.column("f_value") })
         .where(
           E.and(E.eq(records.f_domain, WORKSPACE_DOMAIN), E.eq(records.f_table, WORKSPACE_TABLE)),
         )) {
-        rows.push({ id: row.key, record: JSON.parse(row.value) as WorkspaceRecord });
+        const value = JSON.parse(row.value);
+        const record = recordView(value);
+        if (record === undefined) {
+          throw new Error(`session-rdb: workspace 文档 '${row.key}' 不是一份记录`);
+        }
+        rows.push({ id: row.key, record });
       }
-      const state = (await readGlobal(WORKSPACE_DOMAIN)) as WorkspaceDomainState | null;
+      const state = recordView(await readGlobal(WORKSPACE_DOMAIN));
+      const workspaceIds = state?.["workspaceIds"];
       const order = new Map<string, number>(
-        (state?.workspaceIds ?? []).map((id, position) => [String(id), position]),
+        (Array.isArray(workspaceIds) ? workspaceIds : []).map((id, position) => [
+          String(id),
+          position,
+        ]),
       );
       return rows
         .sort(
@@ -210,7 +236,11 @@ export function createStorageRepository(host: StorageRepositoryHost): StorageRep
             (order.get(left.id) ?? Number.MAX_SAFE_INTEGER) -
             (order.get(right.id) ?? Number.MAX_SAFE_INTEGER),
         )
-        .map(({ id, record }) => ({ id, title: record.title, sessionIds: [...record.sessionIds] }));
+        .map(({ id, record }) => ({
+          id,
+          title: asText(record["title"]),
+          sessionIds: asSessionIds(record["sessionIds"]),
+        }));
     },
 
     async loadProjcache(): Promise<StoredProjcacheEntry[]> {

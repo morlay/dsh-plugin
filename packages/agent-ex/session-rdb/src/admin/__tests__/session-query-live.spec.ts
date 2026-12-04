@@ -6,13 +6,17 @@
 //   3. 含 `image/offload` 投影事件的会话：构造 detached 会话时拿得到注册表里的消息解释器
 //      （缺它 `Session.create` 抛裸 Error）。
 import { SessionQuery } from "@morlay/dsh-session";
-import { SessionId, type SessionEvent } from "@morlay/dsh-session/contract";
+import { SessionId, SessionSeq, type SessionEvent } from "@morlay/dsh-session/contract";
+import type { SessionStore } from "@morlay/dsh-session/contract";
 import { SessionPersistence } from "@morlay/dsh-session-persistence";
 import { asRdbStore } from "@morlay/session-rdb";
 import { describe, expect, test } from "@morlay/session-rdb/testing";
 import { onTestFinished } from "vitest";
 import { startHarness, type Harness } from "../../__tests__/support/host.ts";
 import { appendLog, meta, turnLog } from "@morlay/dsh-session/testing";
+
+// 消息解释器的形状：从契约上那一格取（`registerMessageProjection` 的入参），不另抄一份。
+type MessageProjection = Parameters<SessionStore["registerMessageProjection"]>[0];
 
 async function start(): Promise<Harness> {
   const harness = await startHarness();
@@ -92,16 +96,15 @@ describe("含消息投影事件的会话", () => {
     const harness = await start();
     // `image/offload` 是「必须有解释器」的事件类型：解释器由插件注册在会话存储上。
     // 这里只给投影的最小替身（纯函数、不改 surface 节点），判据是构造不再缺解释器。
-    const projection = { type: "image/offload", project: () => new Map() };
-    harness.sessionStore.registerMessageProjection(projection as never);
+    // 形状从契约上那一格取（`Parameters<...[0]>`）：不引上游类型，也不用断言把形状藏起来。
+    const projection = (): MessageProjection => ({ type: "image/offload", project: () => new Map() });
+    harness.sessionStore.registerMessageProjection(projection());
 
     const id = SessionId("projected-images");
     const live = harness.sessionStore.create(id, { meta: meta("projected-images", "/work") });
     appendLog(live, turnLog(0, 1));
     // 第 3 条事件是 user/message（`turnLog` 的形状：turn/start、step/start、user/message…）。
-    (live as unknown as { append(type: string, data: unknown): unknown }).append("image/offload", {
-      targets: [{ seq: 2, imageIndexes: [0] }],
-    });
+    live.append("image/offload", { targets: [{ seq: SessionSeq(2), imageIndexes: [0] }] });
     await harness.sessionStore.flush(live);
 
     const query = harness.app.get(SessionQuery);

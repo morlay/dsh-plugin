@@ -1,11 +1,12 @@
-import { StorageError } from "@morlay/dsh-storage/contract";
+// `StorageError` 是**值**（`instanceof` 分派；契约面只出类型）：从包根（宿主值面）取。
+import { StorageError } from "@morlay/dsh-storage";
 import type {
   KvFacet,
   KvUnit,
   KvUnitDescriptor,
   StorageBackend,
 } from "@morlay/dsh-storage/contract";
-import type { StorageRepository } from "../contract/storage-repository.contract.ts";
+import type { StorageRepository } from "@morlay/session-rdb/contract";
 
 export const RDB_STORAGE_BACKEND = "rdb";
 
@@ -129,10 +130,8 @@ abstract class TrackedKvUnit {
 class RdbKvUnit extends TrackedKvUnit {
   async loadAll(): Promise<{ tables: Record<string, Record<string, unknown>>; global: unknown }> {
     this.assertOpen();
-    const tables: Record<string, Record<string, unknown>> = Object.create(null) as Record<
-      string,
-      Record<string, unknown>
-    >;
+    // 空原型：表名可能是 `__proto__` 这类，普通对象字面量会被它带偏。
+    const tables: Record<string, Record<string, unknown>> = Object.create(null);
     for (const record of await this.repository.listDomainRecords(this.descriptor.name)) {
       (tables[record.table] ??= {})[record.key] = record.value;
     }

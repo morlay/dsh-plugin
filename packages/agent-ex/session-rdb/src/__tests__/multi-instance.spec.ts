@@ -8,12 +8,12 @@ import { onTestFinished } from "vitest";
 
 import { SessionId, SessionSeq, SESSION_FORMAT_VERSION } from "@morlay/dsh-session/contract";
 import type { SessionEvent, SessionHeader } from "@morlay/dsh-session/contract";
-import { createUserMessage } from "@morlay/dsh-agent/contract";
+import { createUserMessage } from "@deepseek-ai/dsh-llm";
 import { SessionPersistenceRdb } from "@morlay/session-rdb";
 import { createCtx, mountOnto, type MountedContext as Context } from "./support/base.ts";
 
 function rdb(ctx: Context): SessionPersistenceRdb {
-  return ctx.sessionPersistence as SessionPersistenceRdb;
+  return ctx.sessionPersistence;
 }
 
 async function freshDbPath(): Promise<string> {
@@ -25,7 +25,7 @@ async function freshDbPath(): Promise<string> {
 async function mount(path: string): Promise<{ ctx: Context; dispose: () => Promise<void> }> {
   const ctx = createCtx();
   const fiber = await mountOnto(ctx, { config: { type: "sqlite", path } });
-  return { ctx, dispose: () => fiber.dispose() };
+  return { ctx: fiber.ctx, dispose: () => fiber.dispose() };
 }
 
 function oneTurn(offset: number): SessionEvent[] {

@@ -14,7 +14,7 @@ import {
   type SessionRowsColumns,
 } from "../../data/store/rows-query.ts";
 import { startHarness, type Harness } from "../../__tests__/support/host.ts";
-import { openInitializedSqlite } from "../../__tests__/support/sqlite.ts";
+import { openInitializedSqlite, rowsOf, textOf } from "../../__tests__/support/sqlite.ts";
 
 const columns: SessionRowsColumns = {
   title: E.column("f_title"),
@@ -106,8 +106,8 @@ describe("L2 会话行查询（真装配 + 真库）", () => {
       const sql = rendered(sessionRowsCondition(columns, { query: "深水" }, "prefix"));
       const plan = sqlite
         .prepare("EXPLAIN QUERY PLAN SELECT * FROM t_sessions WHERE " + sql.text)
-        .all(...sql.params.map((value) => String(value))) as Array<{ detail: string }>;
-      const details = plan.map((row) => row.detail).join("\n");
+        .all(...sql.params.map((value) => String(value)));
+      const details = rowsOf(plan).map((row) => textOf(row, "detail")).join("\n");
       // 前缀段与全文段同一个 lower(f_title) 口径（大小写不敏感是产品口径），代价是 idx_sessions_title
       // 是原列的 BINARY 索引、范围条件比的是折过大小写的列，用不上它。语义优先是已批的决定；
       // 索引优化（表达式索引 / 归一列）另记一笔债——这一条就是那笔债的判据。

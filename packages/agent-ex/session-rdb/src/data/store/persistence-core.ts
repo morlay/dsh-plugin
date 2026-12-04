@@ -8,25 +8,21 @@ import {
   SessionLogOffset,
 } from "@morlay/dsh-session/contract";
 import type { SessionEvent, SessionHeader, SessionId } from "@morlay/dsh-session/contract";
-import {
-  SessionPersistenceRevision,
-  type SessionAccess,
-  type SessionHandle,
-  type SessionPersistenceCreateOptions,
-  type SessionPersistenceListOptions,
-  type SessionPersistenceOpenOptions,
-  type SessionPersistenceStatOptions,
+import { SessionPersistenceRevision, SessionPersistence } from "@morlay/dsh-session-persistence";
+import type {
+  SessionAccess,
+  SessionHandle,
+  SessionPersistenceCreateOptions,
+  SessionPersistenceListOptions,
+  SessionPersistenceOpenOptions,
+  SessionPersistenceStatOptions,
 } from "@morlay/dsh-session-persistence/contract";
 import type { Condition } from "@morlay/zephyr-rdb";
-import { SessionPersistence } from "@morlay/dsh-session-persistence";
 import { AppEnv } from "@morlay/zephyr-app";
 import { inject, Logger } from "@morlay/zephyr";
 import { Events as SessionEvents, SessionStore } from "@morlay/dsh-session";
 import type { Backend, EventRow, SessionRow } from "../backend.ts";
-import type {
-  EventFilterColumns,
-  SessionFilterColumns,
-} from "../../contract/data-shapes.contract.ts";
+import type { EventFilterColumns, SessionFilterColumns } from "@morlay/session-rdb/contract";
 import { RdbBackendTracker } from "./handles.ts";
 import type { RdbLogView, RdbStoreHost } from "./host.ts";
 import { LiveRouting } from "./live-routing.ts";
@@ -327,7 +323,7 @@ export abstract class RdbPersistenceCore extends SessionPersistence {
 
   readLog(
     id: SessionId,
-    options: { fromSeq?: number } = {},
+    options: { fromSeq?: number; toSeq?: number } = {},
     signal?: AbortSignal,
   ): Promise<RdbLogView | undefined> {
     return this.readPath().readLog(id, options, signal);

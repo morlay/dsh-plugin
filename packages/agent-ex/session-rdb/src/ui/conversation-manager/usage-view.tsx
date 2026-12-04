@@ -25,22 +25,20 @@ export type UsageTab = "overview" | "models" | "sessions";
 // 时间范围选项：默认本日，其后是本周（周一起算）与最近 N 天，「全部」放在最后。
 const USAGE_RANGES: readonly SessionUsageRange[] = ["day", "week", "7d", "30d", "90d", "all"];
 
+// 范围按钮的文案。三种「最近 N 天」共用一条文案，N 就是那个范围的**语义本身**（键名自带数字，
+// 所以这里按范围查表而不是把 N 再抄一遍）。
+const ROLLING_LABELS: Readonly<Record<"7d" | "30d" | "90d", number>> = {
+  "7d": 7,
+  "30d": 30,
+  "90d": 90,
+};
+
 // 范围按钮的文案。
 function rangeLabel(range: SessionUsageRange, t: ConversationManagerTranslate): string {
-  switch (range) {
-    case "all":
-      return t("usage.range.all");
-    case "day":
-      return t("usage.range.day");
-    case "week":
-      return t("usage.range.week");
-    case "7d":
-      return t("usage.range.days", { n: 7 });
-    case "30d":
-      return t("usage.range.days", { n: 30 });
-    case "90d":
-      return t("usage.range.days", { n: 90 });
-  }
+  if (range === "all") return t("usage.range.all");
+  if (range === "day") return t("usage.range.day");
+  if (range === "week") return t("usage.range.week");
+  return t("usage.range.days", { n: ROLLING_LABELS[range] });
 }
 
 // 一个用量单项：标签在上、值在下；单项之间横向排布。

@@ -53,16 +53,14 @@ describe("toPromptParts", () => {
   // 这两个用例的**存在理由**是「大声」而不是「过滤」：静默丢掉会让新会话少一张图 / 少一个文件，
   // 而用户看不出来；抛出来那条错直接指向该看的地方（附件重放不了 / 上游违约）。
   test("附件（image / file）重放不了：抛，而不是悄悄丢掉", () => {
-    const image = { type: "image", attachment: { attachmentId: "a", mediaType: "image/png" } };
-    const file = { type: "file", attachment: { attachmentId: "f", name: "n.txt" } };
-    expect(() => toPromptParts([image as never])).toThrow(/附件重放不了/);
-    expect(() => toPromptParts([file as never])).toThrow(/附件重放不了/);
+    // 入参只按 `type` 分派（见 `ReplayableContentBlock`）：所以这三条用例给的就是「块类型」，
+    // 不需要（也不该）把半份形状断言成一个完整的内容块。
+    expect(() => toPromptParts([{ type: "image" }])).toThrow(/附件重放不了/);
+    expect(() => toPromptParts([{ type: "file" }])).toThrow(/附件重放不了/);
   });
 
   test("用户消息里出现非用户块（上游违约）同样抛", () => {
-    expect(() => toPromptParts([{ type: "tool-call" } as never])).toThrow(
-      /不可提交的内容块：tool-call/,
-    );
+    expect(() => toPromptParts([{ type: "tool-call" }])).toThrow(/不可提交的内容块：tool-call/);
   });
 });
 

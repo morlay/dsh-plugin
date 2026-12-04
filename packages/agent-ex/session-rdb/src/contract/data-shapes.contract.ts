@@ -87,6 +87,15 @@ export interface EventUsageRow {
   fTotalTokens: number;
 }
 
+// 压缩段的一行：区间 + 来源（payload 不在段上，仍只有 `t_events` 一份）。
+export interface SegmentRow {
+  readonly fSegmentId: number;
+  readonly fStartSeq: number;
+  readonly fEndSeq: number;
+  // 被这次压缩覆盖的前一段；第一段为 null。
+  readonly fParentSegment: number | null;
+}
+
 /** 写事务面：写路径与分支只在事务里动行。 */
 export interface BackendTx {
   upsertSession(storage: SessionStorageMetadata, incarnation: string): Promise<void>;
@@ -125,7 +134,13 @@ export interface BackendTx {
   // 写批次提交时递增 revision；给了 `lastEventAt` 就一并把「最后活动时间」往前推（只增不减）。
   bumpRevision(id: SessionId, lastEventAt?: number): Promise<void>;
 
-  // 删掉 fromSequence 起的桥接行，返回被删行引用的 event id（调用方据此重算这些用量行的引用标记）。
+  // 登记一段压缩并把它区间内的桥接行盖上段号（同一事务；段号会话内单调）。
+  appendSegment(id: SessionId, segment: { fStartSeq: number; fEndSeq: number; fCreatedAt: number }): Promise<SegmentRow>;
+
+  // 本会话最后一段（决定新段的 `f_start_seq` 与 `f_parent_segment`）。
+  getLastSegment(id: SessionId): Promise<SegmentRow | undefined>;
+
+  // 删掉某个 seq 起的桥接行，返回被删行引用的 event id（调用方据此重算这些用量行的引用标记）。
   deleteBridgeTail(id: SessionId, fromSequence: number): Promise<readonly string[]>;
 
   getPrevBridge(
@@ -153,12 +168,17 @@ export interface EventFilterColumns {
   readonly seq: Operand;
   readonly time: Operand;
   readonly type: Operand;
+  // 桥接行的压缩段号（null = 未归段）；读侧按它整段跳过已压缩的 log-only 行。
+  readonly segment: Operand;
+  // 桥接行的 surface 操作（null = log-only）。
+  readonly surface: Operand;
 }
 
 /** 会话读的共享实现：写路径之外的所有查询都在这里（两方言共用一套投影查询）。 */
 export interface ReadModel {
   getSession(id: string): Promise<SessionRow | undefined>;
-  getEventRows(id: string, fromSequence?: number): Promise<EventRow[]>;
+  // `fromSequence` 含、`toSequence` 不含：两个都给就是一段窗口（handle.read 按它只读那几行）。
+  getEventRows(id: string, fromSequence?: number, toSequence?: number): Promise<EventRow[]>;
   getEventTypeAt(id: string, sequence: number): Promise<string | undefined>;
   getEventTypesBefore(
     id: string,
@@ -180,9 +200,14 @@ export interface ReadModel {
   selectEventRows(id: string, condition?: Condition): Promise<EventRow[]>;
 
   // 只要事件坐标与 surface 操作（不取 f_data）：listEvents 用它避免整段日志 JSON 进内存。
+  // `condition` 进 WHERE：读侧按压缩段整段跳过已压缩的 log-only 行时用它。
   selectEventMetas(
     id: string,
+    condition?: Condition,
   ): Promise<Array<{ seq: number; type: string; time: number; surfaceOp: string | null }>>;
+
+  // 本会话的压缩段（按段号升序）；没有 compaction 的会话是空数组。
+  listSegments(id: string): Promise<SegmentRow[]>;
 
   // 这个会话里有没有 replace 型的 surface 操作：有才需要折叠求 surface，没有就是"append 即 current"。
   hasSurfaceReplace(id: string): Promise<boolean>;

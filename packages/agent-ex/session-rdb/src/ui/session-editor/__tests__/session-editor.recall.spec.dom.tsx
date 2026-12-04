@@ -8,7 +8,7 @@ import { fireEvent, screen } from "@testing-library/react";
 import { describe, expect, test } from "@morlay/session-rdb/testing";
 import { onTestFinished } from "vitest";
 import { Remote } from "@morlay/zephyr-app/client";
-import { remoteNamespaceOf } from "@morlay/zephyr-app/client/remote";
+import { remoteMethodOf } from "@morlay/zephyr-app/client/remote";
 import { startClient, type Client } from "../../../__tests__/support/e2e-client.ts";
 import {
   pendingTextsOf,
@@ -31,19 +31,18 @@ function inboxShapedLog() {
   return [...inboxTurnLog(0, 1), ...inboxTurnLog(8, 2)];
 }
 
-const seqsOf = (events: readonly { seq: unknown }[]): number[] =>
-  events.map((event) => event.seq as number);
+// 库里的日志是 `SessionEvent`：`seq` 本来就带着品牌类型，直接读即可（不再断言一次）。
+const seqsOf = (events: readonly SessionEvent[]): number[] => events.map((event) => event.seq);
 
 interface Inserted {
   readonly content?: readonly { readonly type?: string; readonly text?: string }[];
   readonly source?: { readonly kind?: string; readonly rpcId?: string };
 }
 
-function insertedOf(events: readonly { type: string; data: unknown }[]): Inserted[] {
+// 事件按 `type` 收窄之后 `data.inserted` 就是真类型（上游那条事件的载荷），不需要再断言形状。
+function insertedOf(events: readonly SessionEvent[]): readonly Inserted[] {
   return events.flatMap((event) =>
-    event.type !== "agent/inbox/spliced"
-      ? []
-      : ((event.data as { inserted?: readonly Inserted[] }).inserted ?? []),
+    event.type !== "agent/inbox/spliced" ? [] : (event.data.inserted ?? []),
   );
 }
 
@@ -57,15 +56,15 @@ async function flushAll(host: Host): Promise<void> {
 
 // 派生出来的那个会话（排除父会话）：id 由服务端铸，只能从库里找。
 async function childIdOf(host: Host, parentId: string): Promise<string> {
-  const rows = await waitFor(
+  const listed = await waitFor(
     async () => {
       await flushAll(host);
       return await host.persistence.list();
     },
-    (rows) => rows.some((row) => String(row.header.id) !== parentId),
+    (current) => current.some((row) => String(row.header.id) !== parentId),
     "撤回没有在库里落下子会话",
   );
-  return String(rows.find((row) => String(row.header.id) !== parentId)?.header.id);
+  return String(listed.find((row) => String(row.header.id) !== parentId)?.header.id);
 }
 
 async function boot(
@@ -134,15 +133,9 @@ describe("撤回：点编辑 → 撤回并编辑", () => {
     expect(client.composer.drafts.filter((entry) => entry.sessionId === parentId)).toEqual([]);
 
     // ③ 在子会话里改完发送：子会话里**只有**改后的那条（若 recall 重放了原文，这里会是两条）。
-    const session = remoteNamespaceOf(client.app.get(Remote), "session") as {
-      prompt(request: {
-        requestId: string;
-        sessionId: unknown;
-        mode: "queue";
-        content: readonly unknown[];
-      }): Promise<unknown>;
-    };
-    await session.prompt({
+    // 方法按名字从动态面上取（`remoteMethodOf`：缺了当场抛），入参是这条 remote 自己声明的形状。
+    const prompt = remoteMethodOf(client.app.get(Remote), "session", "prompt");
+    await prompt({
       requestId: "edited-send",
       sessionId: SessionId(childId),
       mode: "queue",

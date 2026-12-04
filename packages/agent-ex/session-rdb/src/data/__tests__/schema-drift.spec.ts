@@ -6,6 +6,7 @@ import { openRdbBackend } from "@morlay/session-rdb";
 import { describe, expect, test } from "@morlay/session-rdb/testing";
 import { onTestFinished, vi } from "vitest";
 import { makeRoot, removeRoot } from "../../__tests__/support/host.ts";
+import { rowsOf, textOf } from "../../__tests__/support/sqlite.ts";
 
 // 一份已初始化的库（建表 / 迁移 / 身份都已落库），返回库文件路径。
 async function freshDatabase(): Promise<string> {
@@ -32,17 +33,14 @@ function captureWarnings(): string[] {
 }
 
 function tableNames(sqlite: DatabaseSync): string[] {
-  const rows = sqlite
-    .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
-    .all() as Array<{ name: string }>;
-  return rows.map((row) => row.name).sort();
+  // 逐行按列名读（`textOf`）：列名改过或列没了，报错点落在那一次读上，不是一条 `undefined` 的断言。
+  const rows = rowsOf(sqlite.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all());
+  return rows.map((row) => textOf(row, "name")).sort();
 }
 
 function indexColumns(sqlite: DatabaseSync, index: string): string[] {
-  const rows = sqlite.prepare('PRAGMA index_info("' + index + '")').all() as Array<{
-    name: string;
-  }>;
-  return rows.map((row) => row.name);
+  const rows = rowsOf(sqlite.prepare('PRAGMA index_info("' + index + '")').all());
+  return rows.map((row) => textOf(row, "name"));
 }
 
 describe("打开库时的结构漂移", () => {

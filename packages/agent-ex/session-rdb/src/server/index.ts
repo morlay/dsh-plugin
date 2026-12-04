@@ -7,4 +7,4 @@ export { SessionBalance, provideSessionBalance } from "./balance.provide.ts";
 
 // 运行中 agent 目录的适配行（`SessionAgentControl` 的实现）。
 export { SessionAgentControlDefault } from "./session-agent-control.service.ts";
-export { SessionAdminEndpointDefault } from "./session-admin-endpoint.service.ts";
+export { SessionAdminEndpointDefault } from "./session-admin.endpoint.ts";

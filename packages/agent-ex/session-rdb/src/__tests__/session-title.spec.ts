@@ -1,28 +1,24 @@
 // 为什么留在根 `__tests__/`：标题既由 data 面写路径维护（`t_sessions` 列 + rewind 收回），又经 storage 面投影检查点直取（`cachedSnapshot`），跨两面。
 
-import { describe, expect, test } from "@morlay/session-rdb/testing";
+import { describe, expect, storedEventOf, test } from "@morlay/session-rdb/testing";
 import { onTestFinished } from "vitest";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import {
-  SessionId,
-  SessionSeq,
-  type SessionEvent,
-  type SessionHeader,
-} from "@morlay/dsh-session/contract";
+import { SessionId, type SessionEvent } from "@morlay/dsh-session/contract";
 import { meta, oneTurnLog } from "@morlay/dsh-session/testing";
-import { titleOfEventData } from "@morlay/session-rdb";
+import { SessionProjectionCacheRdb, titleOfEventData } from "@morlay/session-rdb";
 import { createCtx, mountOnto } from "./support/base.ts";
 
+// 造的是**盘上形状**的事件（与写路径落库的那一份同形）：走 `storedEventOf` 这个守卫，不用断言。
 function titleEvent(title: string, seq: number): SessionEvent {
-  return {
+  return storedEventOf({
     type: "session/title",
-    seq: SessionSeq(seq),
+    seq,
     time: seq + 1,
     data: { title, messageSeqs: [], source: "auto" },
-  } as unknown as SessionEvent;
+  });
 }
 
 async function tempDir(prefix: string): Promise<string> {
@@ -48,17 +44,9 @@ describe("session title as session data", () => {
     const ctx = createCtx();
     const fiber = await mountOnto(ctx, { config: { type: "sqlite", path: dbPath } });
     try {
-      const cache = await waitFor(
-        () =>
-          ctx.get("sessionProjectionCache") as
-            | {
-                cachedSnapshot(
-                  header: SessionHeader,
-                  keys?: readonly string[],
-                ): { asOfSeq: number; values: Record<string, unknown> } | undefined;
-              }
-            | undefined,
-      );
+      // 检查点缓存按**本包实现类**的令牌取（那一行的 `@Injectable` 就是它；契约那份是 `implements`，
+      // 令牌不相等，装配里没有它）。`ctx.get(名字)` 只回 `unknown`，取回来还得再断言一次。
+      const cache = await waitFor(() => fiber.get(SessionProjectionCacheRdb));
       const id = SessionId("titled");
       ctx.sessions.create(id, {
         meta: meta("titled"),
@@ -67,7 +55,7 @@ describe("session title as session data", () => {
       const live = ctx.sessions.get(id)!;
       await ctx.sessions.flush(live);
       // 标题随写路径刷新进镜像（不再有同步直读）。
-      await (cache as unknown as { write(session: unknown): Promise<void> }).write(live);
+      await cache.write(live);
 
       const snapshot = cache.cachedSnapshot(live.header, ["title"]);
       expect(snapshot?.values["title"]).toBe("直取标题");

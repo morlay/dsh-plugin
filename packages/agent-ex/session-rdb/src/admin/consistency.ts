@@ -275,7 +275,7 @@ async function checkSeedLength(database: Database, issues: ConsistencyIssue[]): 
   for await (const row of links
     .select({ f_session_id: links.f_session_id, n: count() })
     .groupBy(links.f_session_id)) {
-    lengths.set(String(row.f_session_id), Number(row.n));
+    lengths.set(row.f_session_id, Number(row.n));
   }
   for await (const row of sessionsTable
     .select({
@@ -284,11 +284,11 @@ async function checkSeedLength(database: Database, issues: ConsistencyIssue[]): 
     })
     .where(E.isNotNull(sessionsTable.f_seed_length))) {
     const seed = Number(row.f_seed_length);
-    const logLength = lengths.get(String(row.f_session_id)) ?? 0;
+    const logLength = lengths.get(row.f_session_id) ?? 0;
     if (seed > logLength) {
       issues.push({
         kind: "seed-length-drift",
-        subject: String(row.f_session_id),
+        subject: row.f_session_id,
         detail:
           "f_seed_length=" +
           String(seed) +
@@ -316,7 +316,7 @@ async function sessionUsageFromTable(database: Database): Promise<Map<string, To
       f_total_tokens: sum("f_total_tokens"),
     })
     .groupBy("f_session_id")) {
-    totals.set(String(row.f_session_id), toTokenTotals(row));
+    totals.set(row.f_session_id, toTokenTotals(row));
   }
   return totals;
 }
@@ -345,7 +345,7 @@ async function sessionUsageFromEvents(database: Database): Promise<Map<string, T
       ),
     )
     .groupBy(links.f_session_id)) {
-    totals.set(String(row.f_session_id), toTokenTotals(row));
+    totals.set(row.f_session_id, toTokenTotals(row));
   }
   return totals;
 }
@@ -363,7 +363,7 @@ async function sessionCountsFromTable(database: Database): Promise<Map<string, C
       f_tool_calls: sum("f_tool_calls"),
     })
     .groupBy("f_session_id")) {
-    totals.set(String(row.f_session_id), toCountTotals(row));
+    totals.set(row.f_session_id, toCountTotals(row));
   }
   return totals;
 }
@@ -394,7 +394,7 @@ async function sessionCountsFromEvents(database: Database): Promise<Map<string, 
       ),
     )
     .groupBy(links.f_session_id)) {
-    totals.set(String(row.f_session_id), toCountTotals(row));
+    totals.set(row.f_session_id, toCountTotals(row));
   }
   return totals;
 }

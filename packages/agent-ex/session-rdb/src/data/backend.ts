@@ -1,6 +1,6 @@
 import type { SessionId } from "@morlay/dsh-session/contract";
 import type { Database } from "@morlay/zephyr-rdb";
-import type { StorageRepository } from "../contract/storage-repository.contract.ts";
+import type { StorageRepository } from "@morlay/session-rdb/contract";
 import type { UsageActivityTotals, UsageAggregate, UsageTokenTotals } from "./usage.ts";
 
 // 行 / 读面 / 写事务 / 列引用 / 行过滤条件都是**上下层共用的形状**，家在 `contract/`（最底层）：
@@ -8,6 +8,7 @@ import type { UsageActivityTotals, UsageAggregate, UsageTokenTotals } from "./us
 // 而 data 是 contract 的下层。这里只做转出，不再另立一份。
 export type {
   BackendTx,
+  SegmentRow,
   EventFilterColumns,
   EventInsert,
   EventRow,
@@ -17,8 +18,8 @@ export type {
   SessionRowsArchivedFilter,
   SessionRowsFilterArgs,
   SessionRowsOriginFilter,
-} from "../contract/data-shapes.contract.ts";
-import type { BackendTx, ReadModel } from "../contract/data-shapes.contract.ts";
+} from "@morlay/session-rdb/contract";
+import type { BackendTx, ReadModel } from "@morlay/session-rdb/contract";
 
 // 「会话行」列表项：管理面自己的列表（完整语料含归档 + 标题 + 最后活动时间）；为何与官方 `session/list`
 // 分开见 ADR-会话列表两条路。

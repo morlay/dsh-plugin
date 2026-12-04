@@ -1,5 +1,7 @@
 // 时间范围的语义键：`all` 不限；`day` / `week` 是**本地自然日 / 自然周**（周一起算）；
 // `7d` / `30d` / `90d` 是**最近 N 个自然日**（含今天）。
+import type { SessionUsageValue } from "@morlay/session-rdb/contract";
+
 export type UsageRangeKey = "all" | "day" | "week" | "7d" | "30d" | "90d";
 
 const ROLLING_DAYS: Record<"7d" | "30d" | "90d", number> = { "7d": 7, "30d": 30, "90d": 90 };
@@ -14,24 +16,19 @@ function localDayStart(now: number): Date {
 // 的零点，`7d` / `30d` / `90d` 是「今天零点往前 N-1 天」（含今天共 N 个自然日）：事件级表按毫秒过滤、会话汇总表
 // 按本地日过滤，两者因此严格等价。
 export function resolveUsageSince(range: UsageRangeKey, now: number): number | undefined {
-  switch (range) {
-    case "all":
-      return undefined;
-    case "day":
-      return localDayStart(now).getTime();
-    case "week": {
-      const start = localDayStart(now);
-      // getDay(): 0 = 周日；换算成「距离本周一几天」。
-      start.setDate(start.getDate() - ((start.getDay() + 6) % 7));
-      return start.getTime();
-    }
-    default: {
-      // 用日历日期减（不是减 N × 24h）：跨夏令时切换时「N-1 天前的零点」才是本地零点。
-      const start = localDayStart(now);
-      start.setDate(start.getDate() - (ROLLING_DAYS[range] - 1));
-      return start.getTime();
-    }
+  if (range === "all") return undefined;
+  if (range === "day") return localDayStart(now).getTime();
+  if (range === "week") {
+    const start = localDayStart(now);
+    // getDay(): 0 = 周日；换算成「距离本周一几天」。
+    start.setDate(start.getDate() - ((start.getDay() + 6) % 7));
+    return start.getTime();
   }
+  // 剩下三种是「最近 N 个自然日」。用日历日期减（不是减 N × 24h）：跨夏令时切换时
+  // 「N-1 天前的零点」才是本地零点。
+  const start = localDayStart(now);
+  start.setDate(start.getDate() - (ROLLING_DAYS[range] - 1));
+  return start.getTime();
 }
 
 export function parseUsageRange(value: unknown): UsageRangeKey {
@@ -78,17 +75,12 @@ export interface UsageSessionRow extends UsageTotals {
   archived: boolean;
 }
 
-// 后端的原始聚合结果（总量 / 其中子代理 / 人类、按天×模型的桶、按会话的行）。
-export interface UsageAggregate {
-  totals: UsageTotals;
-  subagent: UsageTotals;
-  human: UsageTotals;
-  buckets: UsageBucket[];
-  sessions: UsageSessionRow[];
-}
+// 一次统计请求的完整回报：**形状在契约层**（`SessionUsageValue`）——数据面的聚合、管理面与 wire 面报的是
+// 同一份数值，形状各写一份就得多处转换（转换点就是断言点）。这里只做别名，不重新声明。
+export type UsageAggregate = SessionUsageValue;
 
 // 一次统计请求的完整回报。
-export type SessionUsageReport = UsageAggregate;
+export type SessionUsageReport = SessionUsageValue;
 
 // 计入活动计数的事件类型（轮次 / 步骤 / 用户输入 / 工具调用）。
 export const COUNTED_EVENT_TYPES = [

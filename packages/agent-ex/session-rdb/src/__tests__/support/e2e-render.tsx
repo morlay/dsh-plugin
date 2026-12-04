@@ -3,25 +3,29 @@
 // 不手搓节点形状：`nodeOf` 从真 `user/message` 事件与它所在回合推出 `ChatNodeView` 要的那几个字段，
 // 于是「DOM 上看到的那条消息」就是库里的那一条。
 import { render } from "@testing-library/react";
-import type { ReactNode } from "react";
+import type { ChatNodeViewProps } from "@morlay/dsh-conversation/contract";
 import type { SessionEvent } from "@morlay/dsh-session/contract";
 import { UserMessageNodeView } from "../../ui/session-editor/user-message.view.tsx";
 import type { SessionEditorFace } from "../../ui/session-editor/session-editor.face.ts";
 
-// 聊天行自己的文案座（上游 `chat` 字典）：本用例不断言它的内容。
-const t = ((key: string) => key) as never;
+/** 聊天行自己的文案座（上游 `chat` 字典）：本用例不断言它的内容。 */
+const t: ChatNodeViewProps["t"] = (key) => key;
 
-/** 一条消息节点（`conversation.chat.node` 的 keyed 面要的形状）。 */
-export interface MessageNode {
-  readonly key: string;
-  readonly kind: string;
-  readonly id: string;
-  readonly target: string;
-  readonly anchorSeq: number;
-  readonly visibility: string;
-  readonly location: unknown;
-  readonly data: unknown;
-}
+/** 一条消息节点：就是注册面给的那份 keyed 形状（`conversation.chat.node` 的 `user`）。 */
+export type MessageNode = ChatNodeViewProps<"user">["node"];
+
+/** `location` 联合里 turn 那一支的 `turn`（`TurnLocation`）：从节点面派生，不另抄形状。 */
+type TurnLocationOf = Extract<MessageNode["location"], { kind: "turn" }>["turn"];
+
+/**
+ * 本轮业务值的读口：这一行不读业务值，给一份「读什么都是空」的实现。
+ *
+ * 是**实现**而不是断言：接口就这两格，空实现本身是合法的值。
+ */
+const emptyTurnData: TurnLocationOf["data"] = {
+  get: () => undefined,
+  source: () => ({ getSnapshot: () => undefined, subscribe: () => () => {} }),
+};
 
 interface TurnBounds {
   readonly turn: number;
@@ -36,11 +40,11 @@ function turnsOf(events: readonly SessionEvent[]): TurnBounds[] {
   let open: { turn: number; startSeq: number; start: SessionEvent<"turn/start"> } | undefined;
   for (const event of events) {
     if (event.type === "turn/start") {
-      open = { turn: event.data.turn, startSeq: event.seq as number, start: event };
+      open = { turn: event.data.turn, startSeq: event.seq, start: event };
       continue;
     }
     if (event.type === "turn/end" && open !== undefined && event.data.turn === open.turn) {
-      turns.push({ ...open, endSeq: event.seq as number });
+      turns.push({ ...open, endSeq: event.seq });
       open = undefined;
     }
   }
@@ -55,8 +59,9 @@ function turnsOf(events: readonly SessionEvent[]): TurnBounds[] {
  * @returns 节点。
  */
 export function nodeOf(events: readonly SessionEvent[], seq: number): MessageNode {
-  const index = events.findIndex((event) => (event.seq as number) === seq);
-  const event = events[index];
+  // 按 `seq` 找**且**按类型收窄：收窄之后 `event.data` 就是 `user/message` 的载荷（真类型），
+  // 下面几格直接读，不用把它断言成一个手写形状。
+  const event = events.find((item) => item.seq === seq);
   if (event === undefined || event.type !== "user/message") {
     throw new Error(`seq ${String(seq)} 不是一条 user/message`);
   }
@@ -66,7 +71,7 @@ export function nodeOf(events: readonly SessionEvent[], seq: number): MessageNod
   return {
     key: `user:${String(seq)}`,
     kind: "user",
-    id: String((event.data as { id: string }).id),
+    id: `user:${String(seq)}`,
     target: "chat",
     anchorSeq: seq,
     visibility: "visible",
@@ -79,17 +84,35 @@ export function nodeOf(events: readonly SessionEvent[], seq: number): MessageNod
               turn: bounds.turn,
               status: bounds.endSeq === undefined ? "open" : "closed",
               start: bounds.start,
-              steps: [{}],
+              end: bounds.endSeq === undefined ? undefined : endEventOf(events, bounds.endSeq),
+              steps: [],
+              data: emptyTurnData,
             },
           },
+    // `user/message` 事件的载荷是**消息**（llm 面）；节点要的是「消息 + 它在日志里的位置」，
+    // 所以把那两格从事件上补出来——每一格都有真出处，不是断言一个手写形状。
     data: {
       kind: "user",
-      seq,
+      seq: event.seq,
       time: event.time,
-      content: (event.data as { content: readonly unknown[] }).content,
-      source: (event.data as { source: unknown }).source,
+      content: event.data.content,
+      source: event.data.source,
     },
   };
+}
+
+/**
+ * 一轮的 `turn/end` 那条事件（`TurnLocation.end`）。
+ * @param events - 库里的日志。
+ * @param seq - 该事件的 seq。
+ * @returns 那条事件；没有就是 `undefined`。
+ */
+function endEventOf(
+  events: readonly SessionEvent[],
+  seq: number,
+): SessionEvent<"turn/end"> | undefined {
+  const event = events.find((item) => item.seq === seq);
+  return event?.type === "turn/end" ? event : undefined;
 }
 
 /**
@@ -101,16 +124,15 @@ export function renderUserMessage(options: {
   readonly node: MessageNode;
   readonly face: SessionEditorFace;
 }): { unmount(): void } {
-  const View = UserMessageNodeView as unknown as (props: Record<string, unknown>) => ReactNode;
+  // 组件自己的 props 面就是它读的那几格（见 `user-message.view.tsx` 的 `Props`），直接渲染即可。
   const view = render(
-    <View
+    <UserMessageNodeView
       node={options.node}
       t={t}
-      loadImage={() => undefined}
+      loadImage={async () => "blob:test"}
       renderFactorySlot={() => <span data-testid="user-content" />}
       recall={options.face.recall}
       retry={options.face.retry}
-      fork={options.face.fork}
       editorT={options.face.editorT}
     />,
   );

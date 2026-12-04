@@ -4,14 +4,14 @@ import {
   type SessionHeader,
   type SessionId,
 } from "@morlay/dsh-session/contract";
-import {
-  createSessionFormatCatalogWithChildren,
-  type SessionFormatCatalog,
-} from "@morlay/dsh-session/contract";
+import { createSessionFormatCatalogWithChildren } from "@morlay/dsh-session";
+import type { SessionFormatCatalog } from "@morlay/dsh-session/contract";
 import type { EventRow, SessionRow } from "../../backend.ts";
 import { normalizeToCurrentShape, repairRequestHeaders } from "./index.ts";
 import { rowToMeta } from "../log/rows.ts";
 import { scanRows } from "../log/export.ts";
+import { isSessionEvent, isSessionHeader } from "../log/format-shapes.ts";
+import { recordView } from "../../record.ts";
 
 function physicalHeader(row: SessionRow): Record<string, unknown> {
   const common = {
@@ -32,20 +32,17 @@ function physicalHeader(row: SessionRow): Record<string, unknown> {
 }
 
 function physicalEvent(row: EventRow): Record<string, unknown> {
-  const stored = JSON.parse(row.fData) as unknown;
-
-  const full =
-    typeof stored === "object" &&
-    stored !== null &&
-    !Array.isArray(stored) &&
-    typeof (stored as Record<string, unknown>)["type"] === "string" &&
-    "data" in (stored as Record<string, unknown>);
+  const stored: unknown = JSON.parse(row.fData);
+  // 老格式的 `f_data` 只存 payload（坐标在列上），当前格式自带 `type` + `data` 信封：两种都认。
+  const envelope = recordView(stored);
+  const full = envelope !== undefined && typeof envelope["type"] === "string" && "data" in envelope;
+  const surfaceOp: unknown = row.fSurfaceOp === null ? undefined : JSON.parse(row.fSurfaceOp);
   return {
     type: row.fType,
     seq: row.fSequence,
     time: row.fCreatedAt,
-    data: full ? (stored as Record<string, unknown>)["data"] : stored,
-    ...(row.fSurfaceOp !== null ? { surfaceOp: JSON.parse(row.fSurfaceOp) as unknown } : {}),
+    data: full && envelope !== undefined ? envelope["data"] : stored,
+    ...(surfaceOp === undefined ? {} : { surfaceOp }),
   };
 }
 
@@ -66,10 +63,22 @@ export function convertLegacyRows(
     restore.decodeRow(physicalEvent(eventRow));
   }
   const artifact = restore.finish();
+  // 迁移链（`recovery: "strict"`）出来的 artifact 已经校验过：两套同形类型之间认一次，不改写任何字段。
+  const { header } = artifact;
+  if (!isSessionHeader(header)) {
+    throw new Error(`session-rdb: 迁移出的会话 "${row.fSessionId}" 的 header 形状不对`);
+  }
+  const events: SessionEvent[] = [];
+  for (const event of artifact.events) {
+    if (!isSessionEvent(event)) {
+      throw new Error(`session-rdb: 迁移出的会话 "${row.fSessionId}" 里有不成形的事件`);
+    }
+    events.push(event);
+  }
   return {
-    meta: artifact.header as unknown as SessionHeader,
+    meta: header,
     inheritedEventCount: artifact.inheritedEventCount,
-    events: artifact.events as unknown as SessionEvent[],
+    events,
   };
 }
 

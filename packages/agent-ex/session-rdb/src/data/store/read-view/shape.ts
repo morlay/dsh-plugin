@@ -1,36 +1,29 @@
 // 旧代形状归一：消息形状、PTC 改名、自造事件的 ignorable 信封（读与写两个方向共用）。
 //
 // 只认白名单：其它未知类型保持 fail loud（那是「数据来自更新的 harness」的信号，不能吞掉）。
-import type { UserMessage } from "@morlay/dsh-agent/contract";
+// 这里的入参是**刚解析出来的可写对象**（整段读的副本），所以归一就地改字段，不另造对象。
 import { withEventType } from "@morlay/dsh-session/contract";
 import type { SessionEvent, SessionEventType } from "@morlay/dsh-session/contract";
+import { recordView } from "../../record.ts";
 
 export function repairAssistantSettlement(events: SessionEvent[]): void {
   for (const event of events) {
     if (event.type !== "assistant/message" && event.type !== "assistant/attempt") continue;
-    const data = event.data as Record<string, unknown>;
-    if (!Array.isArray(data["stream"])) data["stream"] = [];
+    // `data` 按事件表声明取：没带 `stream` 的旧行补一个空流（结算字段的形状归这里）。
+    if (!Array.isArray(event.data.stream)) event.data.stream = [];
   }
 }
 
 export function repairRequestHeaders(events: SessionEvent[]): void {
   for (const event of events) {
     if (event.type !== "request/header") continue;
-    const data = event.data as Record<string, unknown>;
-    const header = data["header"];
-    if (typeof header !== "object" || header === null || Array.isArray(header)) continue;
-    const record = header as Record<string, unknown>;
-    delete record["system"];
-    if (Array.isArray(record["tools"]) && record["tools"].length === 0) delete record["tools"];
-    const defaults = record["adapterDefaults"];
-    if (
-      typeof defaults === "object" &&
-      defaults !== null &&
-      !Array.isArray(defaults) &&
-      Object.keys(defaults).length === 0
-    ) {
-      delete record["adapterDefaults"];
-    }
+    // 盘上来的 header 是 JSON：字段在不在只能判一次再删（`delete` 只对可选属性成立，记录视图才有）。
+    const header = recordView(event.data.header);
+    if (header === undefined) continue;
+    delete header["system"];
+    if (Array.isArray(header["tools"]) && header["tools"].length === 0) delete header["tools"];
+    const defaults = recordView(header["adapterDefaults"]);
+    if (defaults !== undefined && Object.keys(defaults).length === 0) delete header["adapterDefaults"];
   }
 }
 
@@ -40,13 +33,27 @@ const PTC_EVENT_RENAMES: Record<string, SessionEventType> = {
 };
 
 // 旧代 PTC 插件写的来源是 `{ kind: "plugin", plugin: "tools-code-mode" }`；改名成现在的 `tools-ptc`。
-function renamePtcMessageSource(message: UserMessage): UserMessage {
-  const source = message.source;
-  // 盘上来的数据不可信：`agent/inbox/spliced` 的 `inserted` 项可能只有一个 `{ id }`，`source` 整个缺，
-  // 所以运行时守卫不能省（`typeof undefined` 是 `"undefined"`，走早返回）。
-  if (typeof source !== "object" || source === null) return message;
-  if (!("plugin" in source) || source.plugin !== "tools-code-mode") return message;
-  return { ...message, source: { ...source, plugin: "tools-ptc" } };
+// 盘上来的数据不可信：`agent/inbox/spliced` 的 `inserted` 项可能只有一个 `{ id }`，`source` 整个缺，
+// 所以运行时守卫不能省（`typeof undefined` 是 `"undefined"`，走早返回）。
+const PTC_LEGACY_PLUGIN = "tools-code-mode";
+const PTC_PLUGIN = "tools-ptc";
+
+// 消息的 `source` 就地改名；返回是否真的改过（调用方据此决定要不要重写这条事件）。
+function renamePtcSourceOf(message: { source?: unknown }): boolean {
+  const source = recordView(message.source);
+  if (source === undefined || source["plugin"] !== PTC_LEGACY_PLUGIN) return false;
+  const kind = source["kind"];
+  message.source = { kind: typeof kind === "string" ? kind : "plugin", plugin: PTC_PLUGIN };
+  return true;
+}
+
+// 一整列消息一起改名；返回是否改过（有变化才重写事件）。
+function renamePtcSources(messages: readonly { source?: unknown }[]): boolean {
+  let changed = false;
+  for (const message of messages) {
+    if (renamePtcSourceOf(message)) changed = true;
+  }
+  return changed;
 }
 
 export function renameLegacyPtcEvents(events: SessionEvent[]): void {
@@ -64,23 +71,20 @@ export function renameLegacyPtcEvents(events: SessionEvent[]): void {
       continue;
     }
     if (event.type === "user/message") {
-      const renamed = renamePtcMessageSource(event.data);
-      if (renamed !== event.data) {
-        events[index] = withEventType(event, event.type, renamed);
+      if (renamePtcSourceOf(event.data)) {
+        events[index] = withEventType(event, event.type, event.data);
       }
       continue;
     }
-    if (event.type === "agent/inbox/spliced" || event.type === "session/title-llm-request") {
-      const data = event.data as Record<string, unknown>;
-      const key = event.type === "agent/inbox/spliced" ? "inserted" : "messages";
-      const list = data[key];
-      if (!Array.isArray(list)) continue;
-      const renamed = list.map(renamePtcMessageSource);
-      if (renamed.some((message, position) => message !== list[position])) {
-        events[index] = {
-          ...event,
-          data: { ...data, [key]: renamed },
-        } as unknown as SessionEvent;
+    if (event.type === "agent/inbox/spliced") {
+      if (renamePtcSources(event.data.inserted)) {
+        events[index] = withEventType(event, event.type, event.data);
+      }
+      continue;
+    }
+    if (event.type === "session/title-llm-request") {
+      if (renamePtcSources(event.data.messages)) {
+        events[index] = withEventType(event, event.type, event.data);
       }
     }
   }
@@ -93,47 +97,44 @@ export function renameLegacyPtcEvents(events: SessionEvent[]): void {
 // 只认这张白名单：**其它未知类型保持 fail loud**（那是「数据来自更新的 harness」的信号，不能吞掉）。
 export function normalizeToCurrentShape(events: SessionEvent[]): void {
   for (const event of events) {
-    const type = (event as { type: string }).type;
-    if (OWN_EVENT_TYPES.has(type)) {
-      (event as { ignorable?: true }).ignorable = true;
+    if (OWN_EVENT_TYPES.has(event.type)) {
+      // 自造事件不在事件表里，但每个成员都带 `ignorable` 信封位：直接打标，不需要断言。
+      event.ignorable = true;
       continue;
     }
-    if (type === "system/message") {
-      const message = (event.data as Record<string, unknown>)["message"];
-      liftSystemMessageSource(message);
+    if (event.type === "system/message") {
+      liftSystemMessageSource(event.data.message);
       continue;
     }
-    if (type === "tool/result") {
-      const message = (event.data as Record<string, unknown>)["message"];
-      liftToolResultMessage(message);
+    if (event.type === "tool/result") {
+      liftToolResultMessage(event.data.message);
     }
   }
 }
 
 function liftSystemMessageSource(message: unknown): void {
-  if (typeof message !== "object" || message === null) return;
-  const record = message as Record<string, unknown>;
-  const source = record["source"];
-  if (typeof source !== "object" || source === null) return;
-  if ((source as Record<string, unknown>)["kind"] !== "plugin") return;
+  const record = recordView(message);
+  if (record === undefined) return;
+  const source = recordView(record["source"]);
+  if (source === undefined) return;
+  if (source["kind"] !== "plugin") return;
   record["source"] = { kind: "system-prompt" };
 }
 
 function liftToolResultMessage(message: unknown): void {
-  if (typeof message !== "object" || message === null) return;
-  const record = message as Record<string, unknown>;
+  const record = recordView(message);
+  if (record === undefined) return;
   if (record["role"] === "tool" && typeof record["toolCallId"] === "string") return;
-  const source = record["source"] as Record<string, unknown> | undefined;
-  const block = Array.isArray(record["content"]) ? record["content"][0] : undefined;
-  if (typeof block !== "object" || block === null) return;
-  const lifted = block as Record<string, unknown>;
-  const callId = lifted["toolCallId"] ?? source?.["callId"];
-  if (typeof callId !== "string") return;
+  const source = recordView(record["source"]);
+  const block = Array.isArray(record["content"]) ? recordView(record["content"][0]) : undefined;
+  if (block === undefined) return;
+  const lifted = block["toolCallId"] ?? source?.["callId"];
+  if (typeof lifted !== "string") return;
   record["role"] = "tool";
-  record["toolCallId"] = callId;
-  record["content"] = Array.isArray(lifted["content"]) ? lifted["content"] : [];
-  if (typeof lifted["isError"] === "boolean") record["isError"] = lifted["isError"];
-  record["source"] = { kind: "tool", callId };
+  record["toolCallId"] = lifted;
+  record["content"] = Array.isArray(block["content"]) ? block["content"] : [];
+  if (typeof block["isError"] === "boolean") record["isError"] = block["isError"];
+  record["source"] = { kind: "tool", callId: lifted };
 }
 
 // 落库前给**本仓库自造的事件类型**补上 `ignorable: true` 信封：上游持久化校验（`validateStoredEvents`）只放行
@@ -141,9 +142,7 @@ function liftToolResultMessage(message: unknown): void {
 // 由持久化层补——canonical log 的形状不变，落库的那一份带上信封；`events` 是即将落库的批次（可写）。
 export function sealOwnEvents(events: readonly SessionEvent[]): void {
   for (const event of events) {
-    if (OWN_EVENT_TYPES.has((event as { type: string }).type)) {
-      (event as { ignorable?: true }).ignorable = true;
-    }
+    if (OWN_EVENT_TYPES.has(event.type)) event.ignorable = true;
   }
 }
 
@@ -162,21 +161,19 @@ export const OWN_EVENT_TYPES: ReadonlySet<string> = new Set([
 // 当前版本号落库的回退视图结果，所以**版本号不可信**，读之前要按内容判一次。
 export function needsShapeAdoption(events: readonly SessionEvent[]): boolean {
   for (const event of events) {
-    const type = (event as { type: string }).type;
-    if (OWN_EVENT_TYPES.has(type)) return true;
-    if (type === "system/message") {
-      const message = (event.data as Record<string, unknown>)["message"] as
-        | Record<string, unknown>
-        | undefined;
-      const source = message?.["source"] as Record<string, unknown> | undefined;
-      if (source?.["kind"] === "plugin") return true;
+    if (OWN_EVENT_TYPES.has(event.type)) return true;
+    if (event.type === "system/message") {
+      const message = recordView(event.data.message);
+      if (message === undefined) continue;
+      const source = recordView(message["source"]);
+      if (source !== undefined && source["kind"] === "plugin") return true;
       continue;
     }
-    if (type === "tool/result") {
-      const message = (event.data as Record<string, unknown>)["message"] as
-        | Record<string, unknown>
-        | undefined;
-      if (message !== undefined && message["role"] !== "tool") return true;
+    if (event.type === "tool/result") {
+      const message = event.data.message;
+      if (message === undefined) continue;
+      const record = recordView(message);
+      if (record === undefined || record["role"] !== "tool") return true;
     }
   }
   return false;

@@ -5,7 +5,7 @@ import { SessionId, SessionSeq } from "@morlay/dsh-session/contract";
 import { meta, oneTurnLogStepFirst, turnLog } from "@morlay/dsh-session/testing";
 import { openRdbBackend } from "@morlay/session-rdb";
 import { DbError } from "@morlay/zephyr-rdb";
-import { describe, expect, test } from "@morlay/session-rdb/testing";
+import { describe, expect, storedEventOf, test } from "@morlay/session-rdb/testing";
 import { onTestFinished } from "vitest";
 import { dbErrorOf, failureCodeOf, sessionStoreError, SessionStoreError } from "../errors.ts";
 import { makeRoot, removeRoot, startAt, type Instance } from "../../__tests__/support/host.ts";
@@ -79,13 +79,15 @@ describe("域错误", () => {
       await writer.append(oneTurnLogStepFirst());
       const failure = await writer
         .append([
-          { type: "mystery/event", seq: SessionSeq(6), time: 7, data: { payload: true } },
-        ] as unknown as never[])
+          storedEventOf({ type: "mystery/event", seq: SessionSeq(6), time: 7, data: { payload: true } }),
+        ])
         .catch((error: unknown) => error);
 
       // 上游契约套件按**类型**断言这条（persistence-contract.spec.ts 的 vocabulary fail-closed）：
       // 换成本包的错误类型、或往上游错误上挂 code，都会让那条红。所以它只有上游身份、没有域码。
-      expect((failure as Error).name).toBe("SessionFormatUnsupportedError");
+      expect(failure instanceof Error ? failure.name : undefined).toBe(
+        "SessionFormatUnsupportedError",
+      );
       expect(failureCodeOf(failure)).toBeUndefined();
       await writer.close();
     } finally {
@@ -102,7 +104,7 @@ describe("域错误", () => {
     const error = sessionStoreError("SESSION_FLUSH_FAILED", "flush 没做成", sqliteBusy, "sqlite");
     expect(error).toBeInstanceOf(SessionStoreError);
     expect(error.cause).toBeInstanceOf(DbError);
-    expect((error.cause as DbError).kind).toBe("timeout");
+    expect(error.cause instanceof DbError ? error.cause.kind : undefined).toBe("timeout");
     expect(failureCodeOf(error)).toBe("SESSION_FLUSH_FAILED");
     expect(failureCodeOf(new Error("不是域错误"))).toBeUndefined();
   });

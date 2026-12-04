@@ -10,6 +10,7 @@ import {
   type SchemaDrift,
 } from "@morlay/zephyr-rdb";
 import type { Backend } from "../backend.ts";
+import { recordView } from "../record.ts";
 import { catalog, persistenceState } from "../entities/index.ts";
 import { applicationIdOfFingerprint, classifyStoredApplicationId } from "./identity.ts";
 import { sessionMigrations } from "./migrations.ts";
@@ -44,7 +45,7 @@ export async function openRdbBackend(config: BackendConfig): Promise<Backend> {
       await handle.close();
       await chmod(actualPath, 0o600);
     } catch (error) {
-      if ((error as { code?: string }).code !== "EEXIST") throw error;
+      if (recordView(error)?.["code"] !== "EEXIST") throw error;
     }
   }
   const database = await openRdbkitDatabase(
@@ -89,11 +90,19 @@ export async function openRdbBackend(config: BackendConfig): Promise<Backend> {
       // 库身份是事务的第一步：初始化失败时连身份戳也不留在库里。
       await claimLibrary(scoped, config);
       // 结构对齐由 `runMigrations` 自己做（它还多管迁移账本）：这里只取它交回的漂移。
-      const { drift } = await runMigrations(scoped, {
+      const { drift, pendingOffline } = await runMigrations(scoped, {
         catalog,
         migrations: sessionMigrations(),
       });
       warnManualDrift(drift);
+      // 离线迁移（分钟级）不在打开路径上跑：这里只把待办记一条 warn，库照常可用。
+      if (pendingOffline.length > 0) {
+        console.warn(
+          "session-rdb: 有离线迁移还没跑（" +
+            pendingOffline.join(", ") +
+            "）：打开不受影响，需要时用运维入口显式执行。",
+        );
+      }
       await backfillUsageTables(scoped);
 
       const state = persistenceState.table(scoped);

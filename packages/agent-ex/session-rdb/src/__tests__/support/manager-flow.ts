@@ -8,15 +8,16 @@ import { SessionController } from "@morlay/dsh-conversation/contract";
 import type { WorkspaceDomainState } from "@morlay/dsh-workspace/contract";
 import { clientWithTransport } from "@morlay/zephyr-app/testing";
 import { UiWorkspace } from "@morlay/dsh-conversation/contract";
-import { ToolCallId } from "@morlay/dsh-agent/contract";
-import { SessionSeq, type SessionEvent } from "@morlay/dsh-session/contract";
+import { ToolCallId } from "@morlay/dsh-agent/server";
+import { SessionId, SessionSeq, type SessionEvent } from "@morlay/dsh-session/contract";
 import { eventOf, meta, titleEvent, turnLog } from "@morlay/dsh-session/testing";
 import { mountRows, type MountedRows, type RowEntry } from "./base.ts";
 import { startHost, type Host } from "./e2e-host.ts";
 import { openInitializedSqlite } from "./sqlite.ts";
+import { recordView } from "../../data/record.ts";
 import { ConversationManagerController } from "../../ui/conversation-manager/conversation-manager.controller.ts";
 import type { ConversationManagerFace } from "../../ui/conversation-manager/conversation-manager.controller.ts";
-import { SessionAdminEndpointClient } from "../../ui/conversation-manager/session-admin-endpoint.client.ts";
+import { SessionAdminEndpointClient } from "../../ui/conversation-manager/session-admin.endpoint.client.ts";
 
 /** 对话管理页的一份全链路装配。 */
 export interface ManagerFlow {
@@ -38,11 +39,22 @@ const EMPTY_WORKSPACE_STATE: WorkspaceDomainState = {
 const WORKSPACE_DOMAIN = "workspace";
 
 // workspace 域的 global 文档（归档 / 钉住两个集合在这里）。
+//
+// 读回来的就是写进去的那份 JSON（`readDomainGlobal` 交 `unknown`）：用例只读两个字段，所以按**记录**判一次，
+// 不声明一个完整形状再断言——`pinnedSessionIds` 这类本文件不关心的字段就不必在这里表态。
 async function workspaceState(host: Host): Promise<WorkspaceDomainState> {
   const state = await (
     await asRdbStore(host.persistence).storageRepository()
   ).readDomainGlobal(WORKSPACE_DOMAIN);
-  return (state ?? EMPTY_WORKSPACE_STATE) as WorkspaceDomainState;
+  const record = recordView(state);
+  if (record === undefined) return EMPTY_WORKSPACE_STATE;
+  const idsOf = (value: unknown): SessionId[] =>
+    Array.isArray(value) ? value.map((id) => SessionId(String(id))) : [];
+  return {
+    ...EMPTY_WORKSPACE_STATE,
+    archivedSessionIds: idsOf(record["archivedSessionIds"]),
+    pinnedSessionIds: idsOf(record["pinnedSessionIds"]),
+  };
 }
 
 // 改归档集合：写 workspace 域的 global，由 storage 接管写穿到会话行（`syncSessionFlags`）。
@@ -174,7 +186,7 @@ export async function seedSessionAt(
 ): Promise<void> {
   const handle = await host.persistence.create(meta(id));
   await handle.append(
-    titledLog(title, id).map((event) => ({ ...event, time: at }) as SessionEvent),
+    titledLog(title, id).map((event) => ({ ...event, time: at })),
   );
   await handle.close();
 }

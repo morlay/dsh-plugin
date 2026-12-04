@@ -34,32 +34,35 @@ export function failureCopy(t: ConversationManagerTranslate): FailureCopy {
   };
 }
 
+// 码 → 文案（**部分**映射：没有专档的落兜底）。
+//
+// 表键是 `SessionStoreFailure` 的成员：写错一个码编译就红（这正是原来那句断言想守住的性质），
+// 而这张表**同时**是「哪些码有专档」的运行期判据——不必把 `string` 断言成域码联合。
+const COPY_OF: Readonly<Partial<Record<SessionStoreFailure, (copy: FailureCopy) => string>>> = {
+  SESSION_NOT_ARCHIVED: (copy) => copy.notArchived,
+  SESSION_LIVE: (copy) => copy.live,
+  SESSION_CONCURRENT_WRITER: (copy) => copy.concurrent,
+  SESSION_NOT_FOUND: (copy) => copy.missing,
+  SESSION_IMPORT_INVALID_PACKAGE: (copy) => copy.importInvalidPackage,
+  // 包里没有上游 format 的 artifact：对用户是同一件事（选的不是会话导出包）。
+  SESSION_IMPORT_NO_ARTIFACT: (copy) => copy.importInvalidPackage,
+  SESSION_IMPORT_TOO_LARGE: (copy) => copy.importTooLarge,
+  // 取消不是失败：用户自己按的，文案只说结果（目标会话没动）。
+  SESSION_IMPORT_CANCELLED: (copy) => copy.importCancelled,
+  SESSION_ORGANIZE_CANCELLED: (copy) => copy.organizeCancelled,
+};
+
+// 这个码有专档文案吗？（集合就是这张表的键）
+function hasCopy(code: string): code is SessionStoreFailure {
+  return Object.hasOwn(COPY_OF, code);
+}
+
 // 一次失败的文案：有码按码分派，没有码保留原文。
 export function failureText(error: unknown, copy: FailureCopy): string {
   const code = error instanceof ConversationManagerRequestError ? error.code : undefined;
-  // 码是**域的稳定面**：断言成 `SessionStoreFailure` 之后，下面 case 里写错一个码就编译失败。
-  // 以前这里是裸 `string`，拼错的 case 永远不会命中，只会静默落到兜底文案。
-  switch (code as SessionStoreFailure | undefined) {
-    case "SESSION_NOT_ARCHIVED":
-      return copy.notArchived;
-    case "SESSION_LIVE":
-      return copy.live;
-    case "SESSION_CONCURRENT_WRITER":
-      return copy.concurrent;
-    case "SESSION_NOT_FOUND":
-      return copy.missing;
-    case "SESSION_IMPORT_INVALID_PACKAGE":
-    // 包里没有上游 format 的 artifact：对用户是同一件事（选的不是会话导出包）。
-    case "SESSION_IMPORT_NO_ARTIFACT":
-      return copy.importInvalidPackage;
-    case "SESSION_IMPORT_TOO_LARGE":
-      return copy.importTooLarge;
-    // 取消不是失败：用户自己按的，文案只说结果（目标会话没动）。
-    case "SESSION_IMPORT_CANCELLED":
-      return copy.importCancelled;
-    case "SESSION_ORGANIZE_CANCELLED":
-      return copy.organizeCancelled;
-    default:
-      return copy.other(error instanceof Error ? error.message : String(error));
+  if (code !== undefined && hasCopy(code)) {
+    const entry = COPY_OF[code];
+    if (entry !== undefined) return entry(copy);
   }
+  return copy.other(error instanceof Error ? error.message : String(error));
 }

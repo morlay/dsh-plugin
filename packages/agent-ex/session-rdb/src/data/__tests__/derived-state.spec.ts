@@ -3,14 +3,22 @@
 // 为什么要有这一份：上游的投影 cell 与 token-meter 折叠都按 `Session` 对象记**位置**，整段替换日志之后
 // 键还指着同一个对象，缓存不会自己失效。复位是**我们调用点的职责**（不是等上游）——所以它有判据。
 import { Logger, bootstrapApplication, Injectable } from "@morlay/zephyr";
+import { Session } from "@morlay/dsh-session";
+import { SessionId } from "@morlay/dsh-session/contract";
 import { describe, expect, test } from "@morlay/session-rdb/testing";
 import { onTestFinished } from "vitest";
 import { SessionDerivedStateRdb, resetDerivedState } from "../store/derived-state.ts";
 import { createImporter } from "../../admin/import-export/index.ts";
+import { implOf } from "../../__tests__/support/impl.ts";
 
-// 一份够用的会话身份：复位只读 `id`（两份缓存按对象记，不按 id 查表）。
-function sessionOf(id: string): { id: string } {
-  return { id };
+/**
+ * 一份会话：复位只读 `id`（两份缓存按对象记，不按 id 查表），但**导入通道要的是真 `Session`**
+ * （`liveSession` 的返回类型），所以这里造真的是它——`Session.create` 的成本可忽略，形状却是真的。
+ * @param id - 会话 id（裸字符串，这里铸成品牌）。
+ * @returns 一份空会话。
+ */
+function sessionOf(id: string): Session {
+  return Session.create(SessionId(id));
 }
 
 // 复位读到的注册表形状：每份注册一张 cells。
@@ -118,13 +126,14 @@ describe("复位的调用点与装配面", () => {
       },
       liveSession: () => {
         touched.push("liveSession");
-        return live as never;
+        return live;
       },
       replaceLiveLog: () => {
         touched.push("replaceLiveLog");
       },
       resetLiveDerivedState: (session) => {
-        touched.push(session.id);
+        // 依赖的入参是 `unknown`（真契约就是这样）：按对象身份判「交回来的正是那个 live 会话」。
+        touched.push(session === live ? "resetLiveDerivedState" : "resetLiveDerivedState:other");
       },
       stopLoop: async () => {},
     });
@@ -143,27 +152,32 @@ describe("复位的调用点与装配面", () => {
     await importer.importZip(bytes, "target");
     // 顺序即语义：先提交事务（replace），再把内存 log 换成新的一段，最后请派生状态复位——
     // 少了最后这一步，重放的事件会被当成已处理（token-meter 的水位还指着旧位置）。
-    expect(touched).toEqual(["replace", "liveSession", "liveSession", "replaceLiveLog", "target"]);
+    expect(touched).toEqual([
+      "replace",
+      "liveSession",
+      "liveSession",
+      "replaceLiveLog",
+      "resetLiveDerivedState",
+    ]);
   });
 
   test("同一实例、同一种键只告警一次（哨兵不是刷屏）", async () => {
+    // 替身先自己持有：取回来的 `Logger` 是不是它，按 `instanceof` 判，而不是断言成那个类。
+    const recording = new RecordingLogger();
     const app = await bootstrapApplication({
-      providers: [
-        { provide: Logger, useFactory: () => new RecordingLogger() },
-        SessionDerivedStateRdb,
-      ],
+      providers: [{ provide: Logger, useValue: recording }, SessionDerivedStateRdb],
       timeoutMs: 8_000,
-    } as never);
+    });
     onTestFinished(() => app.dispose());
-    const logger = app.get(Logger) as RecordingLogger;
+    const logger = implOf(RecordingLogger, app.get(Logger), "logger");
     const row = app.get(SessionDerivedStateRdb);
 
     // 装配里没有投影注册表、也没有 tokenMeter：两次复位都走「读不到」那条分支。
-    row.resetLiveDerivedState(sessionOf("a") as never);
+    row.resetLiveDerivedState(sessionOf("a"));
     const afterFirst = [...logger.warns];
     expect(afterFirst.length).toBeGreaterThan(0);
 
-    row.resetLiveDerivedState(sessionOf("b") as never);
+    row.resetLiveDerivedState(sessionOf("b"));
     expect(logger.warns, "同一实例、同一键不再重复告警").toEqual(afterFirst);
   });
 });

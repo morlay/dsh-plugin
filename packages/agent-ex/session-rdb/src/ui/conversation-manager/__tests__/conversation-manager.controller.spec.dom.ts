@@ -6,11 +6,26 @@ import { UiWorkspace } from "@morlay/dsh-conversation/contract";
 import { Remote, RemoteTransport } from "@morlay/zephyr-app/client";
 import { describe, expect, test } from "@morlay/session-rdb/testing";
 import { vi } from "vitest";
+import { isRecord, recordView } from "../../shape.ts";
+import { numberOf } from "../../../__tests__/support/sqlite.ts";
+
+/**
+ * 记到的一次调用里的请求体（`args` 是 wire 上的 JSON）：要哪一格就按记录读，缺了当场报。
+ * @param call - 记到的那次调用（可能没有）。
+ * @returns 请求体（`args.request`）。
+ */
+function requestOf(
+  call: { readonly args: Readonly<Record<string, unknown>> } | undefined,
+): Record<string, unknown> {
+  const request = recordView(call?.args["request"]);
+  if (request === undefined) throw new TypeError("[controller spec] 这次调用没有 request");
+  return request;
+}
 import {
   ConversationManagerController,
   ConversationManagerRequestError,
 } from "../conversation-manager.controller.ts";
-import { SessionAdminEndpointClient } from "../session-admin-endpoint.client.ts";
+import { SessionAdminEndpointClient } from "../session-admin.endpoint.client.ts";
 
 interface Invocation {
   endpoint: string;
@@ -38,11 +53,12 @@ async function controllerWith(
       {
         provide: RemoteTransport,
         useValue: {
-          invoke: async (endpoint: string, payload: object) =>
-            await remote.invoke(
-              endpoint,
-              (payload as { readonly args: Readonly<Record<string, unknown>> }).args,
-            ),
+          // transport 收的是 wire 的 `{ args }` 信封：按记录读那一格，缺了当场报。
+          invoke: async (endpoint: string, payload: object) => {
+            const args = recordView(payload)?.["args"];
+            if (!isRecord(args)) throw new TypeError("[controller spec] transport 的 payload 没有 args");
+            return await remote.invoke(endpoint, args);
+          },
         },
       },
       {
@@ -213,11 +229,12 @@ describe("对话管理动作面", () => {
       expect(await face.importZip(file)).toBe("session-imported");
       expect(calls).toHaveLength(1);
       expect(calls[0]?.endpoint).toBe("sessionAdmin/import");
-      const request = calls[0]?.args["request"] as { zip: string; sessionId?: string };
-      expect(typeof request.zip).toBe("string");
-      expect(request.zip).not.toContain(",");
+      const request = requestOf(calls[0]);
+      const zip = request["zip"];
+      expect(typeof zip).toBe("string");
+      expect(String(zip)).not.toContain(",");
       // 导入只有一条路：请求里不带覆盖目标（覆盖是端点的能力，页面不给入口）。
-      expect(request.sessionId).toBeUndefined();
+      expect(request["sessionId"]).toBeUndefined();
       expect(sessions.refresh).toHaveBeenCalledTimes(1);
     } finally {
       await dispose();
@@ -264,7 +281,7 @@ describe("对话管理动作面", () => {
       });
       const importCall = calls.find((call) => call.endpoint === "sessionAdmin/import");
       const cancelCall = calls.find((call) => call.endpoint === "sessionAdmin/cancel");
-      const jobId = (importCall?.args["request"] as { jobId?: string } | undefined)?.jobId;
+      const jobId = recordView(importCall?.args["request"])?.["jobId"];
       expect(jobId, "作业身份由调用方给（宿主不铸 id）").toBeTruthy();
       expect(cancelCall?.args).toEqual({ request: { jobId } });
     } finally {
@@ -275,13 +292,16 @@ describe("对话管理动作面", () => {
   test("导出落到浏览器下载：拿到 zip 后触发一次 anchor 点击", async () => {
     const created: string[] = [];
     const downloaded: string[] = [];
-    const target = URL as unknown as { createObjectURL?: unknown; revokeObjectURL?: unknown };
-    target.createObjectURL = () => {
-      const url = "blob:mock-" + String(created.length);
-      created.push(url);
-      return url;
-    };
-    target.revokeObjectURL = () => {};
+    // 直接装到 `URL` 上（`defineProperty` 不需要先把它断言成另一个形状）。
+    Object.defineProperty(URL, "createObjectURL", {
+      configurable: true,
+      value: () => {
+        const url = "blob:mock-" + String(created.length);
+        created.push(url);
+        return url;
+      },
+    });
+    Object.defineProperty(URL, "revokeObjectURL", { configurable: true, value: () => {} });
     vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
       this: HTMLAnchorElement,
     ) {
@@ -300,21 +320,24 @@ describe("对话管理动作面", () => {
       expect(downloaded).toEqual(["s1.zip"]);
     } finally {
       await dispose();
-      delete target.createObjectURL;
-      delete target.revokeObjectURL;
+      Reflect.deleteProperty(URL, "createObjectURL");
+      Reflect.deleteProperty(URL, "revokeObjectURL");
     }
   });
 
   test("按筛选结果批量导出：命中集逐页收全，再逐条落成下载", async () => {
     const created: string[] = [];
     const downloaded: string[] = [];
-    const target = URL as unknown as { createObjectURL?: unknown; revokeObjectURL?: unknown };
-    target.createObjectURL = () => {
-      const url = "blob:mock-" + String(created.length);
-      created.push(url);
-      return url;
-    };
-    target.revokeObjectURL = () => {};
+    // 直接装到 `URL` 上（`defineProperty` 不需要先把它断言成另一个形状）。
+    Object.defineProperty(URL, "createObjectURL", {
+      configurable: true,
+      value: () => {
+        const url = "blob:mock-" + String(created.length);
+        created.push(url);
+        return url;
+      },
+    });
+    Object.defineProperty(URL, "revokeObjectURL", { configurable: true, value: () => {} });
     vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
       this: HTMLAnchorElement,
     ) {
@@ -324,12 +347,13 @@ describe("对话管理动作面", () => {
       if (endpoint === "sessionAdmin/rows") {
         const last = calls.at(-1);
         if (last === undefined) throw new Error("没有记到 rows 的调用");
-        const request = (last.args as { request: { page: number } }).request;
-        const ids = request.page === 1 ? ["s1", "s2"] : ["s3"];
+        const request = requestOf(last);
+        const page = numberOf(request, "page");
+        const ids = page === 1 ? ["s1", "s2"] : ["s3"];
         return {
           ok: true,
           value: {
-            page: request.page,
+            page,
             pageSize: 200,
             total: 3,
             items: ids.map((sessionId) => ({
@@ -371,8 +395,8 @@ describe("对话管理动作面", () => {
       expect(downloaded).toEqual(["s1.zip", "s2.zip", "s3.zip"]);
     } finally {
       await dispose();
-      delete target.createObjectURL;
-      delete target.revokeObjectURL;
+      Reflect.deleteProperty(URL, "createObjectURL");
+      Reflect.deleteProperty(URL, "revokeObjectURL");
     }
   });
 
@@ -397,10 +421,11 @@ describe("对话管理动作面", () => {
       ];
       const result = await face.importMany(files);
       expect(calls.map((call) => call.endpoint)).toEqual(["sessionAdmin/importMany"]);
-      const request = calls[0]?.args["request"] as { zips: string[] };
-      expect(request.zips).toHaveLength(2);
+      const zips = requestOf(calls[0])["zips"];
+      if (!Array.isArray(zips)) throw new TypeError("[controller spec] 请求里没有 zips");
+      expect(zips).toHaveLength(2);
       // remote 只走 JSON：每个包都是不带 data-url 头的 base64。
-      expect(request.zips.every((zip) => !zip.includes(","))).toBe(true);
+      expect(zips.every((zip) => typeof zip === "string" && !zip.includes(","))).toBe(true);
       expect(result.items).toHaveLength(2);
       expect(sessions.refresh).toHaveBeenCalledTimes(1);
     } finally {

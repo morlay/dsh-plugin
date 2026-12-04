@@ -46,7 +46,8 @@ function tryWriteLock(
         });
         child.on("close", (code) => {
           const line = out.split("\n").find((l) => l.startsWith("RESULT "));
-          if (line) {
+          // `find` 给的是 `string | undefined`：显式判（空串也不该走解析那一支）。
+          if (line !== undefined && line !== "") {
             resolvePromise(JSON.parse(line.slice("RESULT ".length)));
           } else {
             resolvePromise({ ok: false, error: `child exited ${code}: ${err}` });

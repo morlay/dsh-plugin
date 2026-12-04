@@ -2,11 +2,10 @@ import { randomUUID } from "node:crypto";
 import {
   SessionLogOffset,
   type SessionEvent,
-  type SurfaceEventType,
   type SessionHeader,
   type SessionId,
 } from "@morlay/dsh-session/contract";
-import { validateStoredEvents } from "@morlay/dsh-session-persistence/contract";
+import { validateStoredEvents } from "@morlay/dsh-session-persistence";
 import type { Backend, BackendTx, EventInsert } from "../backend.ts";
 import type { WriteGuard } from "../write-guard.ts";
 import type { RdbBackendTracker } from "./handles.ts";
@@ -44,7 +43,7 @@ export interface WritePathDeps {
 }
 
 /**
- * 写侧：空会话物化、批量追加、统计旁路累加与重算、迁移后重写。
+ * 写侧：空会话落地、批量追加、统计旁路累加与重算、迁移后重写。
  *
  * 事务边界都在这里；`session-store.ts` 只负责装配与契约转发。
  */
@@ -251,11 +250,7 @@ async function appendEventTail(
     const eventId = randomUUID();
     const { kind, role, name, actionId } = eventDimensions(event);
 
-    const raw = event as SessionEvent & {
-      ignorable?: unknown;
-      surfaceOp?: unknown;
-      sourceEventSeqs?: unknown;
-    };
+    const raw = event;
     const { data, surfaceOp: _surfaceOp, sourceEventSeqs: _sourceEventSeqs, ...envelope } = raw;
     const row: EventInsert = {
       fEventId: eventId,
@@ -273,15 +268,15 @@ async function appendEventTail(
     // 用量行在这里一次折好（读侧维度一起物化），后端只负责插入，事务后旁路再据此累加汇总表。
     const usageRow = usageRowOf(row, meta.origin === "subagent");
     if (usageRow !== undefined) usageRows.push(usageRow);
-    const surfaceOp =
-      (event as SessionEvent<SurfaceEventType>).surfaceOp === undefined
-        ? null
-        : JSON.stringify((event as SessionEvent<SurfaceEventType>).surfaceOp);
+    // 非 surface 事件的成员把 `surfaceOp` 声明成 `never | undefined`，所以这里读出来就是 `SurfaceOp | undefined`：
+    // 不需要先断言成 surface 事件。
+    const { surfaceOp } = event;
+    const encodedSurfaceOp = surfaceOp === undefined ? null : JSON.stringify(surfaceOp);
     bridgeRows.push({
       fSessionId: meta.id,
       fEventId: eventId,
       fSequence: nextSeq,
-      fSurfaceOp: surfaceOp,
+      fSurfaceOp: encodedSurfaceOp,
     });
     parentId = eventId;
     nextSeq++;
@@ -291,6 +286,18 @@ async function appendEventTail(
 
   if (events.some((event) => (event.type as string) === "session/title")) {
     await tx.refreshTitle(meta.id);
+  }
+
+  // 压缩段：一条 `compaction/summary` 就是一次压缩的终点（一次压缩一段），同事务登记并把区间内的
+  // 桥接行盖上段号。段号会话内单调，`f_parent_segment` 指回被这次压缩覆盖的前一段。
+  for (const event of events) {
+    if ((event.type as string) !== "compaction/summary") continue;
+    const last = await tx.getLastSegment(meta.id);
+    await tx.appendSegment(meta.id, {
+      fStartSeq: last === undefined ? 0 : last.fEndSeq + 1,
+      fEndSeq: event.seq,
+      fCreatedAt: event.time ?? 0,
+    });
   }
   return { headEventId: parentId, headSequence: nextSeq - 1, usageRows };
 }

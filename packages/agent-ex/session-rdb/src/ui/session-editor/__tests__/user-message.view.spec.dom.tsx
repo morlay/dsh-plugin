@@ -3,9 +3,15 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { ReactNode } from "react";
+import { SessionSeq } from "@morlay/dsh-session/contract";
+import type { ChatNodeViewProps } from "@morlay/dsh-conversation/contract";
+import type { InjectFace } from "@morlay/zephyr-ui";
+import type { SessionEditorFace } from "../session-editor.face.ts";
+
+/** 这一行渲染面的 props（与组件自己的声明同源：`user-message.view.tsx` 的 `Props`）。 */
+type Props = ChatNodeViewProps<"user" | "steering"> & InjectFace<SessionEditorFace>;
 import { describe, expect, test } from "@morlay/session-rdb/testing";
-import { vi } from "vitest";
+import { vi, type Mock } from "vitest";
 import { UserMessageNodeView } from "../user-message.view.tsx";
 import { zh } from "../locales.ts";
 
@@ -63,7 +69,8 @@ function expectSameDecl(
   expect(declOf(bodyOf(css.ours, rule.ours), prop), `IconButton 缺 ${prop}`).toBe(theirs);
 }
 
-const t = ((key: string) => key) as never;
+// 翻译座：这一行渲染面只读 `chat` 字典里的几格（`t`），假实现按同一个签名给（不是断言成别的形状）。
+const t: ChatNodeViewProps["t"] = (key) => key;
 
 // 动作行文案来自本包字典（`locales.ts`）：这里给真字典，断言才落得住。
 function editorT(key: keyof typeof zh, params?: Record<string, unknown>): string {
@@ -75,32 +82,88 @@ function editorT(key: keyof typeof zh, params?: Record<string, unknown>): string
   );
 }
 
+/** 这一行渲染面的 Node（`ChatNode<"user">`，从 props 面取，不另抄一份形状）。 */
+type UserNode = Props["node"];
+
+/** `location` 联合里 turn 那一支的 `turn`（`TurnLocation`）：从 props 面派生，不另抄形状。 */
+type TurnLocationOf = Extract<UserNode["location"], { kind: "turn" }>["turn"];
+
 // 一轮的位置事实：`start` 是该轮 `turn/start` 那条事件（锚点从它来），`status` 决定能不能重试。
-function turnOf(options: { status: "open" | "closed"; startSeq?: number }): unknown {
+// `data` 是本轮业务值的读口：这一行不读业务值，给一份「读什么都是空」的实现即可。
+const emptyTurnData: TurnLocationOf["data"] = {
+  get: () => undefined,
+  source: () => ({ getSnapshot: () => undefined, subscribe: () => () => {} }),
+};
+
+/** 附件 id 的类型（品牌只在编译期，从内容块派生出它，不另引上游包）。 */
+type AttachmentIdOf = Extract<UserNode["data"]["content"][number], { type: "image" }>["attachment"]["attachmentId"];
+
+/**
+ * 判据：值能当附件 id 用（品牌只在编译期：运行期能查的就是「是非空字符串」）。
+ * @param value - 候选值。
+ * @returns 能不能当 `AttachmentIdOf` 用。
+ */
+function isAttachmentId(value: unknown): value is AttachmentIdOf {
+  return typeof value === "string" && value !== "";
+}
+
+/**
+ * 把裸字符串铸成附件 id（与 fixtures 里铸消息 id 同一步：品牌只在编译期）。
+ * @param value - 裸字符串。
+ * @returns 同一个字符串（按附件 id 看）。
+ * @throws 它不是非空字符串。
+ */
+function attachmentIdOf(value: string): AttachmentIdOf {
+  if (!isAttachmentId(value)) throw new TypeError("[spec] 附件 id 必须是非空字符串");
+  return value;
+}
+
+// 只有图片、没有文本块的消息（编辑入口该消失：没有可回填的草稿）。
+const imageBlock: UserNode["data"]["content"][number] = {
+  type: "image",
+  attachment: {
+    attachmentId: attachmentIdOf("a"),
+    mediaType: "image/png",
+    bytes: 1,
+    width: 1,
+    height: 1,
+  },
+};
+
+function turnOf(options: { status: "open" | "closed"; startSeq?: number }): UserNode["location"] {
   return {
     kind: "turn",
     turn: {
       turn: 1,
       status: options.status,
-      ...(options.startSeq === undefined
-        ? {}
-        : { start: { type: "turn/start", seq: options.startSeq, time: 0, data: { turn: 1 } } }),
+      start:
+        options.startSeq === undefined
+          ? undefined
+          : { type: "turn/start", seq: SessionSeq(options.startSeq), time: 0, data: { turn: 1 } },
+      end: undefined,
+      steps: [],
+      data: emptyTurnData,
     },
   };
 }
 
-function nodeOf(options: { content?: readonly unknown[]; location?: unknown; anchorSeq?: number }) {
+function nodeOf(options: {
+  content?: UserNode["data"]["content"];
+  location?: UserNode["location"];
+  anchorSeq?: number;
+}): UserNode {
+  const seq = options.anchorSeq ?? 4;
   return {
     key: "user:4",
     kind: "user",
     id: "user-1",
     target: "chat",
-    anchorSeq: options.anchorSeq ?? 4,
+    anchorSeq: seq,
     visibility: "visible",
     location: options.location ?? turnOf({ status: "closed", startSeq: 3 }),
     data: {
       kind: "user",
-      seq: options.anchorSeq ?? 4,
+      seq: SessionSeq(seq),
       time: 4,
       content: options.content ?? [{ type: "text", text: "hello" }],
       source: { kind: "user" },
@@ -108,26 +171,28 @@ function nodeOf(options: { content?: readonly unknown[]; location?: unknown; anc
   };
 }
 
+// 两个动作的替身：签名照 `SessionEditorFace` 上那两个（`vi.fn` 不写类型参数时推不出方法面）。
 interface Spies {
-  recall: ReturnType<typeof vi.fn>;
-  retry: ReturnType<typeof vi.fn>;
+  recall: Mock<SessionEditorFace["recall"]>;
+  retry: Mock<SessionEditorFace["retry"]>;
 }
 
 function faces(): Spies {
   return {
-    recall: vi.fn(async () => true),
-    retry: vi.fn(async () => true),
+    recall: vi.fn<SessionEditorFace["recall"]>(async () => true),
+    retry: vi.fn<SessionEditorFace["retry"]>(async () => true),
   };
 }
 
-function renderNode(node: unknown, spies: Spies): void {
-  // keyed 渲染器的 props 由 slot 面注入：这里只给门控逻辑关心的那几个。
-  const View = UserMessageNodeView as unknown as (props: Record<string, unknown>) => ReactNode;
+function renderNode(node: Props["node"], spies: Spies): void {
+  // 组件自己的 props 面就是它读的那几格（见 `user-message.view.tsx` 的 `Props`），
+  // 所以直接按组件渲染，不再把组件当任意函数断言成别的形状。
+  const View = UserMessageNodeView;
   render(
     <View
       node={node}
       renderFactorySlot={() => <span data-testid="user-content" />}
-      loadImage={() => undefined}
+      loadImage={async () => "blob:test"}
       t={t}
       editorT={editorT}
       recall={spies.recall}
@@ -156,7 +221,8 @@ describe("UserMessageNodeView 的入口门控", () => {
     renderNode(nodeOf({}), spies);
 
     fireEvent.click(screen.getByLabelText("编辑"));
-    const confirm = screen.getByText("撤回并编辑") as HTMLButtonElement;
+    const confirm = screen.getByText("撤回并编辑");
+    if (!(confirm instanceof HTMLButtonElement)) throw new TypeError("确认按钮不是 <button>");
     fireEvent.click(confirm);
     await waitFor(() => {
       expect(confirm.disabled).toBe(true);
@@ -212,7 +278,7 @@ describe("UserMessageNodeView 的入口门控", () => {
 
   test("无文本块（只有图片）的消息没有编辑入口，但重试还在", () => {
     const spies = faces();
-    renderNode(nodeOf({ content: [{ type: "image", attachment: { id: "a" } }] }), spies);
+    renderNode(nodeOf({ content: [imageBlock] }), spies);
     expect(screen.queryByLabelText("编辑")).toBeNull();
     expect(screen.getByLabelText("重试此回合")).not.toBeNull();
   });

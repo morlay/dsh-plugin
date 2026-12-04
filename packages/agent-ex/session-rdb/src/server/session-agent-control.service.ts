@@ -12,10 +12,7 @@
 import { SessionId } from "@morlay/dsh-session/contract";
 import { AgentDirectory, type Agent } from "@morlay/dsh-agent/contract";
 import { inject, Injectable } from "@morlay/zephyr";
-import {
-  SessionAgentControl,
-  type SessionAgentLike,
-} from "../contract/session-agent-control.contract.ts";
+import { SessionAgentControl, type SessionAgentLike } from "@morlay/session-rdb/contract";
 
 /**
  * `SessionAgentControl` 的默认实现：把注入到的目录（上游 `Agent`）投影成本包用到的三条。

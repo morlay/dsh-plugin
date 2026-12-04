@@ -6,18 +6,21 @@
 // 没有攒批参数：检查点按「与已落库那行相比是否有变化」决定写不写，与事件条数 / 时间无关。
 import {
   SessionLogOffset,
-  type Session,
+  SessionSeq,
   type SessionEvent,
   type SessionHeader,
   type SessionId,
   type SessionSeqCursor,
 } from "@morlay/dsh-session/contract";
+import type { Session } from "@morlay/dsh-session";
 import type {
   ProjectionCheckpoint,
   ProjectionKeySelection,
   ProjectionSnapshot,
   SessionProjectionMap,
 } from "@morlay/dsh-session/contract";
+import { recordView } from "../data/record.ts";
+import { isProjectionCheckpoint } from "./checkpoint-shape.ts";
 import {
   Events as SessionEvents,
   SessionProjectionCache,
@@ -33,13 +36,13 @@ import {
   type OnDispose,
   type OnInit,
 } from "@morlay/zephyr";
-import { asRdbStore } from "../contract/session-rdb-store.contract.ts";
+import { asRdbStore } from "@morlay/session-rdb/contract";
 import type {
   CheckpointIdentity,
   ProjectionCheckpointRow,
   StorageRepository,
   StoredProjcacheEntry,
-} from "../contract/storage-repository.contract.ts";
+} from "@morlay/session-rdb/contract";
 
 /** 服务名（上游按驼峰读；`@Injectable({ name })` 的别名就是它）。 */
 export const SESSION_PROJECTION_CACHE_SERVICE = "sessionProjectionCache";
@@ -68,6 +71,46 @@ function selects(
   if (keys === undefined) return true;
   if ("has" in keys) return keys.has(key);
   return (keys as readonly string[]).includes(key);
+}
+
+/**
+ * 检查点能接上的压缩起点：**覆盖得到才传**，否则退回整段（0）。
+ *
+ * 传 `baseSeq` 等于告诉上游"事件从压缩点开始，别从 0 回放"；而检查点行是**按整段**算出来的水位。
+ * 只要有一行的 seq 落在压缩点之前，旧基线与新起点就对不上——上游会直接抛 "re-read from seq 0"，
+ * 所以这里宁可退回整段重放（慢一点、但一定对）。没有检查点行时没有旧基线要核对，按压缩点回放即可。
+ * @param rows - 已有的检查点行。
+ * @param baseSeq - 压缩起点（无段为 undefined）。
+ * @returns 能安全交给上游的起点。
+ */
+/**
+ * 这段事件自己的绝对起点（`events[0].seq`），0 起点返回 undefined。
+ *
+ * 有压缩段的会话是从压缩点构造的：`Session`、交给投影的事件、`baseSeq` 三者是同一段，所以
+ * "事件从哪个 seq 开始"就是它的 `baseSeq`，不必再往上传一个参数。
+ * @param events - 参与回放的事件（与 Session 同一段）。
+ * @returns 起点（>0 才有意义），整段返回 undefined。
+ */
+function eventsBaseSeq(events: readonly SessionEvent[]): SessionLogOffset | undefined {
+  const first = events[0];
+  return first === undefined || first.seq <= 0 ? undefined : SessionLogOffset(first.seq);
+}
+
+// 投影水位的两种取值：`-1` 是「还没落过任何行」的哨兵，其余必须是非负安全整数。
+function cursorOf(value: number): SessionSeqCursor {
+  return value === -1 ? -1 : SessionSeq(value);
+}
+
+function checkpointBaseSeq(
+  rows: Readonly<Record<string, unknown>>,
+  baseSeq: SessionLogOffset | undefined,
+): SessionLogOffset {
+  if (baseSeq === undefined) return SessionLogOffset(0);
+  const seqs = Object.values(rows)
+    .map((row) => recordView(row)?.["seq"])
+    .filter((seq): seq is number => typeof seq === "number");
+  if (seqs.length === 0) return baseSeq;
+  return Math.min(...seqs) >= baseSeq ? baseSeq : SessionLogOffset(0);
 }
 
 /**
@@ -197,9 +240,12 @@ export class SessionProjectionCacheRdb implements SessionProjectionCache, OnInit
     const title = this.records.get(id)?.title;
     if (title === undefined) return snapshot;
     const values = { ...snapshot?.values, [PREDECESSOR_TITLE_KEY]: title.title };
-    const asOfSeq =
-      snapshot === undefined ? title.seq : Math.min(snapshot.asOfSeq as number, title.seq);
-    return { asOfSeq: asOfSeq as SessionSeqCursor, values };
+    // 两个都是水位（可能是 `-1` 哨兵），取更早的那个；不必经 `Math.min` 再转回 cursor 类型。
+    const asOfSeq: SessionSeqCursor =
+      snapshot === undefined || title.seq <= snapshot.asOfSeq
+        ? cursorOf(title.seq)
+        : snapshot.asOfSeq;
+    return { asOfSeq, values };
   }
 
   cachedPredecessorTitle(meta: SessionHeader): ProjectionSnapshot | undefined {
@@ -221,26 +267,52 @@ export class SessionProjectionCacheRdb implements SessionProjectionCache, OnInit
     const servedKeys = Object.keys(values);
     if (servedKeys.length === 0) return undefined;
 
-    const firstKey = servedKeys[0] as string;
-    let asOfSeq = record.rows[firstKey]?.seq as SessionSeqCursor;
+    const firstKey = servedKeys[0];
+    if (firstKey === undefined) return undefined;
+    const firstRow = record.rows[firstKey];
+    if (firstRow === undefined) return undefined;
+    let asOfSeq: SessionSeqCursor = firstRow.seq;
     for (const key of servedKeys.slice(1)) {
-      const row = record.rows[key] as ProjectionCheckpointRow;
-      if ((row.seq as number) < (asOfSeq as number)) asOfSeq = row.seq as SessionSeqCursor;
+      const row = record.rows[key];
+      if (row !== undefined && row.seq < asOfSeq) asOfSeq = row.seq;
     }
     return { asOfSeq, values };
   }
 
-  hydratePrepared(session: Session, events: readonly SessionEvent[]): ProjectionSnapshot {
+  /**
+   * 让投影注册表按（可选）压缩起点回放准备好的日志。
+   * @param session - 已按压缩点构造的 detached Session。
+   * @param events - 与它同一段的事件（`seed[0]` 的绝对 seq 就是 `baseSeq`）。
+   * @param baseSeq - 压缩起点；缺省按 0（整段）。
+   * @returns 精确的投影基线。
+   */
+  hydratePrepared(
+    session: Session,
+    events: readonly SessionEvent[],
+    baseSeq?: SessionLogOffset,
+  ): ProjectionSnapshot {
+    // 调用方没点名起点时，按**这段事件自己的起点**认：有压缩段的会话是从压缩点构造的，
+    // `events[0].seq` 就是那个 `baseSeq`（上游把 Session 与事件一起交过来，两者同一段）。
+    // 注：这条推导对"窗口观察 + 投影"同样成立（基线从窗口起点算），今天不会命中——`windowLease`
+    // 不取 `projections`；将来若给窗口观察开投影，这就是**正确**语义，不要当 bug 修掉。
+    const from = baseSeq ?? eventsBaseSeq(events);
     const record = this.recordFor(
       session.id,
       identityOf(session.header, session.inheritedEventCount),
     );
     if (record === undefined) {
-      return this.projections.hydrate(session, {}, events, SessionLogOffset(0));
+      // 没有检查点行：从压缩点回放正是要的结果（没有旧基线要核对）。
+      return this.projections.hydrate(session, {}, events, checkpointBaseSeq({}, from));
     }
     try {
-      return this.projections.hydrate(session, record.rows, events, SessionLogOffset(0));
+      return this.projections.hydrate(
+        session,
+        record.rows,
+        events,
+        checkpointBaseSeq(record.rows, from),
+      );
     } catch {
+      // 旧基线读不动（覆盖不到压缩点 / 形状不合）：退回整段重放，让上游自己折。
       return this.projections.hydrate(session, {}, events, SessionLogOffset(0));
     }
   }
@@ -314,23 +386,33 @@ export class SessionProjectionCacheRdb implements SessionProjectionCache, OnInit
     const record = this.recordFor(meta.id, identity);
     if (record === undefined) return;
     const rows = Object.fromEntries(
-      Object.entries(record.rows).filter(
-        ([, row]) => ((row as ProjectionCheckpointRow).seq as number) <= headSeq,
-      ),
+      Object.entries(record.rows).filter(([, row]) => (row.seq as number) <= headSeq),
     );
     await this.put(meta.id, identity, rows);
   }
 
+  /**
+   * 冷读的投影基线。
+   * @param meta - 会话 header。
+   * @param inheritedEventCount - 继承前缀长度。
+   * @param events - 读回来的事件（有压缩段时从压缩点开始）。
+   * @param baseSeq - 压缩起点；缺省按 0（整段）。
+   * @returns 投影基线。
+   */
   coldSnapshot(
     meta: SessionHeader,
     inheritedEventCount: SessionLogOffset,
     events: readonly SessionEvent[],
+    baseSeq?: SessionLogOffset,
   ): ProjectionSnapshot {
     const identity = identityOf(meta, inheritedEventCount);
+    const rows = this.recordFor(meta.id, identity)?.rows ?? {};
+    // 同上：调用方没点名起点时按这段事件自己的起点认。
+    const from = baseSeq ?? eventsBaseSeq(events);
     const restored = this.projections.restore(
-      this.recordFor(meta.id, identity)?.rows ?? {},
+      rows,
       events,
-      SessionLogOffset(0),
+      checkpointBaseSeq(rows, from),
       meta,
       inheritedEventCount,
     );
@@ -463,7 +545,12 @@ function detachJson(rows: ProjectionCheckpoint): ProjectionCheckpoint {
   if (text === undefined) {
     throw new TypeError("projection checkpoint is not losslessly JSON-serializable");
   }
-  return JSON.parse(text) as ProjectionCheckpoint;
+  // 上面刚用 `JSON.stringify` 证过它能无损往返：认回来的是同一份检查点；形状对不上说明往返不保真。
+  const parsed: unknown = JSON.parse(text);
+  if (!isProjectionCheckpoint(parsed)) {
+    throw new TypeError("projection checkpoint did not round-trip through JSON");
+  }
+  return parsed;
 }
 
 // header 能证明的生命周期身份（不含 inherited cut）：header-only 读只比对它。

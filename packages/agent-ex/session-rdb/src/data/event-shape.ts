@@ -1,4 +1,7 @@
-import type { SessionEvent } from "@morlay/dsh-session/contract";
+// 已知事件类型集合是**数据**（`new Set([...])`）：home 在包根（宿主值面），契约面只出形状。
+import { KNOWN_SESSION_EVENT_TYPES } from "@morlay/dsh-session";
+import type { SessionEvent, SessionEventType } from "@morlay/dsh-session/contract";
+import { recordView } from "./record.ts";
 
 export type EventKind =
   | "message"
@@ -22,17 +25,29 @@ export type EventKind =
 
 export type EventRole = "user" | "assistant" | "tool";
 
+/**
+ * 这个字符串是不是**已知的事件类型**。
+ *
+ * 判据是上游转出的 `KNOWN_SESSION_EVENT_TYPES`（运行期的那张表，`@morlay/dsh-session/contract` 转出）：
+ * 库里的 `f_type` 是裸 TEXT，可能留着更新 / 更旧 harness 的事件类型——判不过就得 fail loud，
+ * 不能拿断言把它掰成事件类型联合（那正好把「不认识的版本」藏起来）。
+ * @param type - 候选的事件类型名（来自存储列或 wire）。
+ * @returns 是已知类型时收窄成 `SessionEventType`。
+ */
+export function isKnownEventType(type: string): type is SessionEventType {
+  return KNOWN_SESSION_EVENT_TYPES.has(type);
+}
+
 /** 事件分类：只服务同文件的 `eventDimensions`，不进公开面（零外部调用）。 */
 function eventKind(event: { type: string; data?: unknown }): EventKind | "" {
   switch (event.type) {
     case "user/message":
       return "message";
     case "assistant/message": {
-      const content = (event.data as { message?: { content?: unknown[] } }).message?.content;
-      if (content?.some((block) => (block as { type?: string })?.type === "reasoning")) {
-        return "thinking";
-      }
-      return "message";
+      const content = recordView(recordView(event.data)?.["message"])?.["content"];
+      const reasoning =
+        Array.isArray(content) && content.some((block) => recordView(block)?.["type"] === "reasoning");
+      return reasoning ? "thinking" : "message";
     }
     case "turn/start":
     case "turn/end":
@@ -113,8 +128,9 @@ export function eventDimensions(event: SessionEvent): {
 } {
   const kind = eventKind(event);
 
-  const type = event.type as string;
-  const data = event.data as Record<string, unknown>;
+  // `event.type` 是判别式的联合字面量：放宽成 string 才能把旧代（已改名）的类型也写进同一张 switch。
+  const type: string = event.type;
+  const data = recordView(event.data) ?? {};
   switch (type) {
     case "user/message":
       return { kind, role: "user", name: "", actionId: "" };
@@ -122,8 +138,8 @@ export function eventDimensions(event: SessionEvent): {
       return { kind, role: "assistant", name: "", actionId: "" };
     case "tool/result": {
       // V4 起结果消息自己带 `toolCallId`（不再包在 content 的一个 `tool-result` 块里）。
-      const message = data["message"] as { toolCallId?: string } | undefined;
-      return { kind, role: "tool", name: "", actionId: message?.toolCallId ?? "" };
+      const callId = recordView(data["message"])?.["toolCallId"];
+      return { kind, role: "tool", name: "", actionId: typeof callId === "string" ? callId : "" };
     }
     case "tool/call":
       return {

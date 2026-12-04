@@ -2,10 +2,10 @@
 //
 // 判据落在库这一面：导出的正文是上游 format 的 JSONL（header 行 + 整段事件行），导入按 zip 里的 artifact 名认包，
 // 一条失败只影响它自己（不整批回滚）。
+import { sessionFormatLogFilename } from "@morlay/dsh-session";
 import {
   SESSION_FORMAT_VERSION,
   SessionId,
-  sessionFormatLogFilename,
 } from "@morlay/dsh-session/contract";
 import { SessionPersistence } from "@morlay/dsh-session-persistence";
 import { meta, oneTurnLogStepFirst, twoTurnLog } from "@morlay/dsh-session/testing";
@@ -30,6 +30,19 @@ async function seed(harness: Harness, id: string, log = twoTurnLog()): Promise<v
 
 const storeOf = (harness: Harness) => asRdbStore(harness.app.get(SessionPersistence));
 
+/**
+ * 取一行文本（`split` 的类型面是稀疏数组，这里判一次再交出去）。
+ * @param lines - 拆好的行。
+ * @param index - 第几行。
+ * @returns 那一行。
+ * @throws 没有那一行。
+ */
+function lineOf(lines: readonly string[], index: number): string {
+  const line = lines[index];
+  if (line === undefined) throw new Error(`导出的正文没有第 ${String(index)} 行`);
+  return line;
+}
+
 describe("L2 批量导出", () => {
   test("逐条导出上游 format 的整段日志：不存在的会话带 SESSION_NOT_FOUND，别的条照常导出", async () => {
     const harness = await start();
@@ -49,8 +62,9 @@ describe("L2 批量导出", () => {
     const lines = (result.items[0]?.content ?? "").split("\n");
     // header 行 + 整段日志的事件行（twoTurnLog 是 12 条）。
     expect(lines).toHaveLength(13);
-    expect(JSON.parse(lines[0] as string)).toMatchObject({ type: "session", id: "export-a" });
-    expect(JSON.parse(lines[1] as string)).toMatchObject({ seq: 0, type: "turn/start" });
+    // 逐行解析：`split` 出来的每一格都是 `string | undefined`（稀疏数组的类型面），判过再用。
+    expect(JSON.parse(lineOf(lines, 0))).toMatchObject({ type: "session", id: "export-a" });
+    expect(JSON.parse(lineOf(lines, 1))).toMatchObject({ seq: 0, type: "turn/start" });
   });
 });
 

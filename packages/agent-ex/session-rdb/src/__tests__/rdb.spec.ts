@@ -2,14 +2,18 @@
 
 import { randomUUID } from "node:crypto";
 import { CompactionId, compactCheckpointSource } from "@morlay/dsh-compaction";
+import { ToolCallId } from "@morlay/dsh-agent/server";
+import { createMessage, createToolResultMessage } from "@morlay/dsh-agent";
+import { MessageId, createUserMessage } from "@deepseek-ai/dsh-llm";
 import {
-  MessageId,
-  ToolCallId,
-  createMessage,
-  createToolResultMessage,
-  createUserMessage,
-} from "@morlay/dsh-agent/contract";
-import { describe, expect, test } from "@morlay/session-rdb/testing";
+  dataFieldOf,
+  describe,
+  expect,
+  sourceEventSeqsOf,
+  storedEventOf,
+  surfaceOpOf,
+  test,
+} from "@morlay/session-rdb/testing";
 import { onTestFinished } from "vitest";
 
 import { chmod, mkdtemp, rm, stat, symlink, writeFile } from "node:fs/promises";
@@ -17,14 +21,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { SessionId, SessionSeq } from "@morlay/dsh-session/contract";
-import { foldSurface } from "@morlay/dsh-session/contract";
-import type {
-  Session,
-  SessionEvent,
-  SurfaceEvent,
-  SurfaceEventType,
-  SurfaceOp,
-} from "@morlay/dsh-session/contract";
+import { foldSurface } from "@morlay/dsh-session";
+import type { Session } from "@morlay/dsh-session";
+import type { SessionEvent, SurfaceOp } from "@morlay/dsh-session/contract";
 import {
   SessionPersistenceRdb as SessionPersistenceSqlite,
   SCHEMA_VERSION,
@@ -49,15 +48,24 @@ import {
 import { appendLog, meta, oneTurnLog } from "@morlay/dsh-session/testing";
 import { runCoordinatorContract } from "@morlay/dsh-session/testing";
 import { runPersistenceContract } from "@morlay/dsh-session-persistence/testing";
-import { openInitializedSqlite } from "./support/sqlite.ts";
-import { createCtx, mountOnto, type MountedContext as Context } from "./support/base.ts";
+import { SessionPersistence } from "@morlay/dsh-session-persistence";
+import { persistenceOf } from "./support/impl.ts";
+import { numberOf, openInitializedSqlite, textOf } from "./support/sqlite.ts";
+import { recordOf } from "../data/record.ts";
+import {
+  createCtx,
+  mountOnto,
+  sessionTestContextOf,
+  type MountedContext as Context,
+  type SessionTestContext,
+} from "./support/base.ts";
 
 async function expectFlushError(promise: Promise<unknown>, message: RegExp): Promise<void> {
   try {
     await promise;
   } catch (error) {
     expect(error).toBeInstanceOf(Error);
-    expect((error as Error).message).toMatch(message);
+    expect(error instanceof Error ? error.message : String(error)).toMatch(message);
     return;
   }
   throw new Error("expected flush to reject");
@@ -90,21 +98,21 @@ function insertEventRow(
   return eventId;
 }
 
-function rdb(ctx: Context): SessionPersistenceSqlite {
-  return ctx.sessionPersistence as SessionPersistenceSqlite;
+function rdb(ctx: SessionTestContext): SessionPersistenceSqlite {
+  // 用例要的是 RDB 那一份实现（`readRaw` / `backend` 在它上面）：按**类**判，不声明形状再断言。
+  return persistenceOf(ctx.sessionPersistence);
 }
 
 async function backend(path = ":memory:"): Promise<{ ctx: Context; dispose: () => Promise<void> }> {
-  const ctx = createCtx();
-  const fiber = await mountOnto(ctx, { config: { type: "sqlite", path } });
-  return { ctx, dispose: () => fiber.dispose() };
+  const fiber = await mountOnto(createCtx(), { config: { type: "sqlite", path } });
+  return { ctx: fiber.ctx, dispose: () => fiber.dispose() };
 }
 
 runPersistenceContract("sqlite", async () => {
-  const ctx = createCtx();
-  const fiber = await mountOnto(ctx, { config: { type: "sqlite", path: ":memory:" } });
+  const fiber = await mountOnto(createCtx(), { config: { type: "sqlite", path: ":memory:" } });
   return {
-    persistence: rdb(ctx),
+    // 契约面按**令牌**取（契约套件要的就是契约类型）：`rdb(...)` 是本包实现面，别处才用。
+    persistence: fiber.get(SessionPersistence),
     dispose: async () => {
       await fiber.dispose();
     },
@@ -118,10 +126,9 @@ runCoordinatorContract("sqlite", async () => {
     // 造 ctx 与挂行都由 base 给：套件只描述装配好之后的行为。
     createCtx,
     mount: async (ctx) => {
-      if (ctx.reflect.get("settings") === undefined) {
-      }
-      // 套件的 ctx 是"会话套件要的那份最小面"，比挂载函数要求的上游面窄：这里按挂载方的类型断言。
-      return await mountOnto(ctx as unknown as Parameters<typeof mountOnto>[0], {
+      // 套件交回来的 ctx 走一遍**本仓 ctx 面**的判据（与 `createCtx` 同一条），再过装配，
+      // 装配点返回的 ctx 才有服务的类型面。
+      return await mountOnto(sessionTestContextOf(ctx), {
         config: { type: "sqlite", path },
       });
     },
@@ -129,8 +136,9 @@ runCoordinatorContract("sqlite", async () => {
       const db = await openInitializedSqlite(path, "wal");
       const head = db
         .prepare("SELECT f_head_event_id, f_head_sequence FROM t_sessions WHERE f_session_id = ?")
-        .get(id) as { f_head_event_id: string; f_head_sequence: number };
-      const next = head.f_head_sequence + 1;
+        .get(id);
+      const headEventId = textOf(head, "f_head_event_id");
+      const next = numberOf(head, "f_head_sequence") + 1;
       const eventId = randomUUID();
       db.prepare(`
         INSERT INTO t_events
@@ -139,7 +147,7 @@ runCoordinatorContract("sqlite", async () => {
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         eventId,
-        head.f_head_event_id,
+        headEventId,
         "assistant/chunk",
         "",
         "",
@@ -264,12 +272,10 @@ describe("eventDimensions", () => {
 
   test("keeps empty defaults for unknown plugin-merged event types", () => {
     expect(
-      eventDimensions({
-        type: "plugin/custom",
-        seq: SessionSeq(0),
-        time: 1,
-        data: {},
-      } as unknown as SessionEvent),
+      // 上游不认识的自造类型（插件声明合并进来的）：按**盘上形状**造一条，走读路径同一个守卫。
+      eventDimensions(
+        storedEventOf({ type: "plugin/custom", seq: SessionSeq(0), time: 1, data: {} }),
+      ),
     ).toEqual({ kind: "", role: "", name: "", actionId: "" });
   });
 });
@@ -277,7 +283,7 @@ describe("eventDimensions", () => {
 describe("scanRows", () => {
   const rows = (events: SessionEvent[]): EventRow[] =>
     events.map((e) => {
-      const se = e as SessionEvent<SurfaceEventType>;
+      const surfaceOp = surfaceOpOf(e);
       return {
         fEventId: `evt-${e.seq}`,
         fSequence: e.seq,
@@ -288,7 +294,7 @@ describe("scanRows", () => {
         fActionId: "",
         fCreatedAt: e.time,
         fData: JSON.stringify(e.data),
-        fSurfaceOp: se.surfaceOp !== undefined ? JSON.stringify(se.surfaceOp) : null,
+        fSurfaceOp: surfaceOp === undefined ? null : JSON.stringify(surfaceOp),
       };
     });
 
@@ -445,9 +451,9 @@ describe("rowToEvent", () => {
     };
     const event = rowToEvent(row);
     expect(event.seq).toBe(0);
-    expect((event as SurfaceEvent).surfaceOp).toBe("append");
+    expect(surfaceOpOf(event)).toBe("append");
 
-    expect((event as SurfaceEvent).sourceEventSeqs).toBeUndefined();
+    expect(sourceEventSeqsOf(event)).toBeUndefined();
   });
 
   test("keeps a compact shadowedRange verbatim with an identity map (no delta filtering)", () => {
@@ -637,7 +643,7 @@ describe("findSurfaceRepairs", () => {
     const events: SessionEvent[] = [
       // 盘上存着的坏数据：表面事件缺 surfaceOp、非表面事件带着 surfaceOp。类型上都不成立，
       // 这两条正是修复器要处理的输入（判据见回报的「夹具坏数据」清单）。
-      {
+      storedEventOf({
         type: "user/message",
         seq: SessionSeq(0),
         time: 1,
@@ -645,15 +651,15 @@ describe("findSurfaceRepairs", () => {
           content: [{ type: "text", text: "hi" }],
           source: { kind: "user" },
         }),
-      } as unknown as SessionEvent,
-      {
+      }),
+      storedEventOf({
         type: "turn/end",
         seq: SessionSeq(1),
         time: 2,
         data: { turn: 1, reason: { kind: "completed" } },
 
         surfaceOp: "append",
-      } as unknown as SessionEvent,
+      }),
     ];
     const repairs = findSurfaceRepairs(events);
     expect([...repairs.addAppendMarker]).toEqual([0]);
@@ -673,7 +679,8 @@ describe("findSurfaceRepairs", () => {
         }),
         surfaceOp: "append",
       },
-      {
+      // 盘上存着的坏数据：seq 是字符串（旧格式残留）——所以走盘上形状的入口（`storedEventOf`）。
+      storedEventOf({
         type: "assistant/message",
         seq: SessionSeq(1),
         time: 2,
@@ -688,9 +695,8 @@ describe("findSurfaceRepairs", () => {
           stream: [] as const,
         },
 
-        // 盘上存着的坏数据：seq 是字符串（旧格式残留）。
         surfaceOp: { op: "replace", startSeq: "1", endSeq: SessionSeq(0) },
-      } as unknown as SessionEvent,
+      }),
     ];
     const repairs = findSurfaceRepairs(events);
     expect([...repairs.degradeToAppend]).toEqual([1]);
@@ -826,10 +832,10 @@ describe("read-view repair", () => {
         data: { turn: 1, reason: { kind: "completed" } },
       },
       // 故意不合法输入：盘上坏行：这条 `assistant/message` 故意不带 `stream`——`repairAssistantSettlement` 要补的就是它（fail-closed 判据的输入）。
-    ] as unknown as SessionEvent[];
+    ].map(storedEventOf);
     repairAssistantSettlement(events);
-    expect((events[0]!.data as unknown as { stream: unknown }).stream).toEqual([]);
-    expect((events[1]!.data as unknown as { stream: unknown }).stream).toEqual([]);
+    expect(dataFieldOf(events[0]!, "stream")).toEqual([]);
+    expect(dataFieldOf(events[1]!, "stream")).toEqual([]);
   });
 
   test("rewrites a stale metering range onto the adjacent replace's dense range", () => {
@@ -884,16 +890,10 @@ describe("read-view repair", () => {
         surfaceOp: "append",
       },
       // 故意不合法输入：盘上坏行：计量事件故意缺 `shadowedRange` / `shadowedSeqs`——`syncMeteringRanges` 要按相邻事件补的就是它们（fail-closed 判据的输入）。
-    ] as unknown as SessionEvent[];
+    ].map(storedEventOf);
     syncMeteringRanges(events);
-    expect((events[0]!.data as unknown as { shadowedRange: unknown }).shadowedRange).toEqual({
-      start: 1,
-      end: 3,
-    });
-
-    expect((events[0]!.data as unknown as { shadowedSeqs: unknown }).shadowedSeqs).toEqual([
-      1, 2, 3,
-    ]);
+    expect(dataFieldOf(events[0]!, "shadowedRange")).toEqual({ start: 1, end: 3 });
+    expect(dataFieldOf(events[0]!, "shadowedSeqs")).toEqual([1, 2, 3]);
   });
 
   test("leaves an already-aligned metering event (and its extra concurrent seqs) untouched", () => {
@@ -924,9 +924,9 @@ describe("read-view repair", () => {
         surfaceOp: { op: "replace", startSeq: SessionSeq(1), endSeq: SessionSeq(1) },
       },
       // 故意不合法输入：盘上坏行：计量事件故意缺 `shadowedRange` / `shadowedSeqs`——`syncMeteringRanges` 要按相邻事件补的就是它们（fail-closed 判据的输入）。
-    ] as unknown as SessionEvent[];
+    ].map(storedEventOf);
     syncMeteringRanges(events);
-    expect((events[0]!.data as unknown as { shadowedSeqs: unknown }).shadowedSeqs).toEqual([1, 3]);
+    expect(dataFieldOf(events[0]!, "shadowedSeqs")).toEqual([1, 3]);
   });
 });
 
@@ -962,14 +962,12 @@ describe("recomputeReplaceProvenance", () => {
       },
     ];
     recomputeReplaceProvenance(events);
-    const checkpoint = events[3] as SessionEvent & { sourceEventSeqs?: number[] };
+    const checkpoint = events[3]!;
 
-    expect(checkpoint.sourceEventSeqs).toEqual([8]);
+    expect(sourceEventSeqsOf(checkpoint)).toEqual([8]);
 
     expect(events[1]).toMatchObject({ seq: SessionSeq(8), surfaceOp: "append" });
-    expect(
-      (events[1] as SessionEvent & { sourceEventSeqs?: number[] }).sourceEventSeqs,
-    ).toBeUndefined();
+    expect(sourceEventSeqsOf(events[1]!)).toBeUndefined();
   });
 
   test("merges every surface node in the range (assistant/message included)", () => {
@@ -1018,7 +1016,7 @@ describe("recomputeReplaceProvenance", () => {
       },
     ];
     recomputeReplaceProvenance(events);
-    const checkpoint = events[3] as SessionEvent & { sourceEventSeqs?: number[] };
+    const checkpoint = events[3]!;
 
     expect(checkpoint.sourceEventSeqs).toEqual([10, 11]);
   });
@@ -1077,7 +1075,7 @@ describe("recomputeReplaceProvenance", () => {
       },
     ];
     recomputeReplaceProvenance(events);
-    const checkpoint = events[3] as SessionEvent & { sourceEventSeqs?: number[] };
+    const checkpoint = events[3]!;
     expect(checkpoint.sourceEventSeqs).toEqual([1, 2]);
   });
 
@@ -1139,7 +1137,7 @@ describe("recomputeReplaceProvenance", () => {
       },
     ];
     recomputeReplaceProvenance(events);
-    const checkpoint = events[4] as SessionEvent & { sourceEventSeqs?: number[] };
+    const checkpoint = events[4]!;
     expect(checkpoint.sourceEventSeqs).toEqual([1, 659, 2]);
   });
 
@@ -1194,7 +1192,7 @@ describe("recomputeReplaceProvenance", () => {
       },
     ];
     recomputeReplaceProvenance(events);
-    const replacement = events[3] as SessionEvent & { sourceEventSeqs?: number[] };
+    const replacement = events[3]!;
     expect(replacement.sourceEventSeqs).toEqual([1, 2]);
   });
 
@@ -1302,11 +1300,13 @@ describe("recomputeReplaceProvenance", () => {
       },
     ];
     recomputeReplaceProvenance(events);
-    const checkpoint = events[7] as unknown as { sourceEventSeqs?: number[] };
-    expect(checkpoint.sourceEventSeqs).toEqual([4, 2, 5]);
-    checkpoint.sourceEventSeqs = [4, 5];
+    const checkpoint = events[7]!;
+    expect(sourceEventSeqsOf(checkpoint)).toEqual([4, 2, 5]);
+    // 用例要**改**这一格来证明 fold 的判据：按记录视图写（派生字段不在这条事件的类型面上）。
+    const checkpointFields = recordOf(checkpoint, "foldSurface 用例的检查点事件");
+    checkpointFields["sourceEventSeqs"] = [4, 5];
     expect(() => foldSurface(events)).toThrow(/missing 2/);
-    checkpoint.sourceEventSeqs = [4, 2, 5];
+    checkpointFields["sourceEventSeqs"] = [4, 2, 5];
     const { nodes } = foldSurface(events);
 
     expect([...nodes]).toEqual([SessionSeq(7)]);
@@ -1408,8 +1408,8 @@ describe("SessionPersistenceSqlite: durability and crash semantics", () => {
     const db = await openInitializedSqlite(path, "wal");
     const head = db
       .prepare("SELECT f_head_event_id FROM t_sessions WHERE f_session_id = ?")
-      .get(m.id) as { f_head_event_id: string };
-    insertEventRow(db, m.id, 6, "turn/start", { turn: 2 }, head.f_head_event_id);
+      .get(m.id);
+    insertEventRow(db, m.id, 6, "turn/start", { turn: 2 }, textOf(head, "f_head_event_id"));
     db.close();
 
     const b2 = await backend(path);
@@ -1425,10 +1425,10 @@ describe("SessionPersistenceSqlite: durability and crash semantics", () => {
       JOIN t_events e ON se.f_event_id = e.f_event_id
       WHERE se.f_session_id = ? ORDER BY se.f_sequence
     `)
-      .all(m.id) as { f_sequence: number; f_type: string }[];
+      .all(m.id);
     probe.close();
-    expect(stored.map((r) => r.f_sequence)).toEqual([0, 1, 2, 3, 4, 5, 6]);
-    expect(stored.at(-1)!.f_type).toBe("turn/start");
+    expect(stored.map((row) => numberOf(row, "f_sequence"))).toEqual([0, 1, 2, 3, 4, 5, 6]);
+    expect(textOf(stored.at(-1), "f_type")).toBe("turn/start");
     await b2.dispose();
   });
 
@@ -1583,7 +1583,7 @@ describe("SessionPersistenceSqlite: durability and crash semantics", () => {
     const db = await openInitializedSqlite(path, "wal");
     const head = db
       .prepare("SELECT f_head_event_id FROM t_sessions WHERE f_session_id = ?")
-      .get(m.id) as { f_head_event_id: string };
+      .get(m.id);
     const eventId = randomUUID();
     db.prepare(`
       INSERT INTO t_events
@@ -1592,7 +1592,7 @@ describe("SessionPersistenceSqlite: durability and crash semantics", () => {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       eventId,
-      head.f_head_event_id,
+      textOf(head, "f_head_event_id"),
       "turn/start",
       "turn",
       "",
@@ -1669,11 +1669,10 @@ describe("SessionPersistenceSqlite: durability and crash semantics", () => {
     await a.dispose();
 
     const probeA = await openInitializedSqlite(pathA, "wal");
-    const storeIdA = (
-      probeA.prepare("SELECT f_store_id FROM t_persistence_state WHERE f_singleton = 1").get() as {
-        f_store_id: string;
-      }
-    ).f_store_id;
+    const storeIdA = textOf(
+      probeA.prepare("SELECT f_store_id FROM t_persistence_state WHERE f_singleton = 1").get(),
+      "f_store_id",
+    );
     probeA.close();
 
     const aliasA = `${pathA}.alias`;
@@ -1686,11 +1685,10 @@ describe("SessionPersistenceSqlite: durability and crash semantics", () => {
     await rdb(b.ctx).createAndAppend(m, oneTurnLog());
     const revisionB = (await rdb(b.ctx).listSnapshots())[0]?.revision;
     const probeB = await openInitializedSqlite(pathB, "wal");
-    const storeIdB = (
-      probeB.prepare("SELECT f_store_id FROM t_persistence_state WHERE f_singleton = 1").get() as {
-        f_store_id: string;
-      }
-    ).f_store_id;
+    const storeIdB = textOf(
+      probeB.prepare("SELECT f_store_id FROM t_persistence_state WHERE f_singleton = 1").get(),
+      "f_store_id",
+    );
     probeB.close();
     expect(storeIdB).not.toBe(storeIdA);
     expect(revisionB).not.toBe(revisionA);
@@ -1826,18 +1824,18 @@ describe("SessionPersistenceSqlite: export-time repair (readRaw)", () => {
         data: { turn: 1, reason: { kind: "completed" } },
       },
       // 故意不合法输入：盘上坏行：这批日志故意缺字段——持久化侧的容错用例要的就是「写得进去、读得回来」的坏输入。
-    ] as unknown as SessionEvent[];
+    ].map(storedEventOf);
     await rdb(b.ctx).createAndAppend(m, log);
 
     const sourceLoaded = await rdb(b.ctx).load(m.id);
     expect(sourceLoaded.events.at(-1)?.type).toBe("turn/end");
 
-    const persistence = rdb(b.ctx) as SessionPersistenceSqlite;
+    const persistence = rdb(b.ctx);
     const raw = await persistence.readRaw(m.id);
     expect(raw).toBeDefined();
     const parsed = parseJsonlArtifact(raw!.content);
     const result = parsed.events.find((e) => e.type === "tool/result")!;
-    expect((result as SurfaceEvent).surfaceOp).toBe("append");
+    expect(surfaceOpOf(result)).toBe("append");
 
     const importedId = SessionId(`session-imported`);
     await persistence.createAndAppend(
@@ -1847,7 +1845,7 @@ describe("SessionPersistenceSqlite: export-time repair (readRaw)", () => {
     );
     const loaded = await rdb(b.ctx).load(importedId);
     const importedResult = loaded.events.find((e) => e.type === "tool/result")!;
-    expect((importedResult as SurfaceEvent).surfaceOp).toBe("append");
+    expect(surfaceOpOf(importedResult)).toBe("append");
     expect(loaded.events.at(-1)?.type).toBe("turn/end");
     await b.dispose();
   });
@@ -1901,10 +1899,10 @@ describe("SessionPersistenceSqlite: export-time repair (readRaw)", () => {
         data: { turn: 1, reason: { kind: "completed" } },
       },
       // 故意不合法输入：盘上坏行：这批日志故意缺字段——持久化侧的容错用例要的就是「写得进去、读得回来」的坏输入。
-    ] as unknown as SessionEvent[];
+    ].map(storedEventOf);
     await rdb(b.ctx).createAndAppend(m, log);
 
-    const persistence = rdb(b.ctx) as SessionPersistenceSqlite;
+    const persistence = rdb(b.ctx);
     const backendApi = persistence.backend;
     const rowsBefore = await backendApi.reads.getEventRows(m.id);
     const revisionBefore = await persistence.readStoredRevision(m.id);
@@ -1996,9 +1994,7 @@ describe("SessionPersistenceSqlite: edge cases", () => {
     const bWal = await backend(walPath);
     await rdb(bWal.ctx).create(meta("jm-wal"));
     const probe = await openInitializedSqlite(walPath, "wal");
-    expect(
-      (probe.prepare("PRAGMA journal_mode").get() as { journal_mode: string }).journal_mode,
-    ).toBe("wal");
+    expect(textOf(probe.prepare("PRAGMA journal_mode").get(), "journal_mode")).toBe("wal");
     probe.close();
     await bWal.dispose();
 
@@ -2013,9 +2009,7 @@ describe("SessionPersistenceSqlite: edge cases", () => {
     });
     await rdb(ctx).create(meta("jm-delete"));
     const db = await openInitializedSqlite(deletePath, "delete");
-    expect((db.prepare("PRAGMA journal_mode").get() as { journal_mode: string }).journal_mode).toBe(
-      "delete",
-    );
+    expect(textOf(db.prepare("PRAGMA journal_mode").get(), "journal_mode")).toBe("delete");
     db.close();
     await expect(stat(`${deletePath}-wal`)).rejects.toThrow();
     await fiber.dispose();
@@ -2043,9 +2037,9 @@ describe("SessionPersistenceSqlite: edge cases", () => {
     session.append("turn/start", {
       turn: 1,
     });
-    await mountOnto(ctx, { config: { type: "sqlite", path } });
+    const fiber = await mountOnto(ctx, { config: { type: "sqlite", path } });
     await expectFlushError(ctx.sessions.flush(session), /id collision/);
-    await ctx.fiber.dispose();
+    await fiber.dispose();
   });
 });
 
@@ -2082,13 +2076,13 @@ describe("surface field round-trip", () => {
     ];
     const { preserved } = scanRows(rows);
     expect(preserved).toHaveLength(2);
-    expect((preserved[0]! as SurfaceEvent).surfaceOp).toEqual({
+    expect(surfaceOpOf(preserved[0]!)).toEqual({
       op: "replace",
       startSeq: SessionSeq(0),
       endSeq: SessionSeq(0),
     });
-    expect((preserved[0]! as SurfaceEvent).sourceEventSeqs).toBeUndefined();
-    expect((preserved[1] as SessionEvent<SurfaceEventType>).surfaceOp).toBeUndefined();
+    expect(sourceEventSeqsOf(preserved[0]!)).toBeUndefined();
+    expect(surfaceOpOf(preserved[1]!)).toBeUndefined();
   });
 
   test("append and load round-trips surface fields through SQLite", async () => {
@@ -2131,12 +2125,12 @@ describe("surface field round-trip", () => {
     const loaded = await rdb(ctx).load(SessionId("roundtrip-surface"));
     expect(loaded.events).toHaveLength(6);
     const um = loaded.events[2]!;
-    expect((um as SurfaceEvent).surfaceOp).toBe("append");
-    expect((um as SurfaceEvent).sourceEventSeqs).toBeUndefined();
+    expect(surfaceOpOf(um)).toBe("append");
+    expect(sourceEventSeqsOf(um)).toBeUndefined();
     const am = loaded.events[3]!;
-    expect((am as SurfaceEvent).surfaceOp).toBe("append");
+    expect(surfaceOpOf(am)).toBe("append");
 
-    expect((am as SurfaceEvent).sourceEventSeqs).toBeUndefined();
+    expect(sourceEventSeqsOf(am)).toBeUndefined();
     await fiber.dispose();
   });
 });

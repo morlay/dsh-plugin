@@ -19,10 +19,9 @@ import { Feedback } from "../shared/feedback.tsx";
 import { UserMessageActions } from "./user-message-actions.tsx";
 import type { SessionEditorFace } from "./session-editor.face.ts";
 
-type UserImage = Extract<UserMessageNode["content"][number], { type: "image" }>;
-
 // 内容拆成工厂要的三份：文本、按原顺序的附件、其余块。呈现（含图片槽）归工厂。
-function contentParts(content: readonly unknown[]): {
+// 入参就是上游声明的内容块联合（`UserMessageNode["content"]`）：判别式在类型里，按 `type` 收窄即可。
+function contentParts(content: UserMessageNode["content"]): {
   text: string;
   texts: string[];
   attachments: UserContentAttachment[];
@@ -32,10 +31,9 @@ function contentParts(content: readonly unknown[]): {
   const attachments: UserContentAttachment[] = [];
   const rest: unknown[] = [];
   for (const block of content) {
-    const value = block as { type?: string; text?: string; attachment?: unknown };
-    if (value.type === "text" && typeof value.text === "string") texts.push(value.text);
-    else if (value.type === "image" && value.attachment !== undefined) {
-      attachments.push({ type: "image", image: { attachment: (block as UserImage).attachment } });
+    if (block.type === "text") texts.push(block.text);
+    else if (block.type === "image") {
+      attachments.push({ type: "image", image: { attachment: block.attachment } });
     } else rest.push(block);
   }
   // 多块消息按空行拼回 raw markdown；撤回回填用的是 texts（全部块）。
@@ -50,7 +48,7 @@ function UserStyleBubble({
   renderFactorySlot,
   actions,
 }: {
-  content: readonly unknown[];
+  content: UserMessageNode["content"];
   referenceLabels?: readonly string[] | undefined;
   skillNames?: readonly string[] | undefined;
   loadImage: ChatNodeOwnerProps["loadImage"];
@@ -89,7 +87,16 @@ function UserStyleBubble({
   );
 }
 
-type Props = ChatNodeViewProps<"user" | "steering"> & InjectFace<SessionEditorFace>;
+/**
+ * 这一行渲染面的 props：**它真正读的那几格**（其余框架席位由渲染器注入，这里用不到）。
+ *
+ * 声明成派生面的子集而不是整个 `ChatNodeViewProps`：注册处传的是完整派生面（超集），把它交给
+ * 「只要这几格」的组件是安全的（参数逆变）；反过来要求整份面，会让每一处渲染都得多凑二十几个用不到的
+ * 席位——那是形状没说清，不是调用方偷懒。
+ */
+type Props = Pick<ChatNodeViewProps<"user" | "steering">, "node" | "t" | "loadImage" | "renderFactorySlot"> &
+  // 注入面同样只取用到的那三个动作（`fork` 不在这一行：分叉的入口在回合末尾，见文件头）。
+  InjectFace<Pick<SessionEditorFace, "recall" | "retry" | "editorT">>;
 
 export const UserMessageNodeView = memo(function UserMessageNodeView({
   node,
@@ -134,6 +141,19 @@ export const UserMessageNodeView = memo(function UserMessageNodeView({
           setConfirmingRetry(true);
         }
       : undefined;
+  // 动作行：气泡只给一个「按文本渲染」的口子，所以这里给出的是**渲染函数**而不是 JSX——
+  // 内联一个返回 JSX 的箭头会被当成「渲染期定义组件」（每次都换身份、子树被重挂）。
+  const actionsOf = (text: string): ReactNode => (
+    <UserMessageActions
+      text={text}
+      time={data.time}
+      editLabel={editorT("edit")}
+      {...(onEdit === undefined ? {} : { onEdit })}
+      retryLabel={editorT("retry")}
+      {...(onRetry === undefined ? {} : { onRetry })}
+      t={t}
+    />
+  );
   return (
     <>
       {!confirmingRecall || turnStartSeq === undefined ? null : (
@@ -164,14 +184,14 @@ export const UserMessageNodeView = memo(function UserMessageNodeView({
                 onClick={() => {
                   setActionFailed(false);
                   setActing(true);
-                  void recall(recallTexts, turnStartSeq)
-                    .then((applied) => {
-                      if (!applied) setActionFailed(true);
-                    })
-                    .finally(() => {
+                  void (async () => {
+                    try {
+                      if (!(await recall(recallTexts, turnStartSeq))) setActionFailed(true);
+                    } finally {
                       setActing(false);
                       setConfirmingRecall(false);
-                    });
+                    }
+                  })();
                 }}
               >
                 {editorT("edit.confirm")}
@@ -208,14 +228,14 @@ export const UserMessageNodeView = memo(function UserMessageNodeView({
                 onClick={() => {
                   setActionFailed(false);
                   setActing(true);
-                  void retry(turnStartSeq, data.content)
-                    .then((applied) => {
-                      if (!applied) setActionFailed(true);
-                    })
-                    .finally(() => {
+                  void (async () => {
+                    try {
+                      if (!(await retry(turnStartSeq, data.content))) setActionFailed(true);
+                    } finally {
                       setActing(false);
                       setConfirmingRetry(false);
-                    });
+                    }
+                  })();
                 }}
               >
                 {editorT("retry.confirm")}
@@ -233,17 +253,7 @@ export const UserMessageNodeView = memo(function UserMessageNodeView({
         {...(data.skillNames === undefined ? {} : { skillNames: data.skillNames })}
         loadImage={loadImage}
         renderFactorySlot={renderFactorySlot}
-        actions={(text) => (
-          <UserMessageActions
-            text={text}
-            time={data.time}
-            editLabel={editorT("edit")}
-            {...(onEdit === undefined ? {} : { onEdit })}
-            retryLabel={editorT("retry")}
-            {...(onRetry === undefined ? {} : { onRetry })}
-            t={t}
-          />
-        )}
+        actions={actionsOf}
       />
     </>
   );

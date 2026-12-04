@@ -14,4 +14,5 @@ export { sessionEvents } from "./v3/session-events.ts";
 export { eventUsage } from "./v3/event-usage.ts";
 export { sessionUsage } from "./v3/session-usage.ts";
 export { sessionCounts } from "./v3/session-counts.ts";
+export { sessionSegments } from "./v3/session-segments.ts";
 export { storageUnits } from "./v3/storage-units.ts";

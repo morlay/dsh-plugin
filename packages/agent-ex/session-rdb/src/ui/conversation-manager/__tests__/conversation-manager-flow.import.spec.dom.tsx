@@ -5,7 +5,7 @@
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { strToU8 } from "fflate";
 import { describe, expect, test } from "@morlay/session-rdb/testing";
-import { onTestFinished, vi } from "vitest";
+import { onTestFinished } from "vitest";
 import { zh } from "../locales.ts";
 import {
   seedTitledSession,
@@ -14,24 +14,9 @@ import {
 } from "../../../__tests__/support/manager-flow.ts";
 import { renderManagerPage } from "../../../__tests__/support/manager-render.tsx";
 import { zipOf } from "../../../__tests__/support/zip.ts";
+import { captureDownloads } from "../../../__tests__/support/downstream.ts";
 
-// 浏览器下载面：happy-dom 没有对象 URL，把导出的 zip 字节接住（拿它当导入源）。
-function captureDownloads(): { blobs: Blob[]; filenames: string[] } {
-  const blobs: Blob[] = [];
-  const filenames: string[] = [];
-  const target = URL as unknown as { createObjectURL?: unknown; revokeObjectURL?: unknown };
-  target.createObjectURL = (blob: Blob) => {
-    blobs.push(blob);
-    return "blob:mock-" + String(blobs.length);
-  };
-  target.revokeObjectURL = () => {};
-  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
-    this: HTMLAnchorElement,
-  ) {
-    filenames.push(this.download);
-  });
-  return { blobs, filenames };
-}
+
 
 async function start(): Promise<ManagerFlow> {
   const flow = await startManagerFlow();

@@ -2,12 +2,13 @@
 // 官方列表默认不含已归档；没有全文索引时搜索是**显式失败**而不是空结果。
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { Session, SessionId, type SessionEvent } from "@morlay/dsh-session/contract";
+import { Session } from "@morlay/dsh-session";
+import { SessionId, SessionSeq, type SessionEvent } from "@morlay/dsh-session/contract";
 import { SessionPersistence } from "@morlay/dsh-session-persistence";
 import { SessionQuery } from "@morlay/dsh-session";
 import { describe, expect, test } from "@morlay/session-rdb/testing";
 import { onTestFinished } from "vitest";
-import { SessionPersistenceRdb } from "@morlay/session-rdb";
+import { rdbOf } from "../../__tests__/support/impl.ts";
 import { startHarness, type Harness } from "../../__tests__/support/host.ts";
 import { createCtx, mountOnto } from "../../__tests__/support/base.ts";
 import { meta, oneTurnLog, oneTurnLogStepFirst, turnLog } from "@morlay/dsh-session/testing";
@@ -43,10 +44,13 @@ describe("会话查询", () => {
     await seed(harness, "query-search");
     const query = harness.app.get(SessionQuery);
 
-    await expect(query.searchSessions({ query: "你好" } as never)).rejects.toMatchObject({
+    await expect(query.searchSessions({ query: "你好" })).rejects.toMatchObject({
       code: "SESSION_QUERY_SEARCH_DISABLED",
     });
-    await expect(query.searchEvents({ query: "你好" } as never)).rejects.toMatchObject({
+    // 事件搜索按会话：用一条真会话 id（这里要证的是「没开全文索引就显式失败」）。
+    await expect(
+      query.searchEvents({ sessionId: SessionId("query-search"), query: "你好" }),
+    ).rejects.toMatchObject({
       code: "SESSION_QUERY_SEARCH_DISABLED",
     });
   });
@@ -99,7 +103,7 @@ describe("会话查询", () => {
 
     const window = await query.readEvent({
       sessionId: SessionId("query-window"),
-      seq: 2 as never,
+      seq: SessionSeq(2),
       before: 1,
       after: 1,
     });
@@ -109,10 +113,10 @@ describe("会话查询", () => {
     expect(window.target.seq).toBe(2);
 
     await expect(
-      query.readEvent({ sessionId: SessionId("query-window"), seq: 99 as never }),
+      query.readEvent({ sessionId: SessionId("query-window"), seq: SessionSeq(99) }),
     ).rejects.toMatchObject({ code: "SESSION_QUERY_EVENT_NOT_FOUND" });
     await expect(
-      query.readEvent({ sessionId: SessionId("query-window"), seq: 0 as never, before: 999 }),
+      query.readEvent({ sessionId: SessionId("query-window"), seq: SessionSeq(0), before: 999 }),
     ).rejects.toMatchObject({ code: "SESSION_QUERY_INVALID_WINDOW" });
   });
 
@@ -126,7 +130,7 @@ describe("会话查询", () => {
 
 // 观测缓存：判据是「同一个 revision 只读一次日志」，所以数的是落盘行的 `load`（读日志的唯一入口）。
 function countLoads(harness: Harness): { loads: number } {
-  const persistence = harness.app.get(SessionPersistence) as SessionPersistenceRdb;
+  const persistence = rdbOf(harness.app);
   const counts = { loads: 0 };
   const original = persistence.load.bind(persistence);
   persistence.load = async (id, signal) => {
@@ -257,11 +261,11 @@ function bigLog(total: number): SessionEvent[] {
 }
 
 describe("查询不下推就等于把整段日志读进内存", () => {
-  // 判据两件：条件命中几行就只物化几行；事件列表只取四列坐标（不读 f_data）。
+  // 判据两件：条件命中几行就只反序列化几行；事件列表只取四列坐标（不读 f_data）。
   test(
-    "1 万条事件的会话：按 seq 区间筛选只物化命中那几行，事件列表不读 f_data",
+    "1 万条事件的会话：按 seq 区间筛选只反序列化命中那几行，事件列表不读 f_data",
     // 这条**真往 sqlite 写 1 万条事件**（真库、真 WAL、还要再扫两遍）：是 IO 成本，不是用例慢。
-    // 判据本身就建立在「1 万行里只物化命中那 11 行」上，减量就等于减判据；3s 的全局上限在并行
+    // 判据本身就建立在「1 万行里只反序列化命中那 11 行」上，减量就等于减判据；3s 的全局上限在并行
     // 机器上撑不住（实测冷跑 3.5s+ 直接红）。所以显式给上限，不给「把等待调小」这条捷径。
     { timeout: 15_000 },
     async () => {
@@ -271,7 +275,7 @@ describe("查询不下推就等于把整段日志读进内存", () => {
       await handle.append(bigLog(total));
       await handle.close();
 
-      const persistence = harness.app.get(SessionPersistence) as SessionPersistenceRdb;
+      const persistence = rdbOf(harness.app);
       const backend = persistence.backend;
       const materialized: number[] = [];
       const originalSelect = backend.reads.selectEventRows.bind(backend.reads);
@@ -286,7 +290,7 @@ describe("查询不下推就等于把整段日志读进内存", () => {
         { kind: "seq", from: 9000, to: 9010 },
       ]);
 
-      // 只物化命中那 11 行（不是 1 万行）。
+      // 只反序列化命中那 11 行（不是 1 万行）。
       expect(materialized).toEqual([11]);
       expect(documents.length).toBeGreaterThan(0);
       expect(documents.every((document) => document.seq >= 9000 && document.seq <= 9010)).toBe(

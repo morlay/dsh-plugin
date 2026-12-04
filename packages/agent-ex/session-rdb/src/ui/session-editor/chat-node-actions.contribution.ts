@@ -20,7 +20,7 @@ export class ChatNodeActionsContribution extends SlotContribution {
     return REPLACED_KEYS.map((key) => ({
       at: "conversation.chat.node" as const,
       options: { key, locale: "chat" as const, priority: -1, inject: faceOf },
-      component: UserMessageNodeView as never,
+      component: UserMessageNodeView,
       inject: true,
     }));
   }

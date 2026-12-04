@@ -12,6 +12,7 @@ import type { App } from "@morlay/zephyr";
 import { Locale, Remote } from "@morlay/zephyr-app/client";
 import { remoteNamespaceOf } from "@morlay/zephyr-app/client/remote";
 import { clientWithTransport } from "@morlay/zephyr-app/testing";
+import { recordView } from "../../data/record.ts";
 import { SessionEditorStore } from "../../ui/session-editor/session-editor.store.ts";
 import { SessionEndpointClient } from "@morlay/dsh-session/ui";
 import { NS, zh } from "../../ui/session-editor/locales.ts";
@@ -53,17 +54,25 @@ export class ComposerStub {
   /** `sessions.fork`（透传真 wire）：子会话 id 由宿主铸。 */
   async fork(opts: { sessionId: string; atSeq?: number }): Promise<string> {
     this.trace.push(`fork:${opts.sessionId}@${String(opts.atSeq)}`);
-    const face = remoteNamespaceOf(this.remote(), "session") as {
-      fork(request: { sessionId: unknown; atSeq?: number }): Promise<unknown>;
-    };
-    const outcome = (await face.fork({
-      sessionId: SessionId(opts.sessionId),
-      ...(opts.atSeq === undefined ? {} : { atSeq: opts.atSeq }),
-    })) as { ok?: boolean; value?: { sessionId?: unknown }; error?: { message?: string } };
-    const childId: unknown = outcome.value?.sessionId;
+    // 方法表按名字取、按原绑定调用（回落面是 `this` 敏感的）；应答按记录读。
+    const face = remoteNamespaceOf(this.remote(), "session");
+    const fork = face?.["fork"];
+    if (typeof fork !== "function") throw new Error("remote.session.fork 还没挂上");
+    const outcome = recordView(
+      await Promise.resolve(
+        Reflect.apply(fork, face, [
+          {
+            sessionId: SessionId(opts.sessionId),
+            ...(opts.atSeq === undefined ? {} : { atSeq: opts.atSeq }),
+          },
+        ]),
+      ),
+    );
+    const childId: unknown = recordView(outcome?.["value"])?.["sessionId"];
     // wire 上是裸字符串：形状不对就是失败，不替宿主猜（`String(undefined)` 那种静默会变成假绿）。
-    if (outcome.ok === false || typeof childId !== "string") {
-      throw new Error(outcome.error?.message ?? "session/fork 没有返回子会话 id");
+    if (outcome?.["ok"] === false || typeof childId !== "string") {
+      const message = recordView(outcome?.["error"])?.["message"];
+      throw new Error(typeof message === "string" ? message : "session/fork 没有返回子会话 id");
     }
     return childId;
   }
@@ -71,15 +80,16 @@ export class ComposerStub {
   /** `uiWorkspace.archiveSession`（透传真 wire）。 */
   async archiveSession(sessionId: string): Promise<void> {
     this.trace.push(`archive:${sessionId}`);
-    const face = remoteNamespaceOf(this.remote(), "workspace") as {
-      archiveSession(request: { sessionId: unknown }): Promise<unknown>;
-    };
-    const outcome = (await face.archiveSession({ sessionId: SessionId(sessionId) })) as {
-      ok?: boolean;
-      error?: { message?: string };
-    };
-    if (outcome.ok === false)
-      throw new Error(outcome.error?.message ?? "workspace/archiveSession 失败");
+    const face = remoteNamespaceOf(this.remote(), "workspace");
+    const archiveSession = face?.["archiveSession"];
+    if (typeof archiveSession !== "function") throw new Error("remote.workspace.archiveSession 还没挂上");
+    const outcome = recordView(
+      await Promise.resolve(Reflect.apply(archiveSession, face, [{ sessionId: SessionId(sessionId) }])),
+    );
+    if (outcome?.["ok"] === false) {
+      const message = recordView(outcome?.["error"])?.["message"];
+      throw new Error(typeof message === "string" ? message : "workspace/archiveSession 失败");
+    }
   }
 
   binding(sessionId: string): unknown {

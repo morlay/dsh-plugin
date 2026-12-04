@@ -13,9 +13,9 @@
 //
 // **装配期错误的约定**（本文件与 query.ts 一致）：清单里缺本包依赖的服务是装配错误，抛裸 `Error` 并以
 // `session-rdb: ` 开头（它不是域失败，不该占一个 wire 域码）；只有运行期失败才带 `SessionStoreError` 的域码。
-import { SessionId, SessionLogOffset, type Session } from "@morlay/dsh-session/contract";
+import { SessionId, SessionLogOffset } from "@morlay/dsh-session/contract";
 import { inject, Injectable, type Context, type OnInit, type OnDispose } from "@morlay/zephyr";
-import { SessionAgentControl } from "../contract/session-agent-control.contract.ts";
+import { SessionAgentControl } from "@morlay/session-rdb/contract";
 import type {
   SessionBulkDeleteItem,
   SessionBulkDeleteResult,
@@ -27,12 +27,12 @@ import type {
   SessionRowsPage,
   SessionRowsQuery,
   SessionUsageAggregate,
-} from "../contract/session-rdb-store.contract.ts";
+} from "@morlay/session-rdb/contract";
 import type {
   SessionLocateValue,
   SessionRepairAction,
   SessionRepairValue,
-} from "../endpoint/session-admin-endpoint.ts";
+} from "@morlay/session-rdb/endpoint";
 import { replaceLiveSessionLog, SessionDerivedStateRdb } from "../data/store/derived-state.ts";
 import { RdbPersistenceCore } from "../data/store/persistence-core.ts";
 import { checkConsistency, type ConsistencyReport } from "./consistency.ts";
@@ -214,12 +214,12 @@ export class SessionPersistenceRdb
 
   async usageReport(sinceMs?: number): Promise<SessionUsageAggregate> {
     await this.opened;
-    return (await this.backendOf().usageReport(sinceMs)) as unknown as SessionUsageAggregate;
+    return await this.backendOf().usageReport(sinceMs);
   }
 
   // 覆盖导入等整段替换内存 log 的路径复用 rewind 的失效钩子；钩子的实现在分支行（它读投影与 token-meter）。
   resetLiveDerivedState(session: unknown): void {
-    this.derivedStateRow?.resetLiveDerivedState(session as Session);
+    this.derivedStateRow?.resetLiveDerivedState(session);
   }
 
   private async stopAgent(id: SessionId): Promise<void> {

@@ -1,13 +1,15 @@
 import { E, type Database } from "@morlay/zephyr-rdb";
 import { storageRecords } from "../entities/index.ts";
-import type {
-  WorkspaceDomainState,
-  WorkspaceRecord,
-} from "../../contract/storage-repository.contract.ts";
+import { recordView } from "../record.ts";
 
 const WORKSPACE_DOMAIN = "workspace";
 const WORKSPACE_TABLE = "workspaces";
 const GLOBAL_TABLE = "";
+
+// 文档里的 id 列表：只删得掉的字符串（非字符串原样留着，改文档不是清洗数据的地方）。
+function isDropped(sessionId: unknown, drop: ReadonlySet<string>): boolean {
+  return typeof sessionId === "string" && drop.has(sessionId);
+}
 
 /**
  * 删除会话后清掉 workspace 文档里的归属与归档 / 钉住集合。
@@ -32,9 +34,12 @@ export async function pruneWorkspaceDocuments(
   for await (const row of records
     .select({ key: records.f_key, value: records.f_value })
     .where(scope)) {
-    const record = JSON.parse(row.value) as WorkspaceRecord;
-    const kept = record.sessionIds.filter((sessionId) => !drop.has(sessionId));
-    if (kept.length === record.sessionIds.length) continue;
+    // 文档是之前写进去的 JSON：形状对不上就跳过这一行（清归属不该把别人的坏记录一起改掉）。
+    const record = recordView(JSON.parse(row.value));
+    const sessionIds = record?.["sessionIds"];
+    if (record === undefined || !Array.isArray(sessionIds)) continue;
+    const kept = sessionIds.filter((sessionId) => !isDropped(sessionId, drop));
+    if (kept.length === sessionIds.length) continue;
     await records.update(
       { f_value: JSON.stringify({ ...record, sessionIds: kept }) },
       E.and(
@@ -52,18 +57,17 @@ export async function pruneWorkspaceDocuments(
     globalValue = row.value;
   }
   if (globalValue === undefined) return;
-  const state = JSON.parse(globalValue) as WorkspaceDomainState;
-  const archivedSessionIds = state.archivedSessionIds.filter((sessionId) => !drop.has(sessionId));
-  const pinnedSessionIds = (state.pinnedSessionIds ?? []).filter(
-    (sessionId) => !drop.has(sessionId),
-  );
-  if (
-    archivedSessionIds.length === state.archivedSessionIds.length &&
-    pinnedSessionIds.length === (state.pinnedSessionIds ?? []).length
-  ) {
+  const state = recordView(JSON.parse(globalValue));
+  const archived = state?.["archivedSessionIds"];
+  if (state === undefined || !Array.isArray(archived)) return;
+  const pinnedRaw = state["pinnedSessionIds"];
+  const pinned = Array.isArray(pinnedRaw) ? pinnedRaw : [];
+  const archivedSessionIds = archived.filter((sessionId) => !isDropped(sessionId, drop));
+  const pinnedSessionIds = pinned.filter((sessionId) => !isDropped(sessionId, drop));
+  if (archivedSessionIds.length === archived.length && pinnedSessionIds.length === pinned.length) {
     return;
   }
-  const next: WorkspaceDomainState = { ...state, archivedSessionIds, pinnedSessionIds };
+  const next = { ...state, archivedSessionIds, pinnedSessionIds };
   await records.update(
     { f_value: JSON.stringify(next) },
     E.and(E.eq(records.f_domain, WORKSPACE_DOMAIN), E.eq(records.f_table, GLOBAL_TABLE)),
