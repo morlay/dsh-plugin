@@ -5,8 +5,8 @@
 // 这里直接组合它导出的 `DomainFacility`：后端注册表就在 `Storage.backend` 上，用我们自己的面即可。
 import { DomainFacility } from "@deepseek-ai/dsh-storage-domain";
 import { inject, Injectable, Logger, type Context, type OnInit } from "@morlay/zephyr";
-import { Storage } from "./contract/storage.contract.ts";
-import { StorageDomain } from "./contract/storage-domain.contract.ts";
+import { Storage } from "@morlay/dsh-storage/contract";
+import { StorageDomain } from "@morlay/dsh-storage/contract";
 
 /**
  * `DomainFacility` 需要行的三样能力：`effect`（生命周期）、`storage`（后端 + 数据面）
@@ -61,7 +61,7 @@ export class StorageDomainDefault extends StorageDomain implements OnInit {
   }
 
   /** 数据面：按 spec 打开一个 domain（转发给 facility）。 */
-  open<S extends Parameters<StorageDomain["open"]>[0]>(spec: S): ReturnType<StorageDomain["open"]> {
+  open(spec: Parameters<StorageDomain["open"]>[0]): ReturnType<StorageDomain["open"]> {
     return this.opened().open(spec);
   }
 

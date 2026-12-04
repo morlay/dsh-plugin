@@ -19,3 +19,8 @@ export * from "./storage-json.service.ts";
 export * from "./persistence.provide.ts";
 
 export { default as StorageHub } from "@deepseek-ai/dsh-storage";
+
+// 上游的两个运行期值都在这里（宿主值面）：`StorageError`（`instanceof` 分派）与后端服务键
+// `storageBackendServiceKey`（令牌工厂：`reflect.provide(storageBackendServiceKey(name), backend)`）。
+// 契约面只出类型与抽象类——那里的一条上游值边会把上游运行时拖进浏览器半。
+export { storageBackendServiceKey, StorageError } from "@deepseek-ai/dsh-storage";

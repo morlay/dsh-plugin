@@ -31,10 +31,13 @@
     "prepublishOnly": "pnpm exec devkit build --filter @morlay/dsh-storage"
   },
   "dependencies": {
-    "@morlay/zephyr": "workspace:^"
+    "@morlay/zephyr": "workspace:^",
+    "@morlay/zephyr-app": "workspace:^"
   },
   "devDependencies": {
-    "@morlay/zephyr-app": "workspace:^",
+    "@deepseek-ai/dsh-storage-domain": "workspace:^",
+    "@deepseek-ai/dsh-storage-json": "workspace:^",
+    "vitest": "5.x",
     "zod": "4.6.6"
   },
   "peerDependencies": {
