@@ -11,6 +11,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./contract": "./src/contract/index.ts",
     "./package.json": "./package.json",
     "./server": "./src/server/index.ts"
   },
@@ -19,6 +20,10 @@
       ".": {
         "types": "./dist/index.d.mts",
         "default": "./dist/index.mjs"
+      },
+      "./contract": {
+        "types": "./dist/contract.d.mts",
+        "default": "./dist/contract.mjs"
       },
       "./server": {
         "types": "./dist/server.d.mts",
@@ -33,10 +38,11 @@
   "dependencies": {
     "@morlay/dsh-agent": "workspace:^",
     "@morlay/dsh-auth": "workspace:^",
-    "@morlay/zephyr": "workspace:^"
+    "@morlay/zephyr": "workspace:^",
+    "@morlay/zephyr-app": "workspace:^"
   },
   "devDependencies": {
-    "@morlay/zephyr-app": "workspace:^"
+    "vitest": "5.x"
   },
   "peerDependencies": {
     "@deepseek-ai/dsh-tool-web": "workspace:^",

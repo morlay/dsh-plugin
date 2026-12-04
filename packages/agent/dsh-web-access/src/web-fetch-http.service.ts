@@ -2,7 +2,7 @@
 import * as WebFetchHttpPlugin from "@deepseek-ai/dsh-web-fetch-http";
 import { Injectable, inject, type Context } from "@morlay/zephyr";
 import { fromCordis } from "@morlay/zephyr/compat";
-import { Web } from "./contract/web.contract.ts";
+import { Web } from "@morlay/dsh-web-access/contract";
 
 @Injectable()
 export class WebFetchHttp extends fromCordis(WebFetchHttpPlugin) {

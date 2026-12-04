@@ -3,7 +3,7 @@
 // 与 `WebSearchDeepseek` 的区别：那一行是上游插件的适配行（它自己读凭证服务），这一份是纯实现行
 // （上游没有对应的包，见 `web-search-ollama.provider.ts` 的头注释）。
 import { inject, Injectable, type Context } from "@morlay/zephyr";
-import { Web } from "./contract/web.contract.ts";
+import { Web } from "@morlay/dsh-web-access/contract";
 import {
   OLLAMA_DEFAULT_BASE_URL,
   OllamaSearchProvider,

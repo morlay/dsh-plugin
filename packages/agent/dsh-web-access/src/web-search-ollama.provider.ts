@@ -29,16 +29,6 @@ interface OllamaSearchResult {
   readonly content?: string | null;
 }
 
-/** 成功信封。 */
-interface OllamaSearchResponse {
-  readonly results?: readonly OllamaSearchResult[];
-}
-
-/** 失败信封（Ollama 给 `{ "error": "…" }`）。 */
-interface OllamaError {
-  readonly error?: string;
-}
-
 /** 构造参数。 */
 export interface OllamaSearchProviderOptions {
   /** 字面 key；给了就压过 `apiKeyEnv`。 */
@@ -72,20 +62,55 @@ export function mapOllamaResult(result: OllamaSearchResult): WebSearchSource | u
 
 /**
  * 响应信封 → 归一化结果；形状不对就抛（由调用方包成 `WEB_PROVIDER_ERROR`）。
- * @param response - Ollama 的响应体。
+ *
+ * 入参是 `unknown`：`Response.json()` 交回的就是它，形状由本函数自己判（这也是它原本就在做的事）。
+ * @param response - Ollama 的响应体（任何值）。
  * @returns 归一化结果。
  */
-export function mapOllamaResponse(response: OllamaSearchResponse): WebSearchResult {
-  const results = response.results;
-  if (results !== undefined && !Array.isArray(results)) {
-    throw new TypeError("Ollama returned a non-array `results` field");
-  }
+export function mapOllamaResponse(response: unknown): WebSearchResult {
+  const results = resultsOf(response);
   const sources = (results ?? [])
     .map((result) => mapOllamaResult(result))
     .filter((source): source is WebSearchSource => source !== undefined);
   // Ollama 不返回生成式答案（`content` 是每条结果的网页片段），所以没有 `result.content`；
   // 截断由 seam 负责，这里照实报 false。
   return { sources, truncated: false };
+}
+
+/**
+ * 响应体里的 `results`：不是对象/没有这个键就是"没有结果"；有但不是数组就抛。
+ * @param response - Ollama 的响应体。
+ * @returns 结果表，或 `undefined`。
+ * @throws TypeError `results` 存在但不是数组。
+ */
+function resultsOf(response: unknown): readonly OllamaSearchResult[] | undefined {
+  if (typeof response !== "object" || response === null || !("results" in response)) return undefined;
+  const results: unknown = response.results;
+  if (results === undefined) return undefined;
+  if (!Array.isArray(results)) {
+    throw new TypeError("Ollama returned a non-array `results` field");
+  }
+  return results.filter(isOllamaSearchResult);
+}
+
+/**
+ * 一条结果够不够 `mapOllamaResult` 读（三个字段都可能缺失，所以只要求是对象）。
+ * @param value - `results` 里的元素。
+ * @returns 是对象为 `true`。
+ */
+function isOllamaSearchResult(value: unknown): value is OllamaSearchResult {
+  return typeof value === "object" && value !== null;
+}
+
+/**
+ * 失败信封里的 `error`（Ollama 给 `{ "error": "…" }`）：不是非空字符串就当没给。
+ * @param body - 响应体。
+ * @returns 错误详情，或 `undefined`。
+ */
+function errorDetailOf(body: unknown): string | undefined {
+  if (typeof body !== "object" || body === null || !("error" in body)) return undefined;
+  const detail: unknown = body.error;
+  return typeof detail === "string" && detail.length > 0 ? detail : undefined;
 }
 
 /** Ollama 的搜索后端。 */
@@ -132,9 +157,8 @@ export class OllamaSearchProvider implements WebSearchProvider {
     if (!response.ok) {
       let message = `Ollama API error (HTTP ${String(response.status)})`;
       try {
-        const parsed = (await response.json()) as OllamaError;
-        const detail = parsed.error;
-        if (typeof detail === "string" && detail.length > 0) message = detail;
+        const detail = errorDetailOf(await response.json());
+        if (detail !== undefined) message = detail;
       } catch (error: unknown) {
         // 取消不能吞成"HTTP 错误"：取消是 seam 的取消契约，不是 provider 故障。
         if (isAbortError(error)) throw searchAborted(error);
@@ -143,7 +167,7 @@ export class OllamaSearchProvider implements WebSearchProvider {
     }
 
     try {
-      return mapOllamaResponse((await response.json()) as OllamaSearchResponse);
+      return mapOllamaResponse(await response.json());
     } catch (error: unknown) {
       if (isAbortError(error)) throw searchAborted(error);
       throw new WebError(

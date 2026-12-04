@@ -1,8 +1,8 @@
 import { provide } from "@morlay/zephyr";
-import { WebDefault } from "../web.service.ts";
-import { WebSearchDeepseek } from "../web-search-deepseek.service.ts";
-import { WebFetchHttp } from "../web-fetch-http.service.ts";
-import { WebSearchOllama } from "../web-search-ollama.service.ts";
+import { WebDefault } from "@morlay/dsh-web-access";
+import { WebSearchDeepseek } from "@morlay/dsh-web-access";
+import { WebFetchHttp } from "@morlay/dsh-web-access";
+import { WebSearchOllama } from "@morlay/dsh-web-access";
 
 // 两个搜索后端都装：`searchProvider` 只在**调用时**解析（上游 `WebRuntime` 的选择语义是
 // "resolved at execution time, never order-dependent"），所以清单顺序不影响"默认选谁"。

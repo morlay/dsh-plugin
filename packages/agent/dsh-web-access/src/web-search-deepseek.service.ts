@@ -3,7 +3,7 @@ import * as WebSearchDeepseekPlugin from "@deepseek-ai/dsh-web-search-deepseek";
 import { Injectable, inject, type Context } from "@morlay/zephyr";
 import { fromCordis } from "@morlay/zephyr/compat";
 import { DeepSeekAuthToken } from "@morlay/dsh-auth";
-import { Web } from "./contract/web.contract.ts";
+import { Web } from "@morlay/dsh-web-access/contract";
 
 @Injectable()
 export class WebSearchDeepseek extends fromCordis(WebSearchDeepseekPlugin) {
